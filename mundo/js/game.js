@@ -456,8 +456,8 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
    órbita, plano geral) com zoom, faixas de cinema e câmera lenta no impacto. A cena só toca se o cálculo disser que o ataque acerta, para quem ataca e para quem é atingido, e NÃO pode ser pulada. */
 const CIN = { s: null }; const _cA = new THREE.Vector3(), _cT = new THREE.Vector3(), _cP = new THREE.Vector3(), _cL = new THREE.Vector3(), _cF = new THREE.Vector3(), _cS = new THREE.Vector3(), _cH = new THREE.Vector3();
 const cSm = x => x * x * (3 - 2 * x);
-function colorGrade(col, dur) {   // vira a tela "anime": saturação alta + véu de cor da habilidade (acento → matiz vizinho)
-  try { const c = new THREE.Color(col), h = {}; c.getHSL(h); const c2 = new THREE.Color().setHSL((h.h + .17) % 1, 1, .5), css = x => '#' + x.getHexString(), cv = renderer.domElement;
+function colorGrade(col, dur, col2) {   // vira a tela "anime": saturação alta + véu de cor da habilidade (acento → matiz vizinho)
+  try { const c = new THREE.Color(col), h = {}; c.getHSL(h); const c2 = col2 != null ? new THREE.Color(col2) : new THREE.Color().setHSL((h.h + .17) % 1, 1, .5), css = x => '#' + x.getHexString(), cv = renderer.domElement;
     const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;mix-blend-mode:soft-light;transition:opacity .4s;background:linear-gradient(165deg,' + css(c) + ',' + css(c2) + ')';
     document.body.appendChild(d); cv.style.transition = 'filter .4s'; cv.style.filter = 'saturate(1.38) contrast(1.07)'; requestAnimationFrame(() => { d.style.opacity = '.62'; });
     setTimeout(() => { d.style.opacity = '0'; cv.style.filter = ''; }, dur * 1000); setTimeout(() => { d.remove(); cv.style.transition = ''; }, dur * 1000 + 500); } catch (_) { }
@@ -466,11 +466,12 @@ function cineStart(a, shots, o = {}) {
   if ((a !== me && o.victim !== me) || CIN.s || spaceSt || novaFocus || a.novaSequence || !a.alive) return;
   let pre = 0; for (const s of shots) if (s.w) pre += s.w; const k = o.pre && pre ? o.pre / pre : 1, list = []; let t = 0;
   for (const s of shots) { const d = s.w ? s.w * k : s.d; list.push({ ...s, t0: t, t1: t + d }); t += d; }
-  CIN.s = { a, list, t: 0, dur: t, tgt: o.tgt || null, proj: null, lock: true }; letterbox(t + .1); colorGrade(SKINS[a.skin].accent, t);
+  CIN.s = { a, list, t: 0, dur: t, tgt: o.tgt || null, proj: null, lock: true }; letterbox(t + .1); colorGrade(o.pal != null ? o.pal : SKINS[a.skin].accent, t, o.pal2);
 }
 function cineApply(dt) {
   const c = CIN.s; if (!c) return;
-  const a = c.a; c.t += dt; if (!a.alive || c.t >= c.dur || spaceSt) { CIN.s = null; camS.init = false; camS.cur = null; return; }
+  const a = c.a; c.t += dt;
+  if (!a.alive || c.t >= c.dur || spaceSt) { CIN.s = null; camS.init = false; camS.cur = null; return; }
   const sh = c.list.find(s => c.t < s.t1) || c.list[c.list.length - 1], u = clamp((c.t - sh.t0) / Math.max(.01, sh.t1 - sh.t0), 0, 1), e = cSm(u), L = lerp, sd = sh.side || 1;
   a.chest(_cA); _cF.set(Math.sin(a.yaw), 0, Math.cos(a.yaw)); _cS.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw));
   if (c.tgt && c.tgt.alive) c.tgt.chest(_cT); else _cT.copy(_cA).addScaledVector(_cF, 22);
@@ -615,7 +616,7 @@ function doSingularity(a, target, remote) {
   if (!remote) { a.cd.laser = SKILL_CD.nexus; a.charges = 3; a.busyMove = .9; sendFx(a, 'sing', { tx: t ? r2(t.x) : null, tz: t ? r2(t.z) : null }); }
   const r = a.play('singularity'); sfx('charge', a, .8); a.hero.setGlow(1);
   powers.handOrb(() => a.alive ? a.hero.getEmitter(new THREE.Vector3()) : null, r.impact, .3); aura(a, r.impact + .2, 0xb07bff);
-  { const hv = cineVictim(a, 'sing', t); if (hv) cineStart(a, [{ k: 'low', w: .5, d0: 6, d1: 3.2, h0: .3, h1: 1, fov0: 62, fov1: 48 }, { k: 'macro', w: .5, d0: 1.6, d1: .9, fov: 40 }, { k: 'follow', d: .9, d0: 5, d1: 8, fov0: 74, fov1: 58 }, { k: 'victim', d: .6, d0: 9, d1: 5, h: 1.4, fov: 48, side: 1 }], { pre: r.impact, tgt: hv, victim: hv }); }
+  { const hv = cineVictim(a, 'sing', t); if (hv) cineStart(a, [{ k: 'low', w: .5, d0: 6, d1: 3.2, h0: .3, h1: 1, fov0: 62, fov1: 48 }, { k: 'macro', w: .5, d0: 1.6, d1: .9, fov: 40 }, { k: 'follow', d: .9, d0: 5, d1: 8, fov0: 74, fov1: 58 }, { k: 'victim', d: .6, d0: 9, d1: 5, h: 1.4, fov: 48, side: 1 }], { pre: r.impact, tgt: hv, victim: hv, pal: 0x7a3cff, pal2: 0xffc24a }); }
   a.pending.push({ t: r.impact, fn: () => { if (!a.alive) return; const o = a.hero.getEmitter(new THREE.Vector3()); let dir;
     if (t && t.alive) dir = t.chest(_v1).sub(o).normalize(); else dir = new THREE.Vector3(Math.sin(a.yaw), -.05, Math.cos(a.yaw));
     const E = envOf(a), auth = authOf(a); sfx('void', a); let tick = 0; const hitT = new Set();
@@ -650,7 +651,7 @@ function doAbyss(a, remoteTarget) {
   if (t) faceTo(a, t); if (!remote) { a.energy = 0; sendFx(a, 'abyss', { tg: t.id }); }
   const r = a.play('abyssCast'); a.busyMove = 1.2; a.hero.setGlow(1); sfx('superCharge', a); aura(a, 1.5, 0x9a5cff); const auth = authOf(a);
   const startP = { x: a.x, y: a.y, z: a.z }, tStart = t ? { x: t.x, y: t.y, z: t.z } : null, yaw0 = a.yaw;
-  if (a === me || t === me) banner('ABISMO ESTELAR', 2200);
+  if (a === me || t === me) { banner('ABISMO ESTELAR', 2200); colorGrade(0x6a2cff, 3.6, 0x2ad8ff); }
   powers.portal(new THREE.Vector3(a.x + Math.sin(a.yaw) * 2.2, a.y + 2, a.z + Math.cos(a.yaw) * 2.2), .4, r.impact + .3, 0x9a5cff);
   a.pending.push({ t: r.impact, fn: () => {
     if (!a.alive) return; sfx('kamui', a);
@@ -745,7 +746,7 @@ function doFlash(a, target, remote, rdir) {
 function doNova(a, remote = false) {
   if (!a.alive || a.novaSequence || spaceSt || (!remote && a.hero.isBusy())) return false;
   if (!remote) { a.energy = 0; sendFx(a, 'nova', {}); }
-  if (a === me) letterbox(5.5);
+  if (a === me) letterbox(5.5); colorGrade(0x9fd0ff, 6, 0xffe08a);   // Supernova: branco-azulado e dourado
   const E=envOf(a), start={x:a.x,y:a.y,z:a.z,yaw:a.yaw,dim:a.dim||null,grounded:a.grounded};
   const foe=enemiesOf(a).filter(e=>inRealm(e)===inRealm(a)&&e.dim===a.dim&&Math.hypot(e.x-a.x,e.z-a.z)<150).sort((p,q)=>Math.hypot(p.x-a.x,p.z-a.z)-Math.hypot(q.x-a.x,q.z-a.z))[0]||null;
   const dir=foe?new THREE.Vector3(foe.x-a.x,0,foe.z-a.z).normalize():new THREE.Vector3(Math.sin(a.yaw),0,Math.cos(a.yaw));
@@ -972,7 +973,7 @@ function doAtlasResonance(a,remote=false) {
   const auth=authOf(a), origin=new THREE.Vector3(a.x,a.y,a.z), col=0xb638ff; a.play('super'); a.busyMove=1.25; a.hero.setGlow(1); sfx('superCharge',a,1);
   if(a===me) banner('RESSONÂNCIA ZERO',1700);
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.4,a.z),1.2,col,13,{gain:1.1,streak:1}); aura(a,.9,col);
-  {const hv=cineVictim(a,'area'); if(hv)cineStart(a,[{k:'low',w:1,d0:6,d1:3,h0:.2,h1:1.2,fov0:64,fov1:50},{k:'top',d:.7,h0:3,h1:15,fov0:48,fov1:66},{k:'orbit',d:.6,r:9,a0:.2,a1:2.6,h:2.4,fov:56}],{pre:.48,lock:true,tgt:hv,victim:hv});}
+  {const hv=cineVictim(a,'area'); if(hv)cineStart(a,[{k:'low',w:1,d0:6,d1:3,h0:.2,h1:1.2,fov0:64,fov1:50},{k:'top',d:.7,h0:3,h1:15,fov0:48,fov1:66},{k:'orbit',d:.6,r:9,a0:.2,a1:2.6,h:2.4,fov:56}],{pre:.48,lock:true,tgt:hv,victim:hv,pal:0xb638ff,pal2:0x4ad8ff});}
   a.pending.push({t:.48,fn:()=>{ if(!a.alive)return; cineKick(a===me?7:3,110); const p=new THREE.Vector3(a.x,a.y+.12,a.z); fx.ring(p.x,p.y,p.z,0xffffff,16,.7,.45); fx.shock(p.x,p.y,p.z,col); fx.flash(new THREE.Vector3(p.x,p.y+1.2,p.z),col,8,.3); sfx('super',a,1.05); if(Math.hypot(camS.tx-p.x,camS.tz-p.z)<24)G.shake=Math.max(G.shake,.75);
     if(auth) for(const e of enemiesOf(a)){const dx=e.x-a.x,dz=e.z-a.z,d=Math.hypot(dx,dz); if(d>9||Math.abs(e.y-a.y)>3)continue; const k=1-d/12; damage(e,Math.round(27*k),a,'super',{kx:dx/(d||1)*(9+5*k),kz:dz/(d||1)*(9+5*k),up:4.5}); if(e.simulated)e.stunT=Math.max(e.stunT||0,.9);}
   }}); return true;
@@ -1169,6 +1170,7 @@ function doSolar(a, target, remote = false) {
   if (!remote && (a.cd.solar > 0 || a.vault || a.climb || a.drop || a.held || a.dash || a.hero.isBusy())) return false;
   const v = remote ? target : target || nearestSolarTarget(a);
   if (!v || !v.alive || v === a || v.solarVictim || v.solarSequence) { if (!remote && a === me) banner('EXTINÇÃO SOLAR · nenhum alvo próximo', 1300); return false; }
+  if (a === me || v === me) colorGrade(0xff8b2e, 4.5, 0xffd36a);   // Extinção Solar: laranja e ouro
   const start = { x: a.x, y: a.y, z: a.z, yaw: a.yaw, grounded: a.grounded, dim: a.dim || null };
   const victimStart = { x: v.x, y: v.y, z: v.z, yaw: v.yaw, grounded: v.grounded, dim: v.dim || null };
   const dx = victimStart.x - start.x, dz = victimStart.z - start.z, len = Math.hypot(dx, dz) || 1;
@@ -1292,7 +1294,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug')) Object.assign(window.__ca, { doBlitz, doOmega, doFlash, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
+if (params.get('debug')) Object.assign(window.__ca, { cineStart, colorGrade, doBlitz, doOmega, doFlash, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
 /* CYBER · LÂMINA ÔMEGA: sequência aérea de três cortes de energia e ruptura final (substitui mísseis + canhão no chão). */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;

@@ -721,6 +721,30 @@ function swapAbyss(a = me, remoteTo) {
   if (a === me) { camS.init = false; camS.cur = null; powers.screenFlash('rgba(120,60,255,.7)', .4, .8); banner(a.dim ? 'NO ABISMO · ataque!' : 'NO MUNDO REAL · seu clone segura o abismo', 1400); }
   return true;
 }
+/* LASER do Cyber · AGONIA: quem é atingido sente o feixe — cobre o rosto com os braços, se contorce de dor (tranco no tronco, na cabeça e nos braços várias vezes por segundo) e vai
+   se DESINTEGRANDO: brasas brancas e laranja e cinza escura saem do corpo inteiro (peito, cabeça, mãos, quadril, joelhos), soprados na direção do raio, cada vez mais, e no fim o
+   corpo pisca como se estivesse se desfazendo. É visual e roda em todos os aparelhos (a vítima só perde a vida pelo dano normal). */
+function laserAgony(v, dir, dur, col) {
+  if (!v || !v.hero) return; const h = v.hero, P = new THREE.Vector3(), pts = [[0, .55], [0, 0], [0, -.65], [0, -1.15]], hv = new THREE.Vector3(); let tPain = 0, tJolt = 0, tFl = 0, side = 1;
+  const emit = (p, n, k) => {
+    if (n <= 0) return; const hot = Math.random() < .55 - k * .25;
+    fx.emit(p.x, p.y, p.z, n, { color: hot ? (Math.random() < .5 ? [1, .96, .82] : [1, .52, .16]) : [.3, .26, .24], speed: 1.8 + 3.2 * k, up: .9, life: .8 + k * .5, size: .1 + .1 * k, grav: -1.8, dir: [dir.x * 3.6, dir.y * 3.6 + .5, dir.z * 3.6], spread: 1.2 });
+  };
+  const e = powers.add({ t: 0, update: dt => {
+    const k = clamp(e.t / dur, 0, 1); if (e.t > dur) return false;
+    tPain -= dt; if (tPain <= 0) { tPain = .36; const ctl = h.atlasRig && h.atlasRig.ctl; try { if (ctl) { if ((e.n = (e.n || 0) + 1) % 2) ctl.react('head', { resist: true }); else ctl.react('head'); } } catch (_) { } h.hitFlash(); }   // alterna: braços protegendo o rosto ↔ cabeça sendo jogada para trás
+    tJolt -= dt; if (tJolt <= 0) { tJolt = .055; side = -side; const g = .6 + .7 * (1 - k * .4);   // contorção: trancos rápidos em lados alternados
+      if (h.inr) { h.inr.x.v += side * 5.5 * g * (Math.random() + .4); h.inr.z.v += -side * 6 * g * (Math.random() + .3); h.inr.head.v += -side * 9 * g * Math.random(); h.inr.arm.v += 4 * g * (Math.random() - .3); }
+      if (h.soft) { h.soft.chest.v += .5 * g * Math.random(); h.soft.abdomen.v += .4 * g * Math.random(); h.soft.shoulder.v += .3 * g * Math.random(); } }
+    h.setGlow(.55 + .45 * k);
+    v.chest(P); const dtk = Math.max(.5, dt * 60), n = Math.round((3 + 9 * k) * dtk);
+    for (const [ox, oy] of pts) { hv.set(P.x, P.y + oy, P.z); emit(hv, Math.max(1, Math.round(n / pts.length)), k); }
+    try { const L = h.getHand('l', hv); emit(L, 2, k); const R = h.getHand('r', hv); emit(R, 2, k); } catch (_) { }
+    if (k > .3 && Math.random() < dt * 14) fx.puff(P.x, P.y + .2, P.z, 2, { r: .5, speed: 1.2, up: 1.6, size: 1.1, life: 1.4, color: [.22, .2, .19] });   // cinza/fumaça escura subindo
+    tFl -= dt; if (k > .6 && tFl <= 0) { tFl = .04 + Math.random() * .07; try { h.setVisible(Math.random() < 1 - (k - .55) * 1.1); } catch (_) { } }   // o corpo pisca, se desfazendo
+    return true; }, dispose() { try { h.setVisible(true); } catch (_) { } } });
+}
+
 /* CYBER · FLASH ÔMEGA: carrega nas mãos e dispara um feixe de laser gigante que atravessa tudo e destrói o cenário */
 function doFlash(a, target, remote, rdir) {
   if (!remote && (a.cd.laser > 0 || a.vault || a.climb || a.drop || a.held || a.dash)) return false;
@@ -729,23 +753,25 @@ function doFlash(a, target, remote, rdir) {
   const r = a.play('flash'), col = SKINS[a.skin].accent, auth = authOf(a); sfx('novaCharge', a, .8); a.hero.setGlow(1);
   const hands = () => { if (!a.alive) return null; const p = a.hero.getHand('r', new THREE.Vector3()), q = a.hero.getHand('l', new THREE.Vector3()); return p.add(q).multiplyScalar(.5); };
   powers.charge(hands, r.impact, col); aura(a, r.impact + .25, col);
-  const FL = { o: null, dir: null, len: 75 };   // preenchido no disparo (o replay reaproveita)
+  const FL = { o: null, dir: null, len: 75, hit: 20 };   // preenchido no disparo (o replay reaproveita)
   { const hv = cineVictim(a, 'flash', t, rdir); if (hv) {
     const P0 = r.impact, D1 = .55, D2 = .55, D3 = .5, RP = P0 + D1 + D2 + D3;   // cena: carga → cavalga o feixe → impacto → rosto → REPLAY
-    const replay = () => { const c = CIN.s; if (!c) return; c.rp = true; replayTag(true); whiteCut(240); G.slowUntil = performance.now() + 4700; if (post) post.kick(.03); sfx('beam', a, .6);
-      if (FL.o) { powers.megaBeam(FL.o, FL.dir, FL.len, 2.2, .9, col); const hp = hv.chest(new THREE.Vector3()); fx.impact(hp, 0xffffff, true); fx.ring(hp.x, hp.y, hp.z, col, 6, .5, .3); fx.flash(hp, 0xffffff, 6, .25); powers.cinemaLight(() => hv.chest(new THREE.Vector3()), 1.2, col, 12, { gain: 1.2 }); }
-      if (hv.alive) { hv.play('hit', a.yaw); hv.hero.hitFlash && hv.hero.hitFlash(); } };
+    const replay = () => { const c = CIN.s; if (!c) return; whiteCut(240);   // v3: o replay não escreve nada na tela
+      G.slowUntil = performance.now() + 4700; if (post) post.kick(.03); sfx('beam', a, .6);
+      if (FL.o) { powers.megaBeam(FL.o, FL.dir, Math.max(4, FL.hit - .3), .85, 1.5, col);   // feixe fino que acaba NA vítima (o corpo aparece, em vez de sumir dentro da luz)
+        const hp = hv.chest(new THREE.Vector3()); fx.impact(hp, 0xffffff, true); fx.ring(hp.x, hp.y, hp.z, col, 6, .5, .3); fx.flash(hp, 0xffffff, 4, .25); powers.cinemaLight(() => hv.chest(new THREE.Vector3()), 1.6, col, 12, { gain: 1.1 }); }
+      laserAgony(hv, FL.dir || new THREE.Vector3(Math.sin(a.yaw), 0, Math.cos(a.yaw)), 1.7, col); };
     cineStart(a, [{ k: 'low', w: .34, d0: 7, d1: 3.6, h0: .2, h1: 1.1, fov0: 64, fov1: 48 }, { k: 'face', w: .3, d0: 1.9, d1: 1.2, fov: 34, side: -1 }, { k: 'macro', w: .24, d0: 1.5, d1: 1.0, fov: 42 },
       { k: 'beam', d: D1, d0: 6, d1: 9, lat: 5, fov0: 84, fov1: 64 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 },
       { k: 'strike', d: .9, d0: 5.4, d1: 3.2, b0: 2.5, b1: 1, h: -.2, fov0: 40, fov1: 30, side: 1 }, { k: 'vorbit', d: 1.25, a0: .35, a1: 2.7, r: 5.2, h: 1.5, fov: 44, side: 1 }, { k: 'vlow', d: .85, d0: 6, d1: 3.4, fov0: 58, fov1: 40, side: -1 },
       { k: 'vface', d: .7, d0: 1.5, d1: .95, fov: 27, side: -1 }, { k: 'wide', d: .85, r0: 20, r1: 30, h: 7, fov0: 56, fov1: 68 }],
-      { pre: P0, tgt: hv, victim: hv, ev: [{ t: P0 + D1, fn: () => { cineKick(10, 260); animeFrame(); } }, { t: RP, fn: replay }, { t: RP + 4.4, fn: () => replayTag(false) }] }); } }
+      { pre: P0, tgt: hv, victim: hv, ev: [{ t: P0 + D1, fn: () => { cineKick(10, 260); animeFrame(); } }, { t: RP, fn: replay }] }); } }
   if (!remote) { const d = t ? new THREE.Vector3(t.x - a.x, (t.y + 1.6) - (a.y + 2), t.z - a.z).normalize() : new THREE.Vector3(Math.sin(a.yaw), -.03, Math.cos(a.yaw)); rdir = [r2(d.x), r2(d.y), r2(d.z)]; sendFx(a, 'flash', { d: rdir }); }
   a.pending.push({ t: r.impact, fn: () => { if (!a.alive) return; const o = hands(); let dir = new THREE.Vector3(...rdir);
     if (t && t.alive) dir = t.chest(_v1).sub(o).normalize(); dir.y = clamp(dir.y, -.25, .25); dir.normalize();
     speedLines(1.2); if (a === me) cineKick(8, 140); else if (Math.hypot(camS.tx - a.x, camS.tz - a.z) < 40) cineKick(3, 0);
     const R = 2.6, DUR = 1.15; let LEN = 75;   // v2: o feixe termina no PRIMEIRO personagem atingido (antes atravessava tudo até 75 m e a animação mostrava o fim do raio)
-    { let best = 75; for (const e of enemiesOf(a)) { const rx = e.x - o.x, ry = e.y + 1.5 - o.y, rz = e.z - o.z, al = rx * dir.x + ry * dir.y + rz * dir.z; if (al < 0 || al > 75) continue; if (Math.hypot(rx - dir.x * al, ry - dir.y * al, rz - dir.z * al) > R + .7) continue; if (al < best) best = al; } if (best < 75) LEN = Math.min(75, best + 1.2); }
+    { let best = 75, bestE = null; for (const e of enemiesOf(a)) { const rx = e.x - o.x, ry = e.y + 1.5 - o.y, rz = e.z - o.z, al = rx * dir.x + ry * dir.y + rz * dir.z; if (al < 0 || al > 75) continue; if (Math.hypot(rx - dir.x * al, ry - dir.y * al, rz - dir.z * al) > R + .7) continue; if (al < best) { best = al; bestE = e; } } if (best < 75) LEN = Math.min(75, best + 1.2); FL.hit = best; if (bestE) laserAgony(bestE, dir, 1.35, col); }
     FL.o = o.clone(); FL.dir = dir.clone(); FL.len = LEN; if (CIN.s && CIN.s.a === a) { CIN.s.bo = o.clone(); CIN.s.bdir = dir.clone(); CIN.s.blen = LEN; }
     registerFlashShot(a, o, dir); powers.megaBeam(o, dir, LEN, R, DUR, col); powers.cinemaLight(() => o, DUR + .3, col, 13, { gain: 1 }); powers.cinemaLight(() => o.clone().addScaledVector(dir, 6), .5, 0xffffff, 18, { gain: .4 }); sfx('beam', a); sfx('super', a, .8);
     if (Math.hypot(camS.tx - o.x, camS.tz - o.z) < 45) { G.shake = Math.max(G.shake, a === me ? .9 : 1.1); powers.screenFlash('rgba(220,250,255,.85)', .35, a === me ? .55 : .8); }

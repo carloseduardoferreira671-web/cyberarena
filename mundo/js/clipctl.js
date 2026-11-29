@@ -78,6 +78,10 @@ export class ClipCtl {
     this._v = new THREE.Vector3(); this._q = new THREE.Quaternion(); this.bones = {};
     root.traverse(o => { if (o.isBone) this.bones[o.name.replace(/^mixamorig:?/, '')] = o; });
     this.sc = k;
+    this.restQ = {}; for (const n of ['LeftArm', 'RightArm']) if (this.bones[n]) this.restQ[n] = this.bones[n].quaternion.clone();   // pose de repouso (T) para detectar corpo sem animação
+    this.tT = 0; this.guardOff = false;
+    { const tr = this.clips.Idle && this.clips.Idle.tracks.find(t => /LeftArm\.quaternion$/.test(t.name)), q0 = this.restQ.LeftArm;   // a guarda só vale se o "repouso" capturado for mesmo a pose T (≠ pose do Idle)
+      if (!q0 || !tr || new THREE.Quaternion().fromArray(tr.values, 0).angleTo(q0) < .15) this.guardOff = true; }
   }
   has(n) { return !!this.clips[n]; }
   pick(list) { for (const n of list) if (this.clips[n]) return n; return null; }
@@ -310,7 +314,17 @@ export class ClipCtl {
       if (q.w < .002 && q.tw === 0) { if (q.on) { q.act.paused = true; q.act.setEffectiveWeight(0); q.on = false; } q.w = 0; continue; }
       sum += q.w;
     }
-    for (const k in this.slots) { const q = this.slots[k]; if (q.on) q.act.setEffectiveWeight(sum > 0 ? q.w / sum : 0); }
+    if (sum <= 0) { s.w = 1; sum = 1; }   // nunca deixa todos os pesos em zero (corpo sem animação = pose T)
+    for (const k in this.slots) { const q = this.slots[k]; if (q.on) { q.act.enabled = true; q.act.setEffectiveWeight(sum > 0 ? q.w / sum : 0); } }
     this.mixer.update(dt);
+    this._guardT(dt);
+  }
+  /* GUARDA ANTI-POSE-T: se os dois braços ficarem na pose de repouso (T) por mais de meio segundo, o corpo ficou sem animação — recomeça no Idle */
+  _guardT(dt) {
+    if (this.guardOff) return; const A = this.bones.LeftArm, B = this.bones.RightArm, qa = this.restQ.LeftArm, qb = this.restQ.RightArm; if (!A || !B || !qa || !qb) return;
+    const inT = A.quaternion.angleTo(qa) < .05 && B.quaternion.angleTo(qb) < .05; this.tT = inT ? this.tT + dt : 0; if (this.tT < .5) return;
+    this.tT = 0; this.ev = null; this.slide = null; if (this.down && this.down.phase !== 'lie') this.down = null; this.lying = !!this.down; this.busyDown = !!this.down;
+    const n = this.pick(['Idle', 'Walk']); if (!n) return; for (const k in this.slots) { const q = this.slots[k]; q.w = 0; q.tw = 0; if (q.on) { q.act.paused = true; q.act.setEffectiveWeight(0); q.on = false; } }
+    const s = this._slot(n); this._start(s, 1, true, 0); s.w = 1; s.tw = 1; s.act.setEffectiveWeight(1); this.cur = s; this.loc = 'Idle';
   }
 }

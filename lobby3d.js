@@ -83,7 +83,7 @@ if (center) {
 }
 function renderMode() {
   document.querySelectorAll('.mc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
-  const d = $('mcDesc'); if (d) d.textContent = S.mode === 'space' ? 'Só você no mundo espacial com 4 bots que não atacam. Teste à vontade a habilidade, o super e os poderes novos: a energia recarrega rápido e não há recarga longa.' : S.mode === 'battle' ? 'Batalha até o último de pé (sem zona, 6 minutos): troféus e XP. Se faltar gente, bots inteligentes completam os 16.' : 'Explore o Vale da Casona com até 16 jogadores, converse no chat e use emotes. Sem combate, entre e saia quando quiser.';
+  const d = $('mcDesc'); if (d) d.textContent = S.mode === 'space' ? 'Só você no mundo espacial com 4 bots que não atacam. Teste à vontade a habilidade, o super e os poderes novos: a energia recarrega rápido e não há recarga longa.' : S.mode === 'battle' ? 'Batalha até o último de pé (sem zona, 6 minutos): troféus e XP. Se faltar gente, bots inteligentes completam os 16.' : 'Explore o Vale Esmeralda com até 16 jogadores, converse no chat e use emotes. Sem combate, entre e saia quando quiser.';
   const c = $('mcCode'); if (c) c.innerHTML = S.code ? `Sala: <b>${esc(S.code)}</b> <button class="mc-x" id="mcLeave">✕</button>` : '<span style="opacity:.6">Partida pública</span>';
   if ($('mcLeave')) $('mcLeave').onclick = () => { S.code = ''; sessionStorage.removeItem('cyberarena.code'); renderMode(); };
   const pb = document.querySelector('#lobby .play-button'); if (pb) (pb.querySelector('.l2-lab') || pb).textContent = S.mode === 'battle' ? 'JOGAR' : S.mode === 'space' ? 'TESTAR' : 'ENTRAR';

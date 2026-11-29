@@ -1,4 +1,4 @@
-/* CyberArena · Vale da Casona — jogo (batalha 16 jogadores, mundo aberto social e treino).
+/* CyberArena · Vale Esmeralda — jogo (batalha 16 jogadores, mundo aberto social e treino).
    Câmera em terceira pessoa (perto) ou visão alta, controles de toque/teclado, combate com mira assistida,
    bots adaptativos simulados pelo anfitrião da sala, sincronização online, zona segura, minimapa e mapa grande. */
 import * as THREE from '../lib/three.module.min.js';
@@ -416,12 +416,15 @@ function doPunch(a, target, kind) {
 function meleeHit(a, mv) {
   if (!a.alive || a.down) return; const M = MOVES[mv], fx0 = Math.sin(a.yaw), fz0 = Math.cos(a.yaw); let any = false;
   for (const b of enemiesOf(a)) {
-    if (!b.alive || b.down || Math.abs(b.y - a.y) > 1.8) continue;
+    const dn0 = DOWN_T[b.downKind] || 1.2, rising = b.down && b.gettingUp && b.downT > dn0 + GETUP_T * .6;   // já está de pé de novo: pode apanhar
+    if (!b.alive || (b.down && !rising) || Math.abs(b.y - a.y) > 1.8) continue;
     const dx = b.x - a.x, dz = b.z - a.z, dc = Math.hypot(dx, dz) || .01, Sg = pairSg(a, b, mv);
-    if (dc > Sg + 1.05) continue;
-    if (Math.acos(clamp((dx * fx0 + dz * fz0) / dc, -1, 1)) > 1.0) continue;
+    // v3: o alvo se mexe entre o início do golpe e o impacto — quanto mais rápido ele corre, mais folga; de perto o cone é mais aberto (antes o golpe "atravessava" por poucos centímetros/graus)
+    const vr = ((b.vx || 0) * dx + (b.vz || 0) * dz) / dc, slack = 1.05 + clamp(Math.abs(vr) * .22, 0, .9);
+    if (dc > Sg + slack) continue;
+    if (Math.acos(clamp((dx * fx0 + dz * fz0) / dc, -1, 1)) > (dc < Sg * .85 ? 1.55 : 1.25)) continue;
     if ((b.crouch && M.zone === 'head') || b.dodgeT > 0) continue;       // agachado/esquivando: o golpe alto passa
-    any = true; const zone = M.zone, resist = b.busyMove > .25 && !M.knock;
+    any = true; a.yaw = Math.atan2(dx, dz); const zone = M.zone, resist = b.busyMove > .25 && !M.knock; b.hero.hitFlash && b.hero.hitFlash();   // o golpe que acerta vira o corpo para o alvo e sempre dá um clarão de impacto
     const hp = b.hero.atlasRig ? b.hero.atlasRig.ctl.zoneWorld(zone) : b.chest(); fx.hitSpark(hp);
     damage(b, MDMG[mv], a, 'punch', { kx: dx / dc * M.kb, kz: dz / dc * M.kb, zone, knock: M.knock || null, resist, stun: M.stun });
   }
@@ -790,7 +793,7 @@ function doFlash(a, target, remote, rdir) {
   return true;
 }
 /* ===================================================== SUPERNOVA v2: voo pelos mundos REAIS =====================================================
-   Cada cena do passeio mostra um mundo de verdade do jogo — o Vale da Casona (rios, floresta, acampamentos, a casona), o Espaço de Treino (ilhas flutuantes, cristais, pontes
+   Cada cena do passeio mostra um mundo de verdade do jogo — o Vale Esmeralda (rios, floresta, acampamentos, a Cúpula Esmeralda), o Treino Espacial (ilhas flutuantes, cristais, pontes
    de luz) e o Estádio — com a câmera de perseguição voando baixo atrás do núcleo da supernova, atravessando o cenário. O mundo onde a partida acontece é o último.
    Os mundos que não estão carregados (ex.: o Estádio numa partida de batalha) são construídos na hora, escondidos atrás do corte branco. */
 const NOVA_OFF = 9.2, NOVA_SCENE = 4.7, NOVA_T0 = 6.6, NOVA_DUR = 19.2 + NOVA_OFF; let tourOn = false; const tourX = { realm: null, stadium: null };
@@ -895,7 +898,7 @@ function updateNovaSequence(a,dt){
     setCam(new THREE.Vector3(a.x,a.y+3,a.z),150,.22);
   } else if(t<11.5+NOVA_OFF){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));
-    // v2: VOO PELOS MUNDOS REAIS — o núcleo atravessa o Vale da Casona, o Espaço de Treino e o Estádio de verdade, com a câmera dentro de cada um
+    // v2: VOO PELOS MUNDOS REAIS — o núcleo atravessa o Vale Esmeralda, o Espaço de Treino e o Estádio de verdade, com a câmera dentro de cada um
     if(!s.flags.descend){s.flags.descend=true;a.play('channel');banner('SUPERNOVA · ATRAVESSANDO OS MUNDOS',2200);}
     novaTourStep(a,s,t);
   } else if(t<12.8+NOVA_OFF){
@@ -1279,7 +1282,7 @@ function updateAtlasFist(a, dt) {
     put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw); put(v, c.x + d.x * 1.2, c.y - 58, c.z + d.z * 1.2, s.yaw + Math.PI);
   } else {
     // REPLAY do golpe final: a mesma coreografia refeita em câmera lenta (vt = tempo "virtual" da cena original), só visual — sem dano novo
-    if (!s.flags.replay) { s.flags.replay = true; replayTag(true); whiteCut(300); a.play('super'); v.play('hit', s.yaw); sfx('superCharge', a, .7); if (post) post.kick(.03); }
+    if (!s.flags.replay) { s.flags.replay = true; whiteCut(300); a.play('super'); v.play('hit', s.yaw); sfx('superCharge', a, .7); if (post) post.kick(.03); }
     const vt = 25.2 + (t - 30) * .6, rc = c.clone();
     if (vt < 25.6) { const ph = vt - 5.55; put(a, c.x - d.x * .8, c.y + Math.sin(ph * 2.2) * .18, c.z - d.z * .8, s.yaw + Math.sin(ph * 1.4) * .28); put(v, c.x + d.x * .8, c.y + Math.cos(ph * 1.8) * .22, c.z + d.z * .8, s.yaw + Math.PI - Math.sin(ph * 1.4) * .28); }
     else { const k = smooth((vt - 25.6) / 3.65); put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw); put(v, c.x + d.x * 1.2, lerp(c.y, c.y - 58, k), c.z + d.z * 1.2, s.yaw + Math.PI);
@@ -1656,7 +1659,7 @@ $('bView').onclick = toggleView;
 function toggleMap() { $('bigmap').classList.toggle('hidden'); sfx('click'); }
 $('mmWrap').addEventListener('pointerdown', e => { e.stopPropagation(); toggleMap(); }); $('bmX').onclick = toggleMap; $('bm').addEventListener('pointerdown', toggleMap);
 // chat
-const QUICK = MODE === 'open' ? ['Oi! 👋', 'Bora explorar!', 'Vem pra casona!', 'Que lugar lindo', 'Kkkkk', 'Até mais!'] : ['Boa sorte!', 'GG!', 'Cuidado!', 'Vou pro centro', 'Kkkkk', 'Bora!'];
+const QUICK = MODE === 'open' ? ['Oi! 👋', 'Bora explorar!', 'Vem pra Cúpula!', 'Que lugar lindo', 'Kkkkk', 'Até mais!'] : ['Boa sorte!', 'GG!', 'Cuidado!', 'Vou pro centro', 'Kkkkk', 'Bora!'];
 $('quick').innerHTML = QUICK.map(q => `<button>${q}</button>`).join(''); [...$('quick').children].forEach(b => b.onclick = () => { net.chat(b.textContent); closeChat(); });
 function openChat() { document.body.classList.add('chatOpen'); const cp = $('chatPanel'); cp.scrollTop = cp.scrollHeight; chUnread = 0; chBadge(); $('chatBar').classList.remove('hidden'); $('quick').classList.remove('hidden'); $('chatIn').focus(); }
 function closeChat() { document.body.classList.remove('chatOpen'); $('chatBar').classList.add('hidden'); $('quick').classList.add('hidden'); $('chatIn').blur(); canvas.focus(); }

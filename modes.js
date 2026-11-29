@@ -3,13 +3,13 @@
    - id     : o modo que o jogo entende (battle | open | space | train | soccer_gold | soccer_blue). Vários mapas podem usar o mesmo id no futuro.
    - cover  : foto do próprio mapa (16:9, de preferência 1280×720 .webp).                                           */
 export const MODES = [
-  { id: 'battle', map: 'Vale da Casona', name: 'BATALHA', tag: 'ÚLTIMO DE PÉ', players: '16 JOGADORES', btn: 'ESCOLHER', cover: 'assests/modes/battle.webp', accent: '#ff3d5a',
-    desc: 'Um vale de rios, florestas e acampamentos ao redor de uma casona de cúpula verde. 16 jogadores entram na arena e só um fica de pé.',
+  { id: 'battle', map: 'Vale Esmeralda', name: 'BATALHA', tag: 'ÚLTIMO DE PÉ', players: '16 JOGADORES', btn: 'ESCOLHER', cover: 'assests/modes/battle.webp', accent: '#ff3d5a',
+    desc: 'Um vale de rios, florestas e acampamentos ao redor de a Cúpula Esmeralda. 16 jogadores entram na arena e só um fica de pé.',
     chips: ['6 MIN', 'TROFÉUS + XP', 'BOTS COMPLETAM'] },
-  { id: 'open', map: 'Vale da Casona', name: 'MUNDO ABERTO', tag: 'SOCIAL · SEM COMBATE', players: 'ATÉ 16 JOGADORES', btn: 'ESCOLHER', cover: 'assests/modes/open.webp', accent: '#35e0a1',
-    desc: 'O mesmo vale, sem luta. Passeie pela casona, pelas pontes e pelos acampamentos e encontre outros jogadores com calma.',
+  { id: 'open', map: 'Vale Esmeralda', name: 'MUNDO ABERTO', tag: 'SOCIAL · SEM COMBATE', players: 'ATÉ 16 JOGADORES', btn: 'ESCOLHER', cover: 'assests/modes/open.webp', accent: '#35e0a1',
+    desc: 'O mesmo vale, sem luta. Passeie pela Cúpula Esmeralda, pelas pontes e pelos acampamentos e encontre outros jogadores com calma.',
     chips: ['CHAT', 'EMOTES', 'SEM PRESSA'] },
-  { id: 'space', map: 'Espaço de Treino', name: 'TREINO', tag: 'TESTE DE PODERES', players: 'ONLINE · TREINO', btn: 'ESCOLHER', cover: 'assests/modes/space.webp', accent: '#58a6ff',
+  { id: 'space', map: 'Mundo Espacial', name: 'TREINO ESPACIAL', tag: 'TESTE DE PODERES', players: 'ONLINE · TREINO', btn: 'ESCOLHER', cover: 'assests/modes/space.webp', accent: '#58a6ff',
     desc: 'Uma plataforma flutuante entre estrelas, cristais e ilhas no espaço. Um lugar tranquilo para treinar, sem pressa e sem pontuação.',
     chips: ['4 ALVOS', 'ENERGIA RÁPIDA', 'SEM RISCO'] },
   { id: 'soccer_gold', map: 'Estádio Dourado', name: 'FUTEBOL', tag: 'PÔR DO SOL', players: 'ATÉ 16 JOGADORES', btn: 'ESCOLHER', cover: 'assests/modes/soccer_gold.webp', accent: '#ffb020',

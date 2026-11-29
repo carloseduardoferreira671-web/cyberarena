@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#0b1220">
-<title>CyberArena · Vale da Casona</title>
+<title>CyberArena · Vale Esmeralda</title>
 <style>
 :root{--cy:#38f2ff;--pk:#ff3d6a;--gd:#ffd34d;--bg:rgba(8,14,28,.72);--bd:rgba(120,210,255,.38);--sa-l:env(safe-area-inset-left);--sa-r:env(safe-area-inset-right);--sa-t:env(safe-area-inset-top);--sa-b:env(safe-area-inset-bottom)}
 *{box-sizing:border-box}
@@ -15,14 +15,31 @@ button{font:800 12px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:
 button:active{transform:scale(.96)}
 .panel{background:linear-gradient(180deg,rgba(16,28,52,.86),rgba(8,14,28,.86));border:1px solid var(--bd);border-radius:16px;box-shadow:0 10px 40px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(6px)}
 /* carregamento */
-#load{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,#18325e,#070b16 70%)}
-#load .card{width:min(460px,86vw);text-align:center}
-#load .k{letter-spacing:.4em;font-size:11px;color:var(--cy);font-weight:800}
-#load h1{margin:8px 0 18px;font-size:26px;letter-spacing:.08em}
-#load .bar{height:10px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;border:1px solid var(--bd)}
-#load .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2a8cff,var(--cy));box-shadow:0 0 16px var(--cy);transition:width .15s}
-#load small{display:block;margin-top:10px;opacity:.75}
-#load .tip{margin-top:22px;font-size:12px;opacity:.6}
+#load{position:fixed;inset:0;z-index:50;overflow:hidden;background:#05070f;color:#fff;font-family:inherit;--ac:#38f2ff}
+#load .sl{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transform:scale(1.02);transition:opacity 1.1s ease}
+#load .sl.on{opacity:1;animation:kb 7s linear forwards}
+@keyframes kb{from{transform:scale(1.02) translate(0,0)}to{transform:scale(1.14) translate(-1.2%,-.8%)}}
+#load .vg{position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 40%,transparent 45%,rgba(0,0,0,.55) 100%),linear-gradient(180deg,rgba(0,0,0,.55) 0,transparent 22%,transparent 48%,rgba(2,4,10,.92) 100%)}
+#load .cut{position:absolute;left:-6%;bottom:max(54px,9.5vh);width:62%;height:4px;background:var(--ac);transform:skewX(-35deg);box-shadow:0 0 24px var(--ac);opacity:.9}
+#load .brand{position:absolute;top:max(16px,3.2vh);left:max(18px,3vw);display:flex;align-items:center;gap:10px;font-weight:900;letter-spacing:.42em;font-size:clamp(10px,1.5vw,13px);text-shadow:0 2px 10px #000}
+#load .brand i{width:26px;height:4px;background:var(--ac);box-shadow:0 0 14px var(--ac);transform:skewX(-35deg)}
+#load .pl{position:absolute;top:max(16px,3.2vh);right:max(18px,3vw);font-size:clamp(9px,1.3vw,12px);letter-spacing:.2em;font-weight:800;padding:6px 12px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.35);backdrop-filter:blur(4px)}
+#load .info{position:absolute;left:max(18px,3vw);right:max(18px,3vw);bottom:calc(max(54px,9.5vh) + 18px)}
+#load .tg{display:inline-block;background:var(--ac);color:#04060c;font-weight:900;letter-spacing:.22em;font-size:clamp(9px,1.4vw,13px);padding:5px 12px;transform:skewX(-12deg);margin-bottom:10px}
+#load h1{margin:0;font-size:clamp(28px,6.4vw,68px);line-height:.95;letter-spacing:.03em;font-style:italic;font-weight:900;text-shadow:0 4px 24px rgba(0,0,0,.8),0 0 40px color-mix(in srgb,var(--ac) 45%,transparent)}
+#load h1 small{display:block;margin:8px 0 0;font-size:clamp(11px,1.9vw,18px);letter-spacing:.34em;font-style:normal;font-weight:700;opacity:.85;color:var(--ac)}
+#load .cap{margin-top:14px;font-size:clamp(11px,1.6vw,15px);opacity:.9;max-width:62ch;text-shadow:0 2px 8px #000;min-height:1.3em;transition:opacity .4s}
+#load .dots{position:absolute;right:max(18px,3vw);bottom:calc(max(54px,9.5vh) + 22px);display:flex;gap:6px}
+#load .dots b{width:22px;height:4px;background:rgba(255,255,255,.3);transform:skewX(-35deg);transition:.4s}
+#load .dots b.on{background:var(--ac);box-shadow:0 0 10px var(--ac);width:38px}
+#load .foot{position:absolute;left:0;right:0;bottom:0;height:max(54px,9.5vh);padding:0 max(18px,3vw);display:flex;align-items:center;justify-content:space-between;gap:16px;background:linear-gradient(0deg,rgba(0,0,0,.85),rgba(0,0,0,.35))}
+#load .foot .st{display:flex;flex-direction:column;gap:3px;min-width:0}
+#load #loadTip{font-size:clamp(11px,1.5vw,14px);font-weight:700;letter-spacing:.06em;opacity:.95;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#load .tip{font-size:clamp(10px,1.3vw,12px);opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#load .pc{font-size:clamp(22px,4vw,38px);font-weight:900;font-style:italic;letter-spacing:.02em;font-variant-numeric:tabular-nums;text-shadow:0 0 18px color-mix(in srgb,var(--ac) 60%,transparent)}
+#load .pc em{font-size:.5em;font-style:normal;opacity:.7;margin-left:2px}
+#load .bar{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.14)}
+#load .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 55%,#000),var(--ac));box-shadow:0 0 18px var(--ac);transition:width .25s}
 /* HUD */
 #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
 #hud > *{pointer-events:auto}
@@ -264,7 +281,36 @@ html.cy-web #btns{bottom:calc(84px + var(--sa-b))}html.cy-web #emotes{bottom:cal
 <div id="quick" class="hidden"></div>
 <div id="fps" class="hidden"></div>
 
-<div id="load"><div class="card"><div class="k">CYBERARENA</div><h1>VALE DA CASONA</h1><div class="bar"><i id="loadFill"></i></div><small id="loadTip">Preparando…</small><div class="tip" id="loadHint"></div></div></div>
+<div id="load"><div id="ldSl"></div><div class="vg"></div><div class="cut"></div>
+<div class="brand"><i></i>CYBERARENA</div><div class="pl" id="ldPl"></div>
+<div class="info"><div class="tg" id="ldTag"></div><h1 id="ldName"></h1><div class="cap" id="ldCap"></div></div>
+<div class="dots" id="ldDots"></div>
+<div class="foot"><div class="st"><span id="loadTip">Preparando…</span><span class="tip" id="loadHint"></span></div><div class="pc"><span id="ldPc">0</span><em>%</em></div></div>
+<div class="bar"><i id="loadFill"></i></div></div>
+<script>
+(function(){
+  var q=new URLSearchParams(location.search),m=q.get('mode')||'battle';
+  var C={
+   battle:{n:'BATALHA',sub:'VALE ESMERALDA',tag:'ÚLTIMO DE PÉ',pl:'16 JOGADORES',ac:'#ff3d5a',img:'battle',cap:['Singularidade, Fenda Sísmica e Flash tomam a arena.','Escudos de energia contra tudo que vier.','16 entram. Só um fica de pé.']},
+   open:{n:'MUNDO ABERTO',sub:'VALE ESMERALDA',tag:'SOCIAL · SEM COMBATE',pl:'ATÉ 16 JOGADORES',ac:'#35e0a1',img:'open',cap:['Rios, florestas e acampamentos ao redor da Cúpula Esmeralda.','Converse, use emotes e encontre outros jogadores.','Entre e saia quando quiser.']},
+   train:{n:'TREINO',sub:'VALE ESMERALDA',tag:'SEM PRESSÃO',pl:'TREINO',ac:'#35e0a1',img:'open',cap:['Teste poderes, combos e movimentos com calma.','Os bots não atacam: pratique à vontade.','Evolua antes de entrar na arena.']},
+   space:{n:'TREINO ESPACIAL',sub:'TESTE DE PODERES',tag:'MUNDO ESPACIAL',pl:'ONLINE · TREINO',ac:'#58a6ff',img:'space',cap:['Ilhas flutuantes, cristais e nebulosas.','Energia recarrega rápido: teste cada poder.','Singularidade, Fenda, Flash e muito mais.']},
+   soccer_gold:{n:'FUTEBOL',sub:'ESTÁDIO DOURADO',tag:'PÔR DO SOL',pl:'ATÉ 16 JOGADORES',ac:'#ffb020',img:'soccer_gold',cap:['Poderes e bola no mesmo jogo.','Chute, passe e marque sob o pôr do sol.','Quem marcar mais, leva a taça.']},
+   soccer_blue:{n:'FUTEBOL',sub:'ESTÁDIO AZUL',tag:'NOITE',pl:'ATÉ 16 JOGADORES',ac:'#38b6ff',img:'soccer_blue',cap:['Noite de decisão sob os refletores.','Chute, passe e marque.','Quem marcar mais, leva a taça.']}
+  };
+  var k=m==='soccer'?'soccer_gold':m; var c=C[k]||C.battle, L=document.getElementById('load');
+  L.style.setProperty('--ac',c.ac);
+  document.title='CyberArena · '+c.n+(c.sub?' · '+c.sub:'');
+  document.getElementById('ldTag').textContent=c.tag; document.getElementById('ldPl').textContent=c.pl;
+  document.getElementById('ldName').innerHTML=c.n+'<small>'+c.sub+'</small>';
+  var sl=document.getElementById('ldSl'),dots=document.getElementById('ldDots'),cap=document.getElementById('ldCap'),els=[],ds=[];
+  for(var i=1;i<=3;i++){var d=document.createElement('div');d.className='sl';d.style.backgroundImage='url(loading/'+c.img+'_'+i+'.webp)';sl.appendChild(d);els.push(d);var b=document.createElement('b');dots.appendChild(b);ds.push(b);}
+  var cur=0;function show(i){els.forEach(function(e,j){e.classList.remove('on');if(j===i){void e.offsetWidth;e.classList.add('on');}});ds.forEach(function(e,j){e.classList.toggle('on',j===i)});cap.style.opacity=0;setTimeout(function(){cap.textContent=c.cap[i];cap.style.opacity=.9},300);}
+  show(0);var iv=setInterval(function(){if(!L.offsetParent){clearInterval(iv);return}cur=(cur+1)%3;show(cur)},4800);
+  var f=document.getElementById('loadFill'),pc=document.getElementById('ldPc'),mx=0;
+  new MutationObserver(function(){var v=parseInt(f.style.width)||0;if(v>mx){mx=v;pc.textContent=mx}}).observe(f,{attributes:true,attributeFilter:['style']});
+})();
+</script>
 <div id="ovDeath" class="ov hidden"><div class="card panel"><div class="k">ELIMINADO</div><div class="big" id="dPlace">#16</div><h2 id="dBy">Você foi eliminado</h2><div class="row"><button id="bSpec">ASSISTIR</button><button id="bDeathOut" class="prim">VER RESULTADO</button></div></div></div>
 <div id="ovWin" class="ov hidden"><div class="card panel"><div class="k">#1 · ÚLTIMO DE PÉ</div><div class="big" style="background:linear-gradient(180deg,#fff3b0,#ffcf4a);-webkit-background-clip:text;background-clip:text">VITÓRIA CYBER!</div><h2 id="wK">0 abates</h2><div class="row"><button id="bWinOut" class="gold">VER RESULTADO</button></div></div></div>
 <div id="ovRes" class="ov hidden"><div class="card panel"><div class="k">RESULTADO DA PARTIDA</div><h2 id="rTitle">#1</h2><div class="res"><div><small>COLOCAÇÃO</small><b id="rPl">#1</b></div><div><small>ABATES</small><b id="rK">0</b></div><div><small>TROFÉUS</small><b id="rT">+0</b></div></div>

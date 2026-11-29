@@ -90,14 +90,17 @@ export function stepRigged(h, dt, ac) {
   if (h.dead && !r.wasDead) { r.wasDead = true; if (!ctl.lying) ctl.fall('back'); }
   else if (!h.dead && r.wasDead) { r.wasDead = false; ctl.getUp(); }
   // nova ação do Hero → clipe
-  if (last && last !== r.lastRec && last.t < .1) {
-    r.lastRec = last; r.holdRec = null;
-    const mv = MOVE_KEY[last.key];
+  // v3: processa TODAS as ações novas do quadro. Antes só a última contava: um golpe + um pouso/pulo/reação no mesmo quadro "engolia" o golpe (ele atravessava sem animação).
+  r.seen = r.seen || new WeakSet(); let atkNow = false;
+  for (const last of acts) {
+    if (r.seen.has(last)) continue; r.seen.add(last); if (last.t >= .5) continue; if (atkNow && last.a && last.a.soft) continue;
+    r.lastRec = last;
+    const mv = MOVE_KEY[last.key]; if (mv) { atkNow = true; r.holdRec = null; }
     if (mv) { const t = h.fightTarget; ctl.strike(mv, t && t.atlasRig ? t.atlasRig.id : r.id, t, last.key); r.props && r.props.show(null); }
     else if (last.name && last.name.startsWith('emote_')) { r.emoting = last; }
-    else if (last.key === 'slide') { ctl.doSlide(last.a.dur || .9); }
+    else if (last.key === 'slide') { r.holdRec = null; ctl.doSlide(last.a.dur || .9); }
     else if (ONCE[last.key]) {
-      const m = ONCE[last.key], dur = last.a.dur, hold = !!HOLD[last.key];
+      r.holdRec = null; const m = ONCE[last.key], dur = last.a.dur, hold = !!HOLD[last.key];
       const ev = ctl.once(m); if (ev && dur > .05 && !hold && !ev.loop) { const want = Math.max(.35, dur); const sp = clamp01(ev.end / want, .7, 2.2); ev.ts = sp * Math.sign(ev.ts || 1); }
       if (hold || (ev && (ev.loop || ev.hold))) r.holdRec = last;
       r.props && r.props.forAction(last.key);

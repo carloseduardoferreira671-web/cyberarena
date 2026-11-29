@@ -13,6 +13,8 @@ import { MOVES } from './moves.js';
 import { EMOTES } from './clipctl.js';
 import { SOFT as SOFTBODY } from './softbody.js';
 import { Realm, REALM_X } from './realm.js';
+import { Path, chaseCam, charShot, pickShot, makeCore, replayTag, caption, whiteCut, smooth as dirSm } from './cinedir.js';
+import { LAYOUT } from './w2/layout.js';
 import { Stadium } from './stadium.js';
 import { createSoccer } from './soccer.js';
 import { ensurePacks } from './packs_ui.js';
@@ -450,7 +452,7 @@ function tickCombat(a, dt) {
   if (a.lunge) { const L = a.lunge, st = Math.min(dt, L.dur - L.t); if (st > 0) { const f = L.dist * st / L.dur; a.x += L.dx * f; a.z += L.dz * f; } L.t += dt; if (L.t >= L.dur) a.lunge = null; }
   if (a.down) { a.downT += dt; if (!a.alive) { a.down = false; return; } const dn = DOWN_T[a.downKind] || 1.2; if (!a.gettingUp && a.downT >= dn) { a.gettingUp = true; a.play('getup'); } if (a.downT >= dn + GETUP_T) { a.down = false; a.gettingUp = false; } }
 }
-const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _cU = new THREE.Vector3(0, 1, 0);
 /* ===================================================== diretor de cenas (estilo Budokai Tenkaichi / Sparking Zero) =====================================================
    Cada poder grande vira uma mini-animação: sequência de planos (contra-plongée, close no rosto, macro das mãos, câmera seguindo o projétil, reação da vítima,
    órbita, plano geral) com zoom, faixas de cinema e câmera lenta no impacto. A cena só toca se o cálculo disser que o ataque acerta, para quem ataca e para quem é atingido, e NÃO pode ser pulada. */
@@ -466,15 +468,17 @@ function cineStart(a, shots, o = {}) {
   if ((a !== me && o.victim !== me) || CIN.s || spaceSt || novaFocus || a.novaSequence || !a.alive) return;
   let pre = 0; for (const s of shots) if (s.w) pre += s.w; const k = o.pre && pre ? o.pre / pre : 1, list = []; let t = 0;
   for (const s of shots) { const d = s.w ? s.w * k : s.d; list.push({ ...s, t0: t, t1: t + d }); t += d; }
-  CIN.s = { a, list, t: 0, dur: t, tgt: o.tgt || null, proj: null, lock: true }; letterbox(t + .1); colorGrade(o.pal != null ? o.pal : SKINS[a.skin].accent, t, o.pal2);
+  CIN.s = { a, list, t: 0, dur: t, tgt: o.tgt || null, proj: null, lock: true, ev: (o.ev || []).slice().sort((x, y) => x.t - y.t) }; letterbox(t + .1); colorGrade(o.pal != null ? o.pal : SKINS[a.skin].accent, t, o.pal2);
 }
 function cineApply(dt) {
   const c = CIN.s; if (!c) return;
-  const a = c.a; c.t += dt;
-  if (!a.alive || c.t >= c.dur || spaceSt) { CIN.s = null; camS.init = false; camS.cur = null; return; }
+  const a = c.a; c.t += Math.min(.05, dtS);   // v2: a cena corre em tempo REAL (a câmera lenta do replay só desacelera o jogo, não a câmera)
+  if (!a.alive || c.t >= c.dur || spaceSt) { if (c.rp) replayTag(false); CIN.s = null; camS.init = false; camS.cur = null; return; }
+  while (c.ev.length && c.ev[0].t <= c.t) { const e = c.ev.shift(); try { e.fn(c); } catch (_) { } }
   const sh = c.list.find(s => c.t < s.t1) || c.list[c.list.length - 1], u = clamp((c.t - sh.t0) / Math.max(.01, sh.t1 - sh.t0), 0, 1), e = cSm(u), L = lerp, sd = sh.side || 1;
   a.chest(_cA); _cF.set(Math.sin(a.yaw), 0, Math.cos(a.yaw)); _cS.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw));
-  if (c.tgt && c.tgt.alive) c.tgt.chest(_cT); else _cT.copy(_cA).addScaledVector(_cF, 22);
+  if (c.tgt && c.tgt.alive) { c.tgt.chest(_cT); (c.lastT || (c.lastT = new THREE.Vector3())).copy(_cT); c.lastYaw = c.tgt.yaw; } else if (c.lastT) _cT.copy(c.lastT); else _cT.copy(_cA).addScaledVector(_cF, 22);
+  const bdir = c.bdir || _cF, bside = _cH.crossVectors(_cU, bdir).normalize().clone();
   switch (sh.k) {
     case 'low': _cP.copy(_cA).addScaledVector(_cF, -L(sh.d0, sh.d1, e)).addScaledVector(_cS, sd * 1.3); _cP.y = a.y + L(sh.h0, sh.h1, e); _cL.copy(_cA); _cL.y += .5; break;
     case 'face': _cP.copy(_cA).addScaledVector(_cF, L(sh.d0, sh.d1, e)).addScaledVector(_cS, sd * .45); _cP.y = _cA.y + .38; _cL.copy(_cA); _cL.y += .4; break;
@@ -484,6 +488,12 @@ function cineApply(dt) {
     case 'victim': _cH.subVectors(_cA, _cT); _cH.y = 0; if (_cH.lengthSq() < .01) _cH.copy(_cF).negate(); _cH.normalize(); _cP.copy(_cT).addScaledVector(_cH, L(sh.d0, sh.d1, e)).addScaledVector(_cS, sd * 2.2); _cP.y = _cT.y + sh.h; _cL.copy(_cT); break;
     case 'wide': _cH.copy(_cA).add(_cT).multiplyScalar(.5); _cP.copy(_cH).addScaledVector(_cS, sd * L(sh.r0, sh.r1, e)); _cP.y = _cH.y + sh.h; _cL.copy(_cH); break;
     case 'top': _cP.copy(_cA).addScaledVector(_cF, -3); _cP.y = a.y + L(sh.h0, sh.h1, e); _cL.copy(_cA); break;
+    // ---- v2 (laser do Cyber): planos da vítima e do feixe ----
+    case 'beam': { if (c.bo) { _cH.copy(c.bo).addScaledVector(bdir, c.blen * e); _cP.copy(_cH).addScaledVector(bdir, -L(sh.d0, sh.d1, e)).addScaledVector(bside, sd * (sh.lat || 4)); _cP.y = Math.max(_cH.y + 1.4, _cP.y); _cL.copy(_cH).addScaledVector(bdir, 5); } else { _cP.copy(_cA).addScaledVector(_cF, -6); _cL.copy(_cT); } break; }   // a câmera cavalga o feixe até o alvo
+    case 'strike': _cP.copy(_cT).addScaledVector(bside, sd * L(sh.d0, sh.d1, e)).addScaledVector(bdir, -L(sh.b0 || 1, sh.b1 || 2.5, e)); _cP.y = _cT.y + (sh.h == null ? .35 : sh.h); _cL.copy(_cT); break;        // perfil do impacto
+    case 'vface': { const ty = c.lastYaw || 0, fx_ = Math.sin(ty), fz_ = Math.cos(ty); _cL.copy(_cT); _cL.y += .42; _cP.copy(_cL); _cP.x += fx_ * L(sh.d0, sh.d1, e) + fz_ * sd * .4; _cP.z += fz_ * L(sh.d0, sh.d1, e) - fx_ * sd * .4; _cP.y += .06; break; }   // rosto da vítima
+    case 'vorbit': { const g = L(sh.a0, sh.a1, e); _cP.copy(_cT).addScaledVector(bdir, -Math.cos(g) * sh.r).addScaledVector(bside, Math.sin(g) * sh.r * sd); _cP.y = _cT.y + sh.h; _cL.copy(_cT); break; }
+    case 'vlow': _cP.copy(_cT).addScaledVector(bdir, -L(sh.d0, sh.d1, e)).addScaledVector(bside, sd * 1.3); _cP.y = _cT.y - (sh.down == null ? 1.25 : sh.down); _cL.copy(_cT); _cL.y += .35; break;
   }
   _cP.y = Math.max(_cP.y, envOf(a).groundAt(_cP.x, _cP.z, _cP.y + 3) + .35);
   const sk = shake.out; camera.position.copy(_cP); if (sk) camera.position.add(_cH.set(sk.x, sk.y, sk.z)); camera.lookAt(_cL);
@@ -719,13 +729,25 @@ function doFlash(a, target, remote, rdir) {
   const r = a.play('flash'), col = SKINS[a.skin].accent, auth = authOf(a); sfx('novaCharge', a, .8); a.hero.setGlow(1);
   const hands = () => { if (!a.alive) return null; const p = a.hero.getHand('r', new THREE.Vector3()), q = a.hero.getHand('l', new THREE.Vector3()); return p.add(q).multiplyScalar(.5); };
   powers.charge(hands, r.impact, col); aura(a, r.impact + .25, col);
-  { const hv = cineVictim(a, 'flash', t, rdir); if (hv) cineStart(a, [{ k: 'low', w: .34, d0: 7, d1: 3.6, h0: .2, h1: 1.1, fov0: 64, fov1: 48 }, { k: 'face', w: .3, d0: 1.9, d1: 1.2, fov: 34, side: -1 }, { k: 'macro', w: .24, d0: 1.5, d1: 1.0, fov: 42 },
-    { k: 'follow', d: .75, d0: 5, d1: 9, lat: 6.5, fov0: 80, fov1: 62 }, { k: 'victim', d: .7, d0: 10, d1: 5, h: 1.3, fov: 46, side: -1 }, { k: 'orbit', d: .6, r: 9, a0: .3, a1: 2.3, h: 2.2, fov: 56 }, { k: 'wide', d: .45, r0: 22, r1: 30, h: 8, fov0: 50, fov1: 60 }], { pre: r.impact, tgt: hv, victim: hv }); }
+  const FL = { o: null, dir: null, len: 75 };   // preenchido no disparo (o replay reaproveita)
+  { const hv = cineVictim(a, 'flash', t, rdir); if (hv) {
+    const P0 = r.impact, D1 = .55, D2 = .55, D3 = .5, RP = P0 + D1 + D2 + D3;   // cena: carga → cavalga o feixe → impacto → rosto → REPLAY
+    const replay = () => { const c = CIN.s; if (!c) return; c.rp = true; replayTag(true); whiteCut(240); G.slowUntil = performance.now() + 4700; if (post) post.kick(.03); sfx('beam', a, .6);
+      if (FL.o) { powers.megaBeam(FL.o, FL.dir, FL.len, 2.2, .9, col); const hp = hv.chest(new THREE.Vector3()); fx.impact(hp, 0xffffff, true); fx.ring(hp.x, hp.y, hp.z, col, 6, .5, .3); fx.flash(hp, 0xffffff, 6, .25); powers.cinemaLight(() => hv.chest(new THREE.Vector3()), 1.2, col, 12, { gain: 1.2 }); }
+      if (hv.alive) { hv.play('hit', a.yaw); hv.hero.hitFlash && hv.hero.hitFlash(); } };
+    cineStart(a, [{ k: 'low', w: .34, d0: 7, d1: 3.6, h0: .2, h1: 1.1, fov0: 64, fov1: 48 }, { k: 'face', w: .3, d0: 1.9, d1: 1.2, fov: 34, side: -1 }, { k: 'macro', w: .24, d0: 1.5, d1: 1.0, fov: 42 },
+      { k: 'beam', d: D1, d0: 6, d1: 9, lat: 5, fov0: 84, fov1: 64 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 },
+      { k: 'strike', d: .9, d0: 5.4, d1: 3.2, b0: 2.5, b1: 1, h: -.2, fov0: 40, fov1: 30, side: 1 }, { k: 'vorbit', d: 1.25, a0: .35, a1: 2.7, r: 5.2, h: 1.5, fov: 44, side: 1 }, { k: 'vlow', d: .85, d0: 6, d1: 3.4, fov0: 58, fov1: 40, side: -1 },
+      { k: 'vface', d: .7, d0: 1.5, d1: .95, fov: 27, side: -1 }, { k: 'wide', d: .85, r0: 20, r1: 30, h: 7, fov0: 56, fov1: 68 }],
+      { pre: P0, tgt: hv, victim: hv, ev: [{ t: P0 + D1, fn: () => { cineKick(10, 260); animeFrame(); } }, { t: RP, fn: replay }, { t: RP + 4.4, fn: () => replayTag(false) }] }); } }
   if (!remote) { const d = t ? new THREE.Vector3(t.x - a.x, (t.y + 1.6) - (a.y + 2), t.z - a.z).normalize() : new THREE.Vector3(Math.sin(a.yaw), -.03, Math.cos(a.yaw)); rdir = [r2(d.x), r2(d.y), r2(d.z)]; sendFx(a, 'flash', { d: rdir }); }
   a.pending.push({ t: r.impact, fn: () => { if (!a.alive) return; const o = hands(); let dir = new THREE.Vector3(...rdir);
     if (t && t.alive) dir = t.chest(_v1).sub(o).normalize(); dir.y = clamp(dir.y, -.25, .25); dir.normalize();
     speedLines(1.2); if (a === me) cineKick(8, 140); else if (Math.hypot(camS.tx - a.x, camS.tz - a.z) < 40) cineKick(3, 0);
-    const LEN = 75, R = 2.6, DUR = 1.15; registerFlashShot(a, o, dir); powers.megaBeam(o, dir, LEN, R, DUR, col); powers.cinemaLight(() => o, DUR + .3, col, 13, { gain: 1 }); powers.cinemaLight(() => o.clone().addScaledVector(dir, 6), .5, 0xffffff, 18, { gain: .4 }); sfx('beam', a); sfx('super', a, .8);
+    const R = 2.6, DUR = 1.15; let LEN = 75;   // v2: o feixe termina no PRIMEIRO personagem atingido (antes atravessava tudo até 75 m e a animação mostrava o fim do raio)
+    { let best = 75; for (const e of enemiesOf(a)) { const rx = e.x - o.x, ry = e.y + 1.5 - o.y, rz = e.z - o.z, al = rx * dir.x + ry * dir.y + rz * dir.z; if (al < 0 || al > 75) continue; if (Math.hypot(rx - dir.x * al, ry - dir.y * al, rz - dir.z * al) > R + .7) continue; if (al < best) best = al; } if (best < 75) LEN = Math.min(75, best + 1.2); }
+    FL.o = o.clone(); FL.dir = dir.clone(); FL.len = LEN; if (CIN.s && CIN.s.a === a) { CIN.s.bo = o.clone(); CIN.s.bdir = dir.clone(); CIN.s.blen = LEN; }
+    registerFlashShot(a, o, dir); powers.megaBeam(o, dir, LEN, R, DUR, col); powers.cinemaLight(() => o, DUR + .3, col, 13, { gain: 1 }); powers.cinemaLight(() => o.clone().addScaledVector(dir, 6), .5, 0xffffff, 18, { gain: .4 }); sfx('beam', a); sfx('super', a, .8);
     if (Math.hypot(camS.tx - o.x, camS.tz - o.z) < 45) { G.shake = Math.max(G.shake, a === me ? .9 : 1.1); powers.screenFlash('rgba(220,250,255,.85)', .35, a === me ? .55 : .8); }
     // destruição do cenário ao longo do feixe
     const end = o.clone().addScaledVector(dir, LEN);
@@ -741,33 +763,91 @@ function doFlash(a, target, remote, rdir) {
     zap(); const iv = setInterval(() => { if (++ticks > 4 || !a.alive) return clearInterval(iv); zap(); }, 230); } });
   return true;
 }
+/* ===================================================== SUPERNOVA v2: voo pelos mundos REAIS =====================================================
+   Cada cena do passeio mostra um mundo de verdade do jogo — o Vale da Casona (rios, floresta, acampamentos, a casona), o Espaço de Treino (ilhas flutuantes, cristais, pontes
+   de luz) e o Estádio — com a câmera de perseguição voando baixo atrás do núcleo da supernova, atravessando o cenário. O mundo onde a partida acontece é o último.
+   Os mundos que não estão carregados (ex.: o Estádio numa partida de batalha) são construídos na hora, escondidos atrás do corte branco. */
+const NOVA_OFF = 9.2, NOVA_SCENE = 4.7, NOVA_T0 = 6.6, NOVA_DUR = 19.2 + NOVA_OFF; let tourOn = false; const tourX = { realm: null, stadium: null };
+const worldOfMode = () => MODE === 'soccer' ? 'estadio' : (MODE === 'space' || MODE === 'train') ? 'treino' : 'vale';
+function tourSnapshot() { return { objs: worldObjs.map(o => o.visible), realmVis: realm && realm.group ? realm.group.visible : false, hemiC: hemi.color.clone(), hemiG: hemi.groundColor.clone(), hemiI: hemi.intensity, sunC: sun.color.clone(), sunI: sun.intensity, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, exp: renderer.toneMappingExposure, cull: world.cullHold }; }
+function tourRestore(sn) {
+  if (!sn) return; worldObjs.forEach((o, i) => { if (!(o.isLight || o === sun.target)) o.visible = sn.objs[i]; }); if (realm && realm.group) realm.group.visible = sn.realmVis;
+  for (const k of ['realm', 'stadium']) if (tourX[k] && tourX[k].group && tourX[k] !== realm) tourX[k].group.visible = false;
+  hemi.color.copy(sn.hemiC); hemi.groundColor.copy(sn.hemiG); hemi.intensity = sn.hemiI; sun.color.copy(sn.sunC); sun.intensity = sn.sunI; scene.fog.color.copy(sn.fogC); scene.fog.near = sn.fogN; scene.fog.far = sn.fogF; renderer.toneMappingExposure = sn.exp; world.cullHold = sn.cull;
+}
+function tourLight(L, fallback) { const l = L || fallback; if (!l) return; hemi.color.set(l.hemiC); hemi.groundColor.set(l.hemiG); hemi.intensity = l.hemiI; sun.color.set(l.sunC); sun.intensity = l.sunI; scene.fog.color.set(l.fogC); scene.fog.near = l.fogN; scene.fog.far = l.fogF; renderer.toneMappingExposure = l.exp; }
+function tourHideAll() { for (const o of worldObjs) { if (o.isLight || o === sun.target) continue; o.visible = false; } if (realm && realm.group) realm.group.visible = false; for (const k of ['realm', 'stadium']) if (tourX[k] && tourX[k].group) tourX[k].group.visible = false; }
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+function showWorld(name, sn) {   // mostra só o mundo pedido (com a luz dele) e devolve o trilho do núcleo + câmera + legenda
+  tourHideAll();
+  if (name === 'vale') {
+    worldObjs.forEach((o, i) => { if (!(o.isLight || o === sun.target)) o.visible = ENV.realmOn ? (o.userData.wasVis ?? true) : sn.objs[i]; });
+    hemi.color.copy(ENV.hemiC); hemi.groundColor.copy(ENV.hemiG); hemi.intensity = ENV.hemiI; sun.color.copy(ENV.sunC); sun.intensity = ENV.sunI; scene.fog.color.copy(ENV.fogC); scene.fog.near = ENV.fogN; scene.fog.far = ENV.fogF; renderer.toneMappingExposure = ENV.exp; world.cullHold = false;
+    const S = (world.w && world.w.S) || 1, th = (x, z) => { const y = world.terrainAt(x, z); return Number.isFinite(y) ? y : 0; }, g = (x, z, h) => V3(x * S, Math.max(th(x * S, z * S), WATER_Y) + h, z * S), gr = (x, z) => Math.max(th(x, z), WATER_Y), T = LAYOUT.temple;
+    return { path: new Path([g(8, -78, 46), g(5, -60, 24), g(5, -44, 13), g(8, -30, 8), g(T.x + 14, T.z - 10, 22), g(T.x, T.z, 36), g(-6, 0, 16), g(2, 17, 6), g(14, 25, 4.5), g(24, 31, 5), g(40, 18, 7)]), ground: gr,
+      cam: { back: 12, h: 3.2, lat: 3.5, swing: 3, ahead: 10, fov0: 62, fov1: 82, min: 2 }, scale: 1.15, title: 'VALE DA CASONA', sub: 'RIOS · FLORESTAS · ACAMPAMENTOS · A CASONA DE CÚPULA VERDE', color: '#7be39a' };
+  }
+  world.cullHold = true;
+  if (name === 'treino') {
+    const R = realm instanceof Realm ? realm : (tourX.realm || (tourX.realm = new Realm(scene, Q))); if (!R.built) { R.build(); applyCinematicToonScene(R.group); } R.group.visible = true;
+    tourLight(R.light, { hemiC: 0x9a8cff, hemiG: 0x1a1030, hemiI: 1.0, sunC: 0xb8c4ff, sunI: 1.6, fogC: 0x140b2c, fogN: 70, fogF: 330, exp: 1.15 });
+    const g = (x, z, h) => { let y = R.terrainAt(REALM_X + x, z); if (y < -500) y = 0; return V3(REALM_X + x, y + h, z); }, gr = (x, z) => { const y = R.terrainAt(x, z); return y < -500 ? -50 : y; };
+    return { path: new Path([g(62, 12, 40), g(56, 10, 11), g(40, 6, 6), g(22, 3, 5), g(6, -4, 6), g(2, -18, 5), g(4, -36, 5), g(8, -56, 6), g(10, -84, 24)]), ground: gr,
+      cam: { back: 11, h: 2.4, lat: 4, swing: 3.5, ahead: 9, fov0: 58, fov1: 80, min: 1.6 }, scale: 1, title: 'ESPAÇO DE TREINO', sub: 'ILHAS FLUTUANTES · CRISTAIS · PONTES DE LUZ', color: '#9a8cff' };
+  }
+  const St = realm instanceof Stadium ? realm : (tourX.stadium || (tourX.stadium = new Stadium(scene, Q, 'gold', { qname: qBase }))); if (!St.built) { St.build(); applyCinematicToonScene(St.group); } St.group.visible = true; tourLight(St.light);
+  const X = REALM_X;
+  return { path: new Path([V3(X + 62, 40, 72), V3(X + 40, 24, 54), V3(X + 22, 10, 42), V3(X + 9, 3.4, 30), V3(X, 2.2, 12), V3(X, 1.9, -14), V3(X, 2, -34), V3(X, 1.9, -47)]), ground: () => 0,
+    cam: { back: 9, h: 2.5, lat: 2.6, swing: 2.5, ahead: 8, fov0: 60, fov1: 84, min: 1.2 }, scale: .9, title: St.venue === 'blue' ? 'ESTÁDIO AZUL' : 'ESTÁDIO DOURADO', sub: 'TORCIDA · REFLETORES · O GOL', color: '#ffc04d' };
+}
+function novaTourEnter(a, s, i) {
+  const tr = s.tour; tr.cur = i; let info = null;
+  try { info = showWorld(tr.order[i], tr.snap); } catch (e) { console.warn('supernova: mundo ' + tr.order[i], e); try { tourHideAll(); } catch (_) { } }
+  tr.info = info; whiteCut(520); if (!tr.core) tr.core = makeCore(scene, 0xffa044);
+  if (info) { caption(info.title, info.sub, 4200, info.color); tr.core.setScale(info.scale); tr.core.show(true); } else tr.core.show(false);
+  speedLines(1.1); sfx('sonic', a, .9); powers.cinemaLight(() => tr.pos.clone(), NOVA_SCENE + .3, 0xffa044, 24, { gain: 1.3 });
+}
+function novaTourStep(a, s, t) {
+  const tr = s.tour;
+  if (!tr.active) { tr.active = true; tourOn = true; if (s.sky) s.sky.group.visible = false; if (spaceSt) setSpace(false); tr.snap = tourSnapshot(); }   // sai do "espaço" e mostra os mundos de verdade
+  const i = Math.min(2, Math.floor((t - NOVA_T0) / NOVA_SCENE)); if (tr.cur !== i) novaTourEnter(a, s, i);
+  const info = tr.info; if (!info) { s.dirCam = null; return; }
+  const u = clamp((t - NOVA_T0 - i * NOVA_SCENE) / NOVA_SCENE, 0, 1), su = .02 + .96 * (u * .85 + .15 * dirSm(u));
+  info.path.at(su, tr.pos); tr.core.setPos(tr.pos); tr.core.pulse(t);
+  fx.emit(tr.pos.x, tr.pos.y, tr.pos.z, 5, { color: [1, .62, .2], speed: 2.5, up: .4, life: .7, size: .55, grav: 0 });
+  const fov = chaseCam(info.path, su, info.cam, tr.camP, tr.camL, info.ground); s.dirCam = { pos: tr.camP, look: tr.camL, fov };
+}
+function novaTourEnd(a, s, backToSpace) {   // idempotente: também é chamada se a cena for interrompida
+  const tr = s && s.tour; if (!tr || !tr.active) return; tr.active = false; tourOn = false; s.dirCam = null; if (tr.core) tr.core.show(false);
+  try { tourRestore(tr.snap); } catch (e) { console.warn('supernova: restaurar mundo', e); }
+  if (s.sky) s.sky.group.visible = true; if (backToSpace && !spaceSt) setSpace(true, new Set([a.id]), true);
+}
+
 /* CYBER · SUPERNOVA: ascensão física ao espaço, descida contínua pelos três modos empilhados
    e projétil colossal atravessando as três realidades até o modo atual. */
 function doNova(a, remote = false) {
   if (!a.alive || a.novaSequence || spaceSt || (!remote && a.hero.isBusy())) return false;
   if (!remote) { a.energy = 0; sendFx(a, 'nova', {}); }
-  if (a === me) letterbox(5.5); colorGrade(0x9fd0ff, 6, 0xffe08a);   // Supernova: branco-azulado e dourado
+  if (a === me) letterbox(NOVA_DUR + .4); colorGrade(0x9fd0ff, 6, 0xffe08a);   // Supernova: branco-azulado e dourado
   const E=envOf(a), start={x:a.x,y:a.y,z:a.z,yaw:a.yaw,dim:a.dim||null,grounded:a.grounded};
   const foe=enemiesOf(a).filter(e=>inRealm(e)===inRealm(a)&&e.dim===a.dim&&Math.hypot(e.x-a.x,e.z-a.z)<150).sort((p,q)=>Math.hypot(p.x-a.x,p.z-a.z)-Math.hypot(q.x-a.x,q.z-a.z))[0]||null;
   const dir=foe?new THREE.Vector3(foe.x-a.x,0,foe.z-a.z).normalize():new THREE.Vector3(Math.sin(a.yaw),0,Math.cos(a.yaw));
   const target=foe?new THREE.Vector3(foe.x,foe.y+1,foe.z):new THREE.Vector3(start.x+dir.x*68,E.groundAt(start.x+dir.x*68,start.z+dir.z*68,start.y+20,30)+1,start.z+dir.z*68);
   const launch=new THREE.Vector3(start.x,start.y+460,start.z), camera={yaw:camS.yaw,pitch:camS.pitch,dist:camS.dist,mode:camS.mode};
   const currentMode=MODE==='space'?'train':MODE;
-  const order=['battle','open','train'].filter(m=>m!==currentMode).concat(currentMode);
-  const s={t:0,duration:19.2,start,launch,target,dir,foe,env:E,camera,flags:{},stage:0,done:false,currentMode,order};
+  const wcur=worldOfMode(), order=['vale','treino','estadio'].filter(w=>w!==wcur).concat(wcur);   // os mundos de verdade; o mundo onde a partida acontece vem por último
+  const s={t:0,duration:NOVA_DUR,start,launch,target,dir,foe,env:E,camera,flags:{},stage:0,done:false,currentMode,order,dirCam:null,tour:{order,cur:-1,active:false,snap:null,info:null,pos:new THREE.Vector3(),camP:new THREE.Vector3(),camL:new THREE.Vector3(),core:null}};
   a.novaSequence=s;a.busyMove=20;a.pending.length=0;a.dash=null;a.vx=a.vy=a.vz=0;a.spd=0;a.grounded=false;
   a.play('blitz');a.hero.setGlow(1);solarFocus=a;novaFocus=a;
   setSpace(true,new Set([a.id]),true);
   s.sky=makeSolarStarfield(launch.clone());
-  s.stack=powers.modeWorldStack(new THREE.Vector3(start.x,start.y,start.z),target,order,130);
-  s.stackPoints=s.stack.points;
   powers.warp(()=>new THREE.Vector3(a.x,a.y+1.6,a.z),()=>new THREE.Vector3(0,1,0),3.6,0xffa044,5.5);
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+2.2,a.z),4.2,0xffa044,34,{gain:2.0,streak:2.2});
   sfx('sonic',a,1.55);if(a===me)banner('SUPERNOVA · ASCENSÃO REAL AO ESPAÇO',2200);
   return true;
 }
 function finishNovaSequence(a,s,interrupted=false){
-  if(!s||s.done)return;s.done=true;if(s.stack)s.stack.dispose();if(s.sky){s.sky.group.removeFromParent();s.sky.geometry.dispose();s.sky.shell.geometry.dispose();s.sky.shell.material.dispose();s.sky.stars.material.dispose();}
+  if(!s||s.done)return;s.done=true;novaTourEnd(a,s,false);if(s.stack)s.stack.dispose();if(s.tour&&s.tour.core){s.tour.core.dispose();s.tour.core=null;}if(s.sky){s.sky.group.removeFromParent();s.sky.geometry.dispose();s.sky.shell.geometry.dispose();s.sky.shell.material.dispose();s.sky.stars.material.dispose();}
   if(spaceSt)setSpace(false);
   a.novaSequence=null;a.busyMove=0;a.dim=s.start.dim;Object.assign(a,{x:s.start.x,y:s.start.y,z:s.start.z,yaw:s.start.yaw,vx:0,vy:0,vz:0,spd:0,grounded:s.start.grounded});
   a.hero.setGlow(.65);novaFocus=null;solarFocus=null;
@@ -787,22 +867,21 @@ function updateNovaSequence(a,dt){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));
     if(!s.flags.charge){s.flags.charge=true;a.play('omega');sfx('novaCharge',a,1.5);const starPos=s.launch.clone().add(new THREE.Vector3(0,3,0));s.chargeStar=powers.solarStar(starPos,62,9.5,0xffa044);powers.charge(()=>a.hero.getHand('r',new THREE.Vector3()).add(a.hero.getHand('l',new THREE.Vector3())).multiplyScalar(.5),3.0,0xffa044);}
     setCam(new THREE.Vector3(a.x,a.y+3,a.z),150,.22);
-  } else if(t<11.5){
+  } else if(t<11.5+NOVA_OFF){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));
-    const k=clamp((t-6.6)/4.9,0,1),seg=k*(s.stackPoints.length-1),idx=Math.min(s.stackPoints.length-2,Math.floor(seg)),f=seg-idx;
-    const p=s.stackPoints.length===1?s.stackPoints[0]:s.stackPoints[idx].clone().lerp(s.stackPoints[idx+1],f);
-    s.stage=Math.min(2,Math.floor(k*3));setCam(p.clone().add(new THREE.Vector3(0,8,0)),58,.82);
-    if(!s.flags.descend){s.flags.descend=true;a.play('channel');banner('TRÊS MODOS · CAMADAS DE REALIDADE',2200);}
-  } else if(t<12.8){
+    // v2: VOO PELOS MUNDOS REAIS — o núcleo atravessa o Vale da Casona, o Espaço de Treino e o Estádio de verdade, com a câmera dentro de cada um
+    if(!s.flags.descend){s.flags.descend=true;a.play('channel');banner('SUPERNOVA · ATRAVESSANDO OS MUNDOS',2200);}
+    novaTourStep(a,s,t);
+  } else if(t<12.8+NOVA_OFF){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));
-    const k=sm((t-11.5)/1.3),p=s.stackPoints[2].clone().lerp(s.launch.clone().add(new THREE.Vector3(0,5,0)),k);setCam(p,lerp(58,16,k),lerp(.82,.18,k));
-    if(!s.flags.returnView){s.flags.returnView=true;a.play('super');sfx('superCharge',a,1.4);}
-  } else if(t<14.35){
+    if(!s.flags.returnView){s.flags.returnView=true;novaTourEnd(a,s,true);a.play('super');sfx('superCharge',a,1.4);}
+    const k=sm((t-11.5-NOVA_OFF)/1.3),p=s.launch.clone().add(new THREE.Vector3(0,5,0));setCam(p,lerp(60,16,k),lerp(.82,.18,k));
+  } else if(t<14.35+NOVA_OFF){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));setCam(s.launch.clone().add(new THREE.Vector3(0,4,0)),14,.12);
     if(!s.flags.launch){s.flags.launch=true;
       if(spaceSt)setSpace(false);
       const from=s.launch.clone().add(new THREE.Vector3(0,1.5,0)),target=s.target.clone();s.projectileStart=from.clone();s.projectileEnd=target.clone();
-      const travel=.92;s.projectileAt=12.8;
+      const travel=.92;s.projectileAt=12.8+NOVA_OFF;
       powers.warp(()=>s.projectilePos?s.projectilePos.clone():from.clone(),()=>target.clone().sub(from).normalize(),travel,0xffb34a,7.5);
       powers.novaProjectile(from,()=>target.clone(),travel,0xffa044,()=>{
         powers.supernova(target,180,0xffa044,()=>{
@@ -815,15 +894,15 @@ function updateNovaSequence(a,dt){
       },18);
       sfx('beam',a,1.7);banner('SUPERNOVA · RUPTURA DAS TRÊS REALIDADES',2200);
     }
-    const k=clamp((t-12.8)/.92,0,1),p=s.projectileStart.clone().lerp(s.projectileEnd,k);s.projectilePos=p;setCam(p,165,.16);
+    const k=clamp((t-12.8-NOVA_OFF)/.92,0,1),p=s.projectileStart.clone().lerp(s.projectileEnd,k);s.projectilePos=p;setCam(p,165,.16);
   } else {
     if(!s.flags.impactView){s.flags.impactView=true;const p=s.projectileEnd.clone();setCam(p.clone().add(new THREE.Vector3(0,28,0)),95,.92);G.shake=Math.max(G.shake,3.4);}
-    const k=sm((t-14.35)/2.6);put(lerp(s.launch.x,s.start.x,k),lerp(s.launch.y,s.start.y,k),lerp(s.launch.z,s.start.z,k),s.start.yaw);
-    const camK=sm((t-16.0)/2.0),p=s.projectileEnd.clone().lerp(new THREE.Vector3(s.start.x,s.start.y+2.2,s.start.z),camK);setCam(p,lerp(95,10,camK),lerp(.92,.2,camK));
-    if(!s.flags.land&&t>16.5){s.flags.land=true;a.play('land',10);}
+    const k=sm((t-14.35-NOVA_OFF)/2.6);put(lerp(s.launch.x,s.start.x,k),lerp(s.launch.y,s.start.y,k),lerp(s.launch.z,s.start.z,k),s.start.yaw);
+    const camK=sm((t-16.0-NOVA_OFF)/2.0),p=s.projectileEnd.clone().lerp(new THREE.Vector3(s.start.x,s.start.y+2.2,s.start.z),camK);setCam(p,lerp(95,10,camK),lerp(.92,.2,camK));
+    if(!s.flags.land&&t>16.5+NOVA_OFF){s.flags.land=true;a.play('land',10);}
   }
   if(s.stack)s.stack.update(t);
-  if(s.sky){s.sky.group.rotation.y+=dt*.12;s.sky.stars.material.opacity=t<12.8?.96:Math.max(0,.96-(t-12.8)*.8);}
+  if(s.sky){s.sky.group.rotation.y+=dt*.12;s.sky.stars.material.opacity=t<12.8+NOVA_OFF?.96:Math.max(0,.96-(t-12.8-NOVA_OFF)*.8);}
   if(t>=s.duration)finishNovaSequence(a,s,false);
 }
 
@@ -987,6 +1066,58 @@ function doAtlasRift(a,remote=false) {
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.2,a.z),.8,0xa82cff,7,{gain:.6});return true;
 }
 
+/* ===================================================== DIRETOR v2: câmeras roteirizadas (Abismo Eterno e Supernova) =====================================================
+   O Abismo Eterno agora é uma cena de cinema: agarrão (perfil → rosto da vítima), subida ao espaço (de baixo, rosto do Atlas, plano geral), luta (cortes a cada 1–2 s entre
+   perfil, rosto, sobre o ombro, contra-plongée, órbita, vista de cima, mais um corte de rosto a cada golpe forte), queda no abismo (olhos do Atlas, acompanhando a queda, geral)
+   e um REPLAY em câmera lenta do golpe final (mesma coreografia refeita, câmeras novas). */
+const ABY_END = 36.5, _dc = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const mkF = () => ({ h: new THREE.Vector3(), c: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3() });
+function fillF(F, ac) { ac.chest(F.c); F.h.copy(F.c); F.h.y += .42; try { const j = ac.hero && ac.hero.J && ac.hero.J.head; if (j) { ac.hero.object.updateMatrixWorld(true); j.getWorldPosition(F.h); } } catch (_) { } F.f.set(Math.sin(ac.yaw), 0, Math.cos(ac.yaw)); F.r.set(Math.cos(ac.yaw), 0, -Math.sin(ac.yaw)); }
+function atlasShots() {
+  const L = [
+    { t0: 0, t1: 1.0, k: 'side', d0: 7, d1: 5, s0: -3, s1: 1, h: .8, fov0: 54, fov1: 46, side: 1 },
+    { t0: 1.0, t1: 2.4, k: 'face', of: 'V', d0: 1.8, d1: 1.25, ang: 1.0, h: .05, fov: 34 },
+    { t0: 2.4, t1: 3.6, k: 'wide', r: 8, back: 0, h0: -5, h1: -1.5, ly: 1.2, fov0: 62, fov1: 54, side: 1 },
+    { t0: 3.6, t1: 4.6, k: 'face', of: 'A', d0: 1.7, d1: 1.2, ang: -1.0, h: .1, fov: 34 },
+    { t0: 4.6, t1: 5.55, k: 'wide', r: 17, back: -4, h0: 2, h1: 7, fov0: 62, fov1: 72, side: -1 }];
+  const PAT = [
+    { k: 'side', d0: 6.8, d1: 5.2, s0: -2.5, s1: 2.5, h: .6, fov0: 50, fov1: 46, side: 1, dur: 1.8 },
+    { k: 'face', of: 'V', d0: 1.6, d1: 1.15, ang: .95, h: .05, fov: 33, dur: 1.2 },
+    { k: 'over', of: 'A', d0: 2.4, d1: 1.9, off: .6, h: .25, fov: 48, dur: 1.6 },
+    { k: 'low', of: 'V', d0: 1.2, d1: .6, off: 1.6, down: 1.5, ly: .35, fov0: 62, fov1: 54, dur: 1.3 },
+    { k: 'orbit', a0: 0, a1: 2.6, r: 7.5, h: 1.2, fov: 50, dur: 2.2 },
+    { k: 'face', of: 'A', d0: 1.7, d1: 1.2, ang: -.95, h: .1, fov: 32, dur: 1.1 },
+    { k: 'top', h0: 10, h1: 7, off: .8, fov: 55, dur: 1.4 },
+    { k: 'side', d0: 5.5, d1: 7, s0: 2, s1: -2, h: .2, fov: 44, side: -1, dur: 1.8 },
+    { k: 'over', of: 'V', d0: 2.2, d1: 1.7, off: -.6, h: .3, fov: 46, dur: 1.5 }];
+  let t = 5.55, i = 0; while (t < 25.55) { const p = PAT[i++ % PAT.length], t1 = Math.min(25.6, t + p.dur); L.push({ ...p, t0: t, t1 }); t = t1; }
+  L.push({ t0: 25.6, t1: 26.7, k: 'face', of: 'A', d0: 1.4, d1: 1.0, ang: .5, h: .05, fov: 30 },
+    { t0: 26.7, t1: 28.5, k: 'fall', of: 'V', d: 2, off: 3, h0: 6, h1: 15, ly: -1, fov0: 56, fov1: 72, side: 1 },
+    { t0: 28.5, t1: 30, k: 'wide', r: 24, back: 0, h0: 5, h1: 9, fov0: 66, fov1: 76, side: 1 },
+    { t0: 30, t1: 31.7, k: 'low', of: 'V', d0: 2.6, d1: 1.4, off: 1.5, down: 1.8, ly: .5, fov0: 64, fov1: 48 },                  // ---- REPLAY ----
+    { t0: 31.7, t1: 33.6, k: 'fall', of: 'V', d: 2.2, off: 2.8, h0: 7, h1: 17, ly: -1, fov0: 56, fov1: 70, side: -1 },
+    { t0: 33.6, t1: 35.2, k: 'face', of: 'A', d0: 1.4, d1: 1.0, ang: -.5, fov: 30 },
+    { t0: 35.2, t1: ABY_END + 1, k: 'wide', r: 30, back: 0, h0: 6, h1: 10, fov0: 68, fov1: 62, side: -1 });
+  return L;
+}
+function atlasCam(a, s) {
+  const v = s.victim, P = s.P || (s.P = { A: mkF(), V: mkF(), C: new THREE.Vector3(), D: new THREE.Vector3(), R: new THREE.Vector3() });
+  fillF(P.A, a); fillF(P.V, v); P.C.addVectors(P.A.c, P.V.c).multiplyScalar(.5); P.D.copy(s.dir); P.R.set(-s.dir.z, 0, s.dir.x);
+  let sh = pickShot(s.shots, s.t), u = 0;
+  if (s.cut && s.t < s.cut.until) { sh = s.cut.sh; u = clamp((s.t - s.cut.t0) / Math.max(.01, s.cut.until - s.cut.t0), 0, 1); }
+  else { if (!sh) sh = s.shots[s.shots.length - 1]; u = clamp((s.t - sh.t0) / Math.max(.01, sh.t1 - sh.t0), 0, 1); }
+  return charShot(sh, u, P, _dc.pos, _dc.look);
+}
+/* aplica a câmera roteirizada por cima da câmera normal (chamada em updateCamera, depois do cineApply) */
+function seqCamApply(dt) {
+  const f = solarFocus; if (!f) return; let fov = null;
+  if (f.atlasSequence && !f.atlasSequence.done && f.atlasSequence.victim) fov = atlasCam(f, f.atlasSequence);
+  else if (f.novaSequence && f.novaSequence.dirCam) { const d = f.novaSequence.dirCam; _dc.pos.copy(d.pos); _dc.look.copy(d.look); fov = d.fov; }
+  if (fov == null) return;
+  const sk = shake.out; camera.position.copy(_dc.pos); if (sk) camera.position.add(_v1.set(sk.x, sk.y, sk.z)); camera.lookAt(_dc.look);
+  camera.fov += (fov - camera.fov) * (1 - Math.exp(-Math.min(.05, dt) * 12)); camera.updateProjectionMatrix(); world.camFov = camera.fov * PI / 180; camS.tx = _dc.look.x; camS.ty = _dc.look.y; camS.tz = _dc.look.z;
+}
+
 /* ATLAS · ABISMO ETERNO: sequência cinematográfica 3D de força física, sem efeitos gráficos. */
 function doAbyssFist(a, target, remote = false) {
   if (!remote && (spaceSt || a.energy < 100 || a.atlasSequence || a.atlasVictim || a.vault || a.climb || a.drop || a.held || a.dash || a.hero.isBusy())) return false;
@@ -997,7 +1128,7 @@ function doAbyssFist(a, target, remote = false) {
   const start = { a: { x: a.x, y: a.y, z: a.z, yaw: a.yaw, dim: a.dim || null }, v: { x: v.x, y: v.y, z: v.z, yaw: v.yaw, dim: v.dim || null } };
   const center = new THREE.Vector3((a.x + v.x) * .5, Math.max(a.y, v.y) + 92, (a.z + v.z) * .5);
   const ids = new Set([a.id, v.id]); const camera = { yaw: camS.yaw, pitch: camS.pitch, dist: camS.dist, mode: camS.mode };
-  const s = { t: 0, duration: 30, victim: v, start, center, dir, yaw, ids, camera, flags: {}, hits: 0, nextHit: 5.65, startAt: performance.now(), owner: a, remote };
+  const s = { t: 0, duration: ABY_END, victim: v, start, center, dir, yaw, ids, camera, flags: {}, hits: 0, nextHit: 5.65, startAt: performance.now(), owner: a, remote, shots: atlasShots(), cut: null };
   a.atlasSequence = s; v.atlasVictim = a.id; a.busyMove = v.busyMove = 30.1;
   a.vx = a.vy = a.vz = v.vx = v.vy = v.vz = 0; a.dash = v.dash = null; a.vault = v.vault = null; a.climb = v.climb = null;
   a.play('super'); v.play('hit', yaw); a.hero.setGlow(1);
@@ -1008,7 +1139,7 @@ function doAbyssFist(a, target, remote = false) {
   powers.rift(() => center.clone().add(new THREE.Vector3(0, -4, 0)), 2.4, 0x8a4cff);
   powers.warp(() => a.alive ? new THREE.Vector3(a.x, a.y + 1.6, a.z) : null, () => dir, 3, 0x8a4cff, 2.6);
   sfx('superCharge', a, 1.1);
-  if (a === me) banner('ATLAS · ABISMO ETERNO', 2200);
+  if (a === me) banner('ATLAS · ABISMO ETERNO', 2200); if (a === me || v === me) { letterbox(ABY_END + .4); caption('ABISMO ETERNO', 'ATLAS', 3400, '#b48cff'); }
   if (a === me || v === me) powers.screenFlash('rgba(120,75,255,.72)', .4, .85);
   return true;
 }
@@ -1046,7 +1177,7 @@ function atlasSequenceImpact(a, v, point, direction, strength = 1) {
 }
 function finishAtlasFist(a, s, interrupted = false) {
   if (!s || s.done) return; s.done = true; const v = s.victim;
-  if (s.hole) s.hole.dispose(); if (s.dimension) s.dimension.kill = true; a.hero.setContactElbow(null); a.hero.setContactGrip(null, null);
+  replayTag(false); if (s.hole) s.hole.dispose(); if (s.dimension) s.dimension.kill = true; a.hero.setContactElbow(null); a.hero.setContactGrip(null, null);
   if (s.camera) { camS.yaw = s.camera.yaw; camS.pitch = s.camera.mode === 'moba' ? .95 : s.camera.pitch; camS.dist = s.camera.mode === 'moba' ? 22 : s.camera.dist; camS.mode = s.camera.mode; SET.cam = camS.mode; saveSet(); $('bView').textContent = camS.mode === 'tps' ? 'CÂMERA · PERTO' : 'CÂMERA · ALTA'; camS.init = false; camS.cur = null; }
   setSpace(false); a.atlasSequence = null; a.busyMove = 0; a.hero.setGlow(.65);
   a.dim = s.start.a.dim; Object.assign(a, { x: s.start.a.x, y: s.start.a.y, z: s.start.a.z, yaw: s.start.a.yaw, vx: 0, vy: 0, vz: 0, spd: 0, grounded: true });
@@ -1058,7 +1189,7 @@ function finishAtlasFist(a, s, interrupted = false) {
 function updateAtlasFist(a, dt) {
   const s = a.atlasSequence; if (!s) return; const v = s.victim;
   if (!a.alive || !v || !v.alive) { finishAtlasFist(a, s, true); return; }
-  s.t = Math.min(30, s.t + dt); const t = s.t, c = s.center, d = s.dir; if (s.hole) s.hole.update(dt, camera);
+  s.t = Math.min(ABY_END, s.t + dt); const t = s.t, c = s.center, d = s.dir; if (s.hole) s.hole.update(dt, camera);
   const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   // Durante a coreografia os dois corpos ficam em distância de contato, sem atravessar um ao outro.
   const put = (actor, x, y, z, yaw) => { actor.x = x; actor.y = y; actor.z = z; actor.yaw = yaw; actor.vx = actor.vy = actor.vz = 0; actor.spd = 0; actor.grounded = false; actor.hero.object.position.set(x, y, z); actor.hero.object.rotation.y = yaw; actor.hero.object.updateMatrixWorld(true); };
@@ -1090,6 +1221,7 @@ function updateAtlasFist(a, dt) {
         powers.cinemaLight(() => p.clone(), .24, 0xc99aff, 8, { gain: 1.15 });
         if (authOf(a)) damage(v, 5, a, 'super', { kx: d.x * 2.8, kz: d.z * 2.8, up: .8 });
         if (a === me || v === me) G.shake = Math.max(G.shake, .48);
+        s.cut = { t0: t, until: t + .45, sh: { k: 'face', of: 'V', d0: 1.1, d1: .8, ang: -.9, h: .05, fov: 28 } };   // corte de rosto na cotovelada
       } else {
         // Sem contato geométrico, não inventa acerto: registra só o som de passagem e não aplica dano.
         sfx('whoosh', a, .72);
@@ -1107,6 +1239,7 @@ function updateAtlasFist(a, dt) {
         fx.impact(p, col, true); fx.ring(p.x, p.y, p.z, col, kick ? 6.5 : 4.2, .42, .24); fx.flash(p, 0xffffff, kick ? 5.5 : 3.2, .16);
         powers.cinemaLight(() => v.chest(new THREE.Vector3()), .22, col, kick ? 9 : 5, { gain: 1.1 });
         if (a === me || v === me) G.shake = Math.max(G.shake, kick ? .55 : .28);
+        if (kick) s.cut = { t0: t, until: t + .42, sh: { k: 'face', of: 'V', d0: 1.15, d1: .8, ang: .9, side: n % 2 ? 1 : -1, h: .04, fov: 29 } };   // corte de rosto no golpe forte
         if (authOf(a)) damage(v, kick ? 4 : 2, a, 'super', { kx: d.x * (kick ? 3 : 1.2), kz: d.z * (kick ? 3 : 1.2), up: kick ? 1.5 : .3 });
       }
     }
@@ -1115,9 +1248,17 @@ function updateAtlasFist(a, dt) {
     const k = smooth((t - 25.6) / 3.65); put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw);
     put(v, c.x + d.x * 1.2, lerp(c.y, c.y - 58, k), c.z + d.z * 1.2, s.yaw + Math.PI);
     if (!s.flags.fall) { s.flags.fall = true; powers.rift(() => c.clone().add(new THREE.Vector3(0, -20, 0)), 3.2, 0x6b35d9); fx.ring(c.x, c.y - 3, c.z, 0x8a4cff, 26, .9, .5); sfx('sonic', a, 1.2); }
-  } else {
+  } else if (t < 30) {
     if (!s.flags.boom) { s.flags.boom = true; fx.flash(c, 0xffffff, 34, .7); fx.ring(c.x, c.y - 28, c.z, 0x8a4cff, 95, 1.2, .8); powers.screenFlash('rgba(210,190,255,.95)', .4, 1); sfx('nova', a, 1.2); }
-    if (t >= 30) finishAtlasFist(a, s, false);
+    put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw); put(v, c.x + d.x * 1.2, c.y - 58, c.z + d.z * 1.2, s.yaw + Math.PI);
+  } else {
+    // REPLAY do golpe final: a mesma coreografia refeita em câmera lenta (vt = tempo "virtual" da cena original), só visual — sem dano novo
+    if (!s.flags.replay) { s.flags.replay = true; replayTag(true); whiteCut(300); a.play('super'); v.play('hit', s.yaw); sfx('superCharge', a, .7); if (post) post.kick(.03); }
+    const vt = 25.2 + (t - 30) * .6, rc = c.clone();
+    if (vt < 25.6) { const ph = vt - 5.55; put(a, c.x - d.x * .8, c.y + Math.sin(ph * 2.2) * .18, c.z - d.z * .8, s.yaw + Math.sin(ph * 1.4) * .28); put(v, c.x + d.x * .8, c.y + Math.cos(ph * 1.8) * .22, c.z + d.z * .8, s.yaw + Math.PI - Math.sin(ph * 1.4) * .28); }
+    else { const k = smooth((vt - 25.6) / 3.65); put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw); put(v, c.x + d.x * 1.2, lerp(c.y, c.y - 58, k), c.z + d.z * 1.2, s.yaw + Math.PI);
+      if (!s.flags.rp1) { s.flags.rp1 = true; const p = v.chest(new THREE.Vector3()); atlasSequenceImpact(a, v, p, d, 1.3); fx.impact(p, 0x9e78ff, true); fx.ring(p.x, p.y, p.z, 0x9e78ff, 7, .5, .3); fx.flash(p, 0xffffff, 6, .2); G.shake = Math.max(G.shake, .5); } }
+    if (t >= ABY_END) finishAtlasFist(a, s, false);
   }
 }
 
@@ -1810,7 +1951,7 @@ function updateCamera(dt) {
   G.shake = Math.max(0, G.shake - dt * 2.2); const sk = shake.update(dtS, G.shake); camera.position.set(ex + sk.x, ey + sk.y, ez + sk.z);
   camera.lookAt(camS.tx, camS.ty, camS.tz); if (sk.roll) camera.rotateZ(sk.roll); camS.init = true;
   G.fovKick = (G.fovKick || 0) * Math.exp(-dt * 5.5); const fov = (tps ? 60 + clamp(f.spd - 6, 0, 3) * 1.5 : 50) + G.fovKick; if (Math.abs(camera.fov - fov) > .05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-dt * (G.fovKick > .3 ? 16 : 4))); camera.updateProjectionMatrix(); world.camFov = camera.fov * PI / 180; }
-  cineApply(dt);
+  cineApply(dt); seqCamApply(dt);
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
   { const sd = U.uSun.value, texel = Q.shadows ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
@@ -1996,7 +2137,7 @@ function setRealm(on) {
   else { hemi.color.copy(ENV.hemiC); hemi.groundColor.copy(ENV.hemiG); sun.color.copy(ENV.sunC); scene.fog.color.copy(ENV.fogC); scene.fog.near = ENV.fogN; scene.fog.far = ENV.fogF; }
 }
 function updateEnv(dt, f) {
-  if (!me || !realm || spaceSt) return; const want = inRealm(G.spec || me); if (want !== ENV.realmOn) setRealm(want);
+  if (!me || !realm || spaceSt || tourOn) return; const want = inRealm(G.spec || me); if (want !== ENV.realmOn) setRealm(want);
   if (!ENV.realmOn && !ENV.spaceOn) {
     const I = world.interior, inside = I && f && Math.hypot(f.x - I.cx, f.z - I.cz) < I.R && f.y > I.y - .6 && f.y < I.top ? 1 : 0;
     ENV.ins = lerp(ENV.ins, inside, 1 - Math.exp(-dt * (inside ? 1.6 : 2.4))); const k = ENV.ins;  // adaptação do olho ao escuro

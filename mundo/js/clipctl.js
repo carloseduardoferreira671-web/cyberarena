@@ -31,14 +31,14 @@ const SEM = {
   Vault: [['Jog To Flip', 'Roll', 'Double Jump', 'Jump Start'], 1.5, { fi: .08, fo: .14 }],
   Uppercut: [['Melee Uppercut'], 1.35, { fi: .06, fo: .14 }],
   Cast_Fwd: { nexus: [['Overhand Throw'], 1.5], atlas: [['Bow Rapid Shoot', 'Bow Shoot', 'Overhand Throw'], 1.3], cyber: [['Overhand Throw'], 1.5] },
-  Cast_Slam: { nexus: [['Sword Ground Pound Root Motion', 'Melee Combo'], 1.0], atlas: [['Sword Heavy A', 'Sword Aerial Combo'], 1.1], cyber: [['Sword Ground Pound Root Motion', 'Sword Heavy D'], 1.0] },
+  Cast_Slam: { nexus: [['Melee Uppercut', 'Melee Hook'], 1.0], atlas: [['Melee Hook', 'Melee Knee'], 1.1], cyber: [['Melee Uppercut', 'Melee Hook'], 1.0] },
   Cast_Up: { nexus: [['Melee Uppercut'], .9], atlas: [['Bow Aim Up', 'Lift Air Idle'], 1.0, { hold: true }], cyber: [['Lift Air Idle', 'Ninja Jump Idle'], 1.0, { hold: true }] },
-  Channel: { nexus: [['Sword Block', 'Idle'], 1.0, { hold: true, loop: true }], atlas: [['Lift Air Idle', 'Bow Aim Neutral'], 1.0, { hold: true, loop: true }], cyber: [['Lift Air Idle', 'Ninja Jump Idle'], 1.0, { hold: true, loop: true }] },
-  Super: { nexus: [['Melee Combo'], 1.15], atlas: [['Sword Heavy Combo'], 1.1], cyber: [['Sword Heavy Combo', 'Melee Combo'], 1.1] },
-  Dash: { nexus: [['Sword Dash Root Motion', 'Shield Dash Root Motion'], 1.4], atlas: [['Shield Dash Root Motion', 'Sword Heavy A'], 1.4], cyber: [['Sword Heavy B', 'Sword Ground Pound Root Motion'], 1.3] },
-  Chain: { nexus: [['Shield One Shot', 'Overhand Throw'], 1.4], atlas: [['Sword Light B', 'Overhand Throw'], 1.3], cyber: [['Sword Attack', 'Overhand Throw'], 1.3] },
-  Omega: { nexus: [['Sword Ground Pound Root Motion', 'Melee Combo'], .9], atlas: [['Sword Heavy A'], .9], cyber: [['Sword Heavy D', 'Sword Ground Pound Root Motion'], .9] },
-  Flash: { nexus: [['Overhand Throw'], 1.2], atlas: [['Pistol Aim Neutral', 'Overhand Throw'], 1.0, { hold: true }], cyber: [['Sword Attack', 'Overhand Throw'], 1.1] },
+  Channel: { nexus: [['Idle Shield', 'Idle'], 1.0, { hold: true, loop: true }], atlas: [['Lift Air Idle', 'Bow Aim Neutral'], 1.0, { hold: true, loop: true }], cyber: [['Lift Air Idle', 'Ninja Jump Idle'], 1.0, { hold: true, loop: true }] },
+  Super: { nexus: [['Melee Combo'], 1.15], atlas: [['Melee Combo'], 1.1], cyber: [['Melee Combo'], 1.1] },
+  Dash: { nexus: [['Shield Dash Root Motion'], 1.4], atlas: [['Shield Dash Root Motion'], 1.4], cyber: [['Shield Dash Root Motion', 'Melee Knee'], 1.3] },
+  Chain: { nexus: [['Shield One Shot', 'Overhand Throw'], 1.4], atlas: [['Melee Hook', 'Overhand Throw'], 1.3], cyber: [['Melee Hook', 'Overhand Throw'], 1.3] },
+  Omega: { nexus: [['Melee Combo'], .9], atlas: [['Melee Combo'], .9], cyber: [['Melee Combo'], .9] },
+  Flash: { nexus: [['Overhand Throw'], 1.2], atlas: [['Pistol Aim Neutral', 'Overhand Throw'], 1.0, { hold: true }], cyber: [['Overhand Throw'], 1.1] },
   Wave: { nexus: [['Sitting Nodding', 'Idle'], 1.0], atlas: [['Pistol Idle', 'Idle'], 1.0], cyber: [['Ninja Jump Idle', 'Idle'], 1.0] },
   GetUp_Back: [['Kip Up', 'Lay To Idle'], 1.0, { fi: .1, fo: .15 }],
   PickUp: [['Pick Up Kneeling'], 1.3, { fi: .1, fo: .15 }],
@@ -63,7 +63,7 @@ const SITTERS = ['Sitting Idle', 'Sitting Idle 02', 'Sitting Idle 03', 'Sitting 
 /* combos de punho (3 golpes por corrente). Cada personagem usa o que tem; a corrente é sorteada no 1º golpe */
 const CHAINS = {
   nexus: [['Punch Jab', 'Punch Cross', 'Kick'], ['Punch Jab M', 'Punch Cross M', 'Kick M'], ['Melee Hook', 'Melee Uppercut', 'Kick'], ['Punch Jab', 'Melee Hook', 'Kick M'], ['Punch Cross M', 'Melee Hook M', 'Melee Uppercut M']],
-  atlas: [['Punch Jab', 'Punch Cross', 'Kick'], ['Punch Jab M', 'Punch Cross M', 'Kick M'], ['Melee Hook', 'Melee Uppercut', 'Kick'], ['Sword Light B', 'Punch Cross', 'Kick M'], ['Punch Cross M', 'Melee Hook M', 'Melee Uppercut M']],
+  atlas: [['Punch Jab', 'Punch Cross', 'Kick'], ['Punch Jab M', 'Punch Cross M', 'Kick M'], ['Melee Hook', 'Melee Uppercut', 'Kick'], ['Melee Hook M', 'Punch Cross', 'Kick M'], ['Punch Cross M', 'Melee Hook M', 'Melee Uppercut M']],
   cyber: [['Melee Hook', 'Melee Uppercut', 'Kick'], ['Melee Hook M', 'Melee Uppercut M', 'Kick M'], ['Melee Hook', 'Melee Knee', 'Kick'], ['Melee Hook M', 'Melee Knee', 'Kick M'], ['Melee Hook M', 'Melee Uppercut M', 'Kick']],
 };
 const KICKS = ['Melee Knee', 'Melee Knee M'], CPUNCH = ['Melee Uppercut', 'Melee Uppercut M'], SWEEP = ['Slide', 'Slide Start', 'Kick'];
@@ -128,7 +128,7 @@ export class ClipCtl {
     } else if (key === 'kick') clip = this.pick([rnd(KICKS), 'Melee Knee', 'Kick']);
     else if (key === 'cpunch') clip = this.pick([rnd(CPUNCH), 'Melee Uppercut', 'Melee Hook']);
     else if (key === 'sweep') clip = this.pick(SWEEP);
-    if (this.airNow && /^(punch|kick)/.test(key)) { const an = this.pick([rnd(['Sword Aerial A', 'Sword Aerial B']), 'Sword Aerial A']); if (an) clip = an; }
+    if (this.airNow && /^(punch|kick)/.test(key)) { const an = this.pick([rnd(['Melee Knee', 'Kick']), 'Kick']); if (an) clip = an; }
     if (!clip || !this.clips[clip]) clip = this.pick(['Melee Hook', 'Kick', 'Overhand Throw', 'Idle']);
     const { imp, reach } = this._hit(clip, key), foot = /Kick|Knee|Slide/.test(clip), d = this.dur(clip);
     const sp = key === 'punch2' ? 1.2 : foot ? 1.2 : 1.32, rec = foot ? .42 : .3, end = Math.min(d, imp + rec);
@@ -147,7 +147,7 @@ export class ClipCtl {
     if (this.airNow && (this.has('Lift Air Hit Left') || this.has('Lift Air Hit Right'))) { const n = this.pick([rnd(['Lift Air Hit Left', 'Lift Air Hit Right'])]); if (n) { this._playEv(n, 1.5, { fi: .04, fo: .14, kind: 'react', end: .6 }); return; } }
     const L = (zone === 'shoulderL'), Rr = (zone === 'shoulderR');
     let list;
-    if (o.resist) list = ['Sword Block', 'Hit Chest'];
+    if (o.resist) list = ['Idle Shield', 'Hit Chest'];
     else if (L) list = ['Hit Shoulder Left']; else if (Rr) list = ['Hit Shoulder Right'];
     else if (zone === 'head') list = [rnd(['Hit Head', 'Hit Head M'])];
     else if (zone === 'belly') list = [rnd(['Hit Stomach', 'Hit Stomach M'])];

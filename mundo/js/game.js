@@ -964,18 +964,18 @@ function doAtlasGuard(a, remote=false) {
   if (a===me) banner('RESSONÂNCIA · CONTRA-IMPACTO',1250);
   const P=new THREE.Vector3(a.x,a.y+1.35,a.z); fx.ring(P.x,P.y,P.z,0xc45aff,4.2,.55,.35); powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.4,a.z),1.05,0xb34cff,5,{gain:.55});
   // Se ninguém atingir o escudo, a energia acumulada é liberada como pulso; se houver contra-impacto, a reflexão substitui o pulso.
-  a.pending.push({t:1.0,fn:()=>{if(a.alive && a.atlasGuardUntil>world.time) doAtlasResonance(a,remote);}});
+  a.pending.push({t:1.0,fn:()=>{if(a.alive && a.atlasGuardUntil>world.time) doAtlasResonance(a,remote,true);}});
   return true;
 }
-function doAtlasResonance(a,remote=false) {
-  if (!remote && (a.energy<100 || a.vault || a.climb || a.drop || a.held || a.dash || a.hero.isBusy())) return false;
-  if (!remote) { a.energy=0; sendFx(a,'atlasResonance',{}); }
+function doAtlasResonance(a,remote=false,free=false) {   // free: pulso liberado pelo CONTRA-IMPACTO quando ninguém o atinge (não gasta energia nem exige a barra cheia)
+  if (!remote && !free && (a.energy<100 || a.vault || a.climb || a.drop || a.held || a.dash || a.hero.isBusy())) return false;
+  if (!remote && !free) { a.energy=0; sendFx(a,'atlasResonance',{}); }
   const auth=authOf(a), origin=new THREE.Vector3(a.x,a.y,a.z), col=0xb638ff; a.play('super'); a.busyMove=1.25; a.hero.setGlow(1); sfx('superCharge',a,1);
   if(a===me) banner('RESSONÂNCIA ZERO',1700);
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.4,a.z),1.2,col,13,{gain:1.1,streak:1}); aura(a,.9,col);
   {const hv=cineVictim(a,'area'); if(hv)cineStart(a,[{k:'low',w:1,d0:6,d1:3,h0:.2,h1:1.2,fov0:64,fov1:50},{k:'top',d:.7,h0:3,h1:15,fov0:48,fov1:66},{k:'orbit',d:.6,r:9,a0:.2,a1:2.6,h:2.4,fov:56}],{pre:.48,lock:true,tgt:hv,victim:hv,pal:0xb638ff,pal2:0x4ad8ff});}
   a.pending.push({t:.48,fn:()=>{ if(!a.alive)return; cineKick(a===me?7:3,110); const p=new THREE.Vector3(a.x,a.y+.12,a.z); fx.ring(p.x,p.y,p.z,0xffffff,16,.7,.45); fx.shock(p.x,p.y,p.z,col); fx.flash(new THREE.Vector3(p.x,p.y+1.2,p.z),col,8,.3); sfx('super',a,1.05); if(Math.hypot(camS.tx-p.x,camS.tz-p.z)<24)G.shake=Math.max(G.shake,.75);
-    if(auth) for(const e of enemiesOf(a)){const dx=e.x-a.x,dz=e.z-a.z,d=Math.hypot(dx,dz); if(d>9||Math.abs(e.y-a.y)>3)continue; const k=1-d/12; damage(e,Math.round(27*k),a,'super',{kx:dx/(d||1)*(9+5*k),kz:dz/(d||1)*(9+5*k),up:4.5}); if(e.simulated)e.stunT=Math.max(e.stunT||0,.9);}
+    if(auth) for(const e of enemiesOf(a)){const dx=e.x-a.x,dz=e.z-a.z,d=Math.hypot(dx,dz); if(d>9||Math.abs(e.y-a.y)>3)continue; const k=1-.3*d/9; damage(e,Math.round(27*k),a,'super',{kx:dx/(d||1)*(9+5*k),kz:dz/(d||1)*(9+5*k),up:4.5}); if(e.simulated)e.stunT=Math.max(e.stunT||0,.9);}
   }}); return true;
 }
 function doAtlasRift(a,remote=false) {
@@ -983,7 +983,7 @@ function doAtlasRift(a,remote=false) {
   if(!remote){a.cd.vel=SKILL_CD.velC;sendFx(a,'atlasRift',{});}
   const auth=authOf(a),dir=new THREE.Vector3(Math.sin(a.yaw),0,Math.cos(a.yaw)),side=new THREE.Vector3(dir.z,0,-dir.x),start=new THREE.Vector3(a.x,a.y+.12,a.z); a.play('super');a.busyMove=1.05;a.hero.setGlow(1);sfx('charge',a,.9);
   if(a===me)banner('FENDA SÍSMICA',1300);
-  const hit=new Set(); for(let i=1;i<=3;i++){const dist=i*3.7,pt=start.clone().addScaledVector(dir,dist); a.pending.push({t:.12+i*.16,fn:()=>{if(!a.alive)return;fx.ring(pt.x,pt.y,pt.z,0xb638ff,5+i*1.2,.48,.3);fx.shock(pt.x,pt.y,pt.z,0x9b35e8);const crack=pt.clone();crack.y+=.35;fx.flash(crack,0xd9a2ff,5,.22);if(auth)for(const e of enemiesOf(a)){if(hit.has(e.id))continue;const dx=e.x-a.x,dz=e.z-a.z,along=dx*dir.x+dz*dir.z,across=Math.abs(dx*side.x+dz*side.z);if(along>dist-2.1&&along<dist+2.1&&across<2.5&&Math.abs(e.y-a.y)<2.4){hit.add(e.id);damage(e,18,a,'super',{kx:dir.x*9,kz:dir.z*9,up:2.5});if(e.simulated)e.stunT=Math.max(e.stunT||0,.45);}}}});}
+  for(let i=1;i<=3;i++){const hit=new Set(),dist=i*3.4,pt=start.clone().addScaledVector(dir,dist); a.pending.push({t:.2+i*.15,fn:()=>{if(!a.alive)return;fx.ring(pt.x,pt.y,pt.z,0xb638ff,5+i*1.2,.48,.3);fx.shock(pt.x,pt.y,pt.z,0x9b35e8);const crack=pt.clone();crack.y+=.35;fx.flash(crack,0xd9a2ff,5,.22);if(auth)for(const e of enemiesOf(a)){if(hit.has(e.id))continue;const dx=e.x-a.x,dz=e.z-a.z,along=dx*dir.x+dz*dir.z,across=Math.abs(dx*side.x+dz*side.z);if(along>dist-2.5&&along<dist+2.1&&across<2.6&&Math.abs(e.y-a.y)<2.4){hit.add(e.id);damage(e,18,a,'super',{kx:dir.x*9,kz:dir.z*9,up:2.5});if(e.simulated)e.stunT=Math.max(e.stunT||0,.45);}}}});}
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.2,a.z),.8,0xa82cff,7,{gain:.6});return true;
 }
 
@@ -1294,7 +1294,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug')) Object.assign(window.__ca, { cineStart, colorGrade, doBlitz, doOmega, doFlash, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
+if (params.get('debug')) Object.assign(window.__ca, { doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
 /* CYBER · LÂMINA ÔMEGA: sequência aérea de três cortes de energia e ruptura final (substitui mísseis + canhão no chão). */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;

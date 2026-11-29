@@ -44,7 +44,7 @@
       combo: [10, 12, 20],
       skill: { name: 'CONTRA-IMPACTO', cd: 6, hits: [['Pulso (se não for atingido)', 27]], info: 'Escudo de 1,15 s: reflete 62% do dano recebido.' },
       super: { name: 'ABISMO ETERNO', hits: [['Soco', 2], ['Chute', 4], ['Cotovelada', 5], ['Golpe final', 68]], info: 'Leva a luta ao espaço e termina no abismo.' },
-      extra: { name: 'FENDA SÍSMICA', cd: 14, hits: [['Fenda', 18]], info: 'Três ondas de choque à frente.' },
+      extra: { name: 'FENDA SÍSMICA', cd: 14, hits: [['Cada onda (até 3)', 18]], info: 'Três ondas de choque à frente; cada onda acerta o alvo.' },
       prev: { combo: 'punch', skill: 'laser', super: 'super' }
     }
   };

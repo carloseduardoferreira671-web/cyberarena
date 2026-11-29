@@ -110,13 +110,14 @@ const F_COMP = /* glsl */`
 uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth;
 uniform mat4 uInvVP; uniform mat4 uPrevVP;
 uniform float uBloom; uniform float uAO; uniform float uMB; uniform float uVig; uniform float uGrain; uniform float uAb; uniform float uTime;
-uniform float uVib; uniform float uSharp; uniform vec2 uTexel;
+uniform float uVib; uniform float uSharp; uniform vec2 uTexel; uniform float uDim; uniform float uInv; uniform float uPinch; uniform float uBoost;
 uniform float uSat; uniform float uCon; uniform vec3 uTintS; uniform vec3 uTintH; uniform vec3 uGain;
 varying vec2 vUv;
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec3 scn(vec2 uv){ return texture2D(tScene, uv).rgb; }
 void main(){
   vec2 uv = vUv, dc = uv - .5;
+  if (abs(uPinch) > 1e-4) { dc *= 1. - uPinch * (.42 - length(dc) * .5); uv = .5 + dc; }   // distorção radial (lente sofrendo com a gravidade/radiação)
   vec3 c;
   vec2 vel = vec2(0.);
   if (uMB > 0.) {
@@ -138,7 +139,7 @@ void main(){
   if (uSharp > 0.) { vec3 nb = (scn(uv + vec2(uTexel.x, 0.)) + scn(uv - vec2(uTexel.x, 0.)) + scn(uv + vec2(0., uTexel.y)) + scn(uv - vec2(0., uTexel.y))) * .25; c += clamp(c - nb, vec3(-.6), vec3(.6)) * uSharp; }
   float l0 = dot(c, vec3(.2126, .7152, .0722));
   if (uAO > 0.) { float ao = texture2D(tAO, uv).x; c *= mix(1., ao, uAO * (1. - smoothstep(1.2, 4., l0))); }
-  c += texture2D(tBloom, uv).rgb * uBloom;
+  c += texture2D(tBloom, uv).rgb * (uBloom + uBoost);
   float l = dot(c, vec3(.2126, .7152, .0722));
   c = mix(vec3(l), c, uSat);
   if (uVib > 0.) { float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), st = (mx - mn) / (mx + 1e-4); c = mix(vec3(l), c, 1. + uVib * (1. - st)); }
@@ -147,6 +148,8 @@ void main(){
   c = mix(c, c * uTintH, smoothstep(.5, 2., l) * .45);
   c *= 1. - uVig * smoothstep(.25, .95, length(dc) * 1.45);
   c += (ign(gl_FragCoord.xy + uTime * 61.) - .5) * uGrain * (.4 + .6 * (1. - smoothstep(0., 1., l)));
+  c *= uDim;
+  if (uInv > .001) { float lv = clamp(dot(c, vec3(.2126, .7152, .0722)) * 1.1, 0., 1.); c = mix(c, vec3(1. - lv), uInv); }   // inversão de alto contraste por 2-3 quadros
   gl_FragColor = vec4(max(c, 0.), 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -180,11 +183,11 @@ export class PostFX {
     this.mComp = mk(F_COMP, {
       tScene: { value: null }, tBloom: { value: null }, tAO: { value: this.white }, tDepth: { value: null },
       uInvVP: { value: new THREE.Matrix4() }, uPrevVP: { value: new THREE.Matrix4() },
-      uBloom: { value: .32 }, uAO: { value: 0 }, uMB: { value: 0 }, uVig: { value: .32 }, uGrain: { value: .014 }, uAb: { value: 0 }, uTime: { value: 0 },
+      uBloom: { value: .32 }, uAO: { value: 0 }, uMB: { value: 0 }, uVig: { value: .32 }, uGrain: { value: .014 }, uAb: { value: 0 }, uTime: { value: 0 }, uDim: { value: 1 }, uInv: { value: 0 }, uPinch: { value: 0 }, uBoost: { value: 0 },
       uVib: { value: 0 }, uSharp: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uSat: { value: 1.1 }, uCon: { value: 1.1 }, uTintS: { value: new THREE.Vector3(.9, 1, 1.08) }, uTintH: { value: new THREE.Vector3(1.08, 1, .92) }, uGain: { value: new THREE.Vector3(1, 1, 1) },
     }, { toneMapped: true });
     this.grade = Object.assign({}, GRADES.arena); this.gradeT = GRADES.arena;
-    this.kickAb = 0; this.t = 0; this.vp = new THREE.Matrix4(); this.prevVP = new THREE.Matrix4(); this.hasPrev = false;
+    this.kickAb = 0; this.boost = 0; this.pinch = 0; this.pinchT = 0; this.dim = 1; this.dimT = 1; this.inv = 0; this.t = 0; this.vp = new THREE.Matrix4(); this.prevVP = new THREE.Matrix4(); this.hasPrev = false;
     this._v = new THREE.Vector2();
     renderer.info.autoReset = false;
     this.resize();
@@ -195,6 +198,12 @@ export class PostFX {
   setGrade(name) { this.gradeT = GRADES[name] || GRADES.arena; }
   /** pico de aberração cromática (golpes pesados) */
   kick(a = .02) { this.kickAb = Math.max(this.kickAb, a); }
+  /** estouro de bloom + distorção radial (disparo / explosão) */
+  punch(b = 1.4, p = .5) { this.boost = Math.max(this.boost, b); this.pinch = Math.max(this.pinch, p); }
+  /** inversão de cores por alguns ms (choque visual de anime) */
+  invert(ms = 60) { this.inv = 1; clearTimeout(this._it); this._it = setTimeout(() => { this.inv = 0; }, ms); }
+  /** implosão: a cena escurece e a lente se contrai (on) / volta ao normal (off) */
+  implode(on) { this.dimT = on ? .1 : 1; this.pinchT = on ? -.5 : 0; }
   resize() {
     this.r.getDrawingBufferSize(this._v); const w = Math.max(2, this._v.x | 0), h = Math.max(2, this._v.y | 0);
     if (w === this.w && h === this.h && this.rt) return;
@@ -246,6 +255,8 @@ export class PostFX {
     C.uSat.value = g.sat * (vv ? 1.14 : 1); C.uCon.value = g.con * (vv ? 1.05 : 1); C.uVig.value = g.vig * (vv ? .7 : 1); C.uVib.value = vv ? .6 : 0; C.uSharp.value = vv ? .5 : 0; C.uTexel.value.set(1 / this.w, 1 / this.h);
     C.uTintS.value.set(...T.tintS); C.uTintH.value.set(...T.tintH); C.uGain.value.set(...T.gain);
     this.kickAb *= Math.exp(-dt * 9); if (this.kickAb < 1e-4) this.kickAb = 0;
+    this.boost *= Math.exp(-dt * 2.6); this.pinch *= Math.exp(-dt * 4.5); this.dim += (this.dimT - this.dim) * (1 - Math.exp(-dt * (this.dimT < this.dim ? 7 : 18))); this.pinchT !== 0 && (this.pinch += (this.pinchT - this.pinch) * (1 - Math.exp(-dt * 6)));
+    C.uBoost.value = this.boost < .01 ? 0 : this.boost; C.uPinch.value = this.pinch; C.uDim.value = this.dim; C.uInv.value = this.inv;
     C.uAb.value = this.kickAb; C.uTime.value = this.t; C.uAO.value = aoOn; C.uBloom.value = tier >= 4 ? .42 : tier >= 3 ? .38 : this.vivid ? .36 : .3;
     C.tScene.value = this.rt.texture; C.tBloom.value = this.up[0].texture; C.tDepth.value = this.rt.depthTexture;
     if (tier === 3 && this.hasPrev) { C.uMB.value = .55; C.uInvVP.value.copy(this.vp).invert(); C.uPrevVP.value.copy(this.prevVP); } else C.uMB.value = 0;

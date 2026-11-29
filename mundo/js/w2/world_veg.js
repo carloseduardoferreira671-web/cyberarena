@@ -149,7 +149,7 @@ export async function buildVegetation(ctx) {
   if (FIRE) flowers.length = 0;
   KIND = 'tree';
   /* ---------- v144 · ÁRVORES DE VERDADE: tronco e galhos com casca PBR (UV real + normal), folhagem feita de cartões de folhas/agulhas ---------- */
-  const REALTREES = Q >= 1 && !FIRE && tex.bark && tex.bark.map && tex.bushes && tex.bushes.map && tex.conifer && tex.conifer.map;
+  const REALTREES = !FIRE && tex.bark && tex.bark.map && tex.bushes && tex.bushes.map && tex.conifer && tex.conifer.map;
   if (REALTREES) {
     const V3 = THREE.Vector3;
     const tubeGeo = (pts, radii, radial, vTile) => {

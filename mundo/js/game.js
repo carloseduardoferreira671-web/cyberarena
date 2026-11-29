@@ -474,6 +474,7 @@ function cineStart(a, shots, o = {}) {
   CIN.s = { a, list, t: 0, dur: t, tgt: o.tgt || null, proj: null, lock: true, ev: (o.ev || []).slice().sort((x, y) => x.t - y.t) }; letterbox(t + .1); colorGrade(o.pal != null ? o.pal : SKINS[a.skin].accent, t, o.pal2);
 }
 function cineApply(dt) {
+  if (G.shotCam) { const d = G.shotCam; camera.position.set(d.p[0], d.p[1], d.p[2]); if (G.shake > 0) camera.position.add(_cH.set((Math.random() - .5) * G.shake * .12, (Math.random() - .5) * G.shake * .12, 0)); camera.lookAt(d.l[0], d.l[1], d.l[2]); if (Math.abs(camera.fov - d.f) > .05) { camera.fov = d.f; camera.updateProjectionMatrix(); } return; }   // corte seco: posição, alvo e FOV definidos pela cena
   const c = CIN.s; if (!c) return;
   const a = c.a; c.t += Math.min(.05, dtS);   // v2: a cena corre em tempo REAL (a câmera lenta do replay só desacelera o jogo, não a câmera)
   if (!a.alive || c.t >= c.dur || spaceSt) { if (c.rp) replayTag(false); CIN.s = null; camS.init = false; camS.cur = null; return; }
@@ -567,6 +568,30 @@ function aura(a, dur, col) {
     if (ring <= 0) { ring = .22; fx.ring(a.x, a.y + .05, a.z, col, 2.6, .5, .1); } return true; } });
 }
 /* camada cinematográfica: pulso de FOV (zoom de impacto), hit-stop curto e faixas de cinema nas ultimates */
+/* PÓS-PROCESSAMENTO DE IMPACTO: bloom estourado + distorção, inversão de cores, implosão (escuro e mudo) e micro-tremor contínuo da câmera */
+let _impT = 0;
+function implode(on) { clearTimeout(_impT); if (post) post.implode(on); try { audio.duck(on); } catch (_) { } if (on) _impT = setTimeout(() => implode(false), 1600); }
+function megaPunch(b = 1.6, p = .6) { if (post) post.punch(b, p); }
+function invertFlash(ms = 60) { if (post) post.invert(ms); }
+function tremor(sec, amp) { G.trem = { until: performance.now() + sec * 1000, a: amp, t0: performance.now() }; }
+/* RASTRO DE POEIRA ESTELAR: 500 riscos brancos esticados no eixo Z passando rápido em direção à câmera (referência de velocidade no espaço vazio) */
+function starDust(sec, speed = 90) {
+  const N = 500, geo = new THREE.BoxGeometry(.025, .025, 1), mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), im = new THREE.InstancedMesh(geo, mat, N);
+  im.frustumCulled = false; im.renderOrder = 9; const R = new Float32Array(N), A = new Float32Array(N), Z = new Float32Array(N), M = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), sc = new THREE.Vector3(), fw = new THREE.Vector3(), rt = new THREE.Vector3(), up = new THREE.Vector3();
+  for (let i = 0; i < N; i++) { R[i] = 1.5 + Math.random() * 16; A[i] = Math.random() * TAU; Z[i] = Math.random() * 80; }
+  scene.add(im); const e = powers.add({ t: 0, update: dt => {
+    if (e.t > sec) { scene.remove(im); geo.dispose(); mat.dispose(); return false; }
+    const fade = Math.min(1, e.t / .4, (sec - e.t) / .5); mat.opacity = .85 * Math.max(0, fade); camera.getWorldDirection(fw); up.set(0, 1, 0); rt.crossVectors(fw, up).normalize(); up.crossVectors(rt, fw).normalize(); q.copy(camera.quaternion);
+    for (let i = 0; i < N; i++) { Z[i] -= dt * speed; if (Z[i] < 2) Z[i] += 80; sc.set(1, 1, 1 + speed * .09 * (1 + Z[i] / 80)); pos.copy(camera.position).addScaledVector(fw, Z[i]).addScaledVector(rt, Math.cos(A[i]) * R[i]).addScaledVector(up, Math.sin(A[i]) * R[i]); M.compose(pos, q, sc); im.setMatrixAt(i, M); }
+    im.instanceMatrix.needsUpdate = true; return true; }, dispose() { scene.remove(im); } });
+}
+/* PACOTE DE IMPACTO por habilidade: no instante da liberação (fire, em segundos) — implosão (escuro + mudo) 0,3 s antes, depois bloom estourado + distorção,
+   tremor contínuo, inversão de cores de alguns ms e esticada de FOV. Só para quem está perto da ação (ou é o próprio jogador). */
+function powerBeat(a, o) {
+  const near = () => a === me || (camS.tx != null && Math.hypot(camS.tx - a.x, camS.tz - a.z) < 40);
+  if (o.imp) a.pending.push({ t: Math.max(.04, o.fire - .3), fn: () => { if (a.alive && near()) implode(true); } });
+  a.pending.push({ t: o.fire, fn: () => { if (!near()) { return; } implode(false); if (o.punch) megaPunch(o.punch[0], o.punch[1]); if (o.trem) tremor(o.trem[0], o.trem[1]); if (o.inv) invertFlash(o.inv); if (o.fov) cineKick(o.fov, 0); if (o.shake) G.shake = Math.max(G.shake, o.shake); } });
+}
 function cineKick(fov, stop) { if (fov >= 5) animeFrame(); G.fovKick = Math.max(G.fovKick || 0, fov); if (stop) G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + stop); }
 function letterbox(dur = 2) {
   try { if (document.getElementById('cineBars')) return; const w = document.createElement('div'); w.id = 'cineBars'; w.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;';
@@ -627,7 +652,7 @@ function doSingularity(a, target, remote) {
   const nearest = () => { let best = null, bd = 40; for (const e of enemiesOf(a)) { const dd = Math.hypot(e.x - a.x, e.z - a.z); if (dd < bd && Math.abs(e.y - a.y) < 12) { bd = dd; best = e; } } return best; };
   const t = remote ? null : target || nearest(); if (t) faceTo(a, t); else if (a === me) { a.yaw = Math.atan2(...moveIntent(a)); a.aimT = .45; }
   if (!remote) { a.cd.laser = SKILL_CD.nexus; a.charges = 3; a.busyMove = .9; sendFx(a, 'sing', { tx: t ? r2(t.x) : null, tz: t ? r2(t.z) : null }); }
-  const r = a.play('singularity'); sfx('charge', a, .8); a.hero.setGlow(1);
+  const r = a.play('singularity'); sfx('charge', a, .8); a.hero.setGlow(1); powerBeat(a, { fire: r.impact, imp: 1, punch: [1.8, .5], trem: [1.2, .5], inv: 33, fov: 10, shake: 1 });
   powers.handOrb(() => a.alive ? a.hero.getEmitter(new THREE.Vector3()) : null, r.impact, .3); aura(a, r.impact + .2, 0xb07bff);
   { const hv = cineVictim(a, 'sing', t); if (hv) cineStart(a, [{ k: 'low', w: .5, d0: 6, d1: 3.2, h0: .3, h1: 1, fov0: 62, fov1: 48 }, { k: 'macro', w: .5, d0: 1.6, d1: .9, fov: 40 }, { k: 'follow', d: .9, d0: 5, d1: 8, fov0: 74, fov1: 58 }, { k: 'victim', d: .6, d0: 9, d1: 5, h: 1.4, fov: 48, side: 1 }], { pre: r.impact, tgt: hv, victim: hv, pal: 0x7a3cff, pal2: 0xffc24a }); }
   a.pending.push({ t: r.impact, fn: () => { if (!a.alive) return; const o = a.hero.getEmitter(new THREE.Vector3()); let dir;
@@ -662,7 +687,7 @@ function doAbyss(a, remoteTarget) {
   if (a.abyss) return false;
   if (!remote && (!t || t.dim)) { if (a === me) banner('Nenhum inimigo perto para o ABISMO ESTELAR', 1100); return false; }
   if (t) faceTo(a, t); if (!remote) { a.energy = 0; sendFx(a, 'abyss', { tg: t.id }); }
-  const r = a.play('abyssCast'); a.busyMove = 1.2; a.hero.setGlow(1); sfx('superCharge', a); aura(a, 1.5, 0x9a5cff); const auth = authOf(a);
+  const r = a.play('abyssCast'); a.busyMove = 1.2; a.hero.setGlow(1); sfx('superCharge', a); aura(a, 1.5, 0x9a5cff); powerBeat(a, { fire: r.impact, imp: 1, punch: [2.2, .7], trem: [2, .7], inv: 40, fov: 14, shake: 1.4 }); const auth = authOf(a);
   const startP = { x: a.x, y: a.y, z: a.z }, tStart = t ? { x: t.x, y: t.y, z: t.z } : null, yaw0 = a.yaw;
   if (a === me || t === me) { banner('ABISMO ESTELAR', 2200); colorGrade(0x6a2cff, 3.6, 0x2ad8ff); }
   powers.portal(new THREE.Vector3(a.x + Math.sin(a.yaw) * 2.2, a.y + 2, a.z + Math.cos(a.yaw) * 2.2), .4, r.impact + .3, 0x9a5cff);
@@ -727,8 +752,25 @@ function swapAbyss(a = me, remoteTo) {
 /* LASER do Cyber · AGONIA: quem é atingido sente o feixe — cobre o rosto com os braços, se contorce de dor (tranco no tronco, na cabeça e nos braços várias vezes por segundo) e vai
    se DESINTEGRANDO: brasas brancas e laranja e cinza escura saem do corpo inteiro (peito, cabeça, mãos, quadril, joelhos), soprados na direção do raio, cada vez mais, e no fim o
    corpo pisca como se estivesse se desfazendo. É visual e roda em todos os aparelhos (a vítima só perde a vida pelo dano normal). */
+/* DESINTEGRAÇÃO de verdade: o corpo inteiro do herói (todos os materiais) ganha um shader de dissolução — ruído 3D + varredura na direção do feixe, com borda incandescente. uDis: 0 = inteiro, 1 = pó.
+   O shader é instalado uma vez por herói (na primeira vez que precisa) e depois só muda o uniforme. */
+function bodyDissolve(h) {
+  if (h._dis) return h._dis;
+  const U = { uDis: { value: 0 }, uCol: { value: new THREE.Color(1, .5, .12) }, uC: { value: new THREE.Vector3() }, uDir: { value: new THREE.Vector3(0, 0, 1) } }, seen = new Set();
+  h.object.traverse(o => { if (!o.isMesh && !o.isSkinnedMesh) return; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) { if (!m || seen.has(m) || m.isMeshBasicMaterial || m.isShaderMaterial) continue; seen.add(m);
+    const prev = m.onBeforeCompile, pk = m.customProgramCacheKey ? m.customProgramCacheKey() : '';
+    m.onBeforeCompile = (sh, r) => { if (prev) prev(sh, r); Object.assign(sh.uniforms, U);
+      sh.vertexShader = 'varying vec3 vDisP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvDisP=(modelMatrix*vec4(transformed,1.0)).xyz;');
+      sh.fragmentShader = 'varying vec3 vDisP;uniform float uDis;uniform vec3 uCol,uC,uDir;\n' +
+        'float dh(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}\n' +
+        'float dn(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(dh(i),dh(i+vec3(1,0,0)),f.x),mix(dh(i+vec3(0,1,0)),dh(i+vec3(1,1,0)),f.x),f.y),mix(mix(dh(i+vec3(0,0,1)),dh(i+vec3(1,0,1)),f.x),mix(dh(i+vec3(0,1,1)),dh(i+vec3(1,1,1)),f.x),f.y),f.z);}\n' +
+        sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat dS=dn(vDisP*5.5)*.55+dn(vDisP*13.)*.2+clamp(dot(vDisP-uC,uDir)*.28+.5,0.,1.)*.25;float dTh=uDis*1.25-.12;if(uDis>.001&&dS<dTh)discard;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif(uDis>.001){totalEmissiveRadiance+=uCol*smoothstep(dTh+.12,dTh,dS)*5.5;}'); };
+    m.customProgramCacheKey = () => pk + 'dis'; m.needsUpdate = true; } });
+  return (h._dis = U);
+}
 function laserAgony(v, dir, dur, col) {
-  if (!v || !v.hero) return; const h = v.hero, P = new THREE.Vector3(), pts = [[0, .55], [0, 0], [0, -.65], [0, -1.15]], hv = new THREE.Vector3(); let tPain = 0, tJolt = 0, tFl = 0, side = 1;
+  if (!v || !v.hero) return; const h = v.hero, P = new THREE.Vector3(), pts = [[0, .55], [0, 0], [0, -.65], [0, -1.15]], hv = new THREE.Vector3(); let tPain = 0, tJolt = 0, tFl = 0, side = 1; let DU = null; try { DU = bodyDissolve(h); DU.uDir.value.copy(dir).normalize(); } catch (_) { DU = null; }
   const emit = (p, n, k) => {
     if (n <= 0) return; const hot = Math.random() < .55 - k * .25;
     fx.emit(p.x, p.y, p.z, n, { color: hot ? (Math.random() < .5 ? [1, .96, .82] : [1, .52, .16]) : [.3, .26, .24], speed: 1.8 + 3.2 * k, up: .9, life: .8 + k * .5, size: .1 + .1 * k, grav: -1.8, dir: [dir.x * 3.6, dir.y * 3.6 + .5, dir.z * 3.6], spread: 1.2 });
@@ -740,12 +782,14 @@ function laserAgony(v, dir, dur, col) {
       if (h.inr) { h.inr.x.v += side * 5.5 * g * (Math.random() + .4); h.inr.z.v += -side * 6 * g * (Math.random() + .3); h.inr.head.v += -side * 9 * g * Math.random(); h.inr.arm.v += 4 * g * (Math.random() - .3); }
       if (h.soft) { h.soft.chest.v += .5 * g * Math.random(); h.soft.abdomen.v += .4 * g * Math.random(); h.soft.shoulder.v += .3 * g * Math.random(); } }
     h.setGlow(.55 + .45 * k);
+    if (DU) { v.chest(P); DU.uC.value.copy(P); const q = Math.max(0, (k - .22) / .78); DU.uDis.value = Math.min(.97, q * q * (3 - 2 * q) * 1.05) * (k > .94 ? 1 - (k - .94) / .06 : 1); if (k > .22 && Math.random() < dt * 22) fx.emit(P.x + (Math.random() - .5) * .8, P.y + (Math.random() - .5) * 1.8, P.z + (Math.random() - .5) * .8, 6, { color: [1, .6, .2], speed: 2.5, up: .6, life: 1.1, size: .07, grav: -.6, dir: [dir.x * 5, dir.y * 5 + .4, dir.z * 5], spread: .9 }); }
+    if (k < .94 && Math.random() < dt * 5.5) { try { sfx('hurt', v, .5 + .4 * k); } catch (_) { } if (v === me) powers.screenFlash('rgba(255,50,20,.35)', .16, .5); if (post) post.kick(.012); }
     v.chest(P); const dtk = Math.max(.5, dt * 60), n = Math.round((3 + 9 * k) * dtk);
     for (const [ox, oy] of pts) { hv.set(P.x, P.y + oy, P.z); emit(hv, Math.max(1, Math.round(n / pts.length)), k); }
     try { const L = h.getHand('l', hv); emit(L, 2, k); const R = h.getHand('r', hv); emit(R, 2, k); } catch (_) { }
     if (k > .3 && Math.random() < dt * 14) fx.puff(P.x, P.y + .2, P.z, 2, { r: .5, speed: 1.2, up: 1.6, size: 1.1, life: 1.4, color: [.22, .2, .19] });   // cinza/fumaça escura subindo
-    tFl -= dt; if (k > .6 && tFl <= 0) { tFl = .04 + Math.random() * .07; try { h.setVisible(Math.random() < 1 - (k - .55) * 1.1); } catch (_) { } }   // o corpo pisca, se desfazendo
-    return true; }, dispose() { try { h.setVisible(true); } catch (_) { } } });
+    tFl -= dt; if (!DU && k > .6 && tFl <= 0) { tFl = .04 + Math.random() * .07; try { h.setVisible(Math.random() < 1 - (k - .55) * 1.1); } catch (_) { } }   // o corpo pisca, se desfazendo
+    return true; }, dispose() { try { h.setVisible(true); if (DU) { DU.uDis.value = 0; h.hitFlash(); v.chest(P); fx.flash(P, 0xffffff, 3, .22); } } catch (_) { } } });
 }
 
 /* CYBER · FLASH ÔMEGA: carrega nas mãos e dispara um feixe de laser gigante que atravessa tudo e destrói o cenário */
@@ -768,11 +812,11 @@ function doFlash(a, target, remote, rdir) {
       { k: 'beam', d: D1, d0: 6, d1: 9, lat: 5, fov0: 84, fov1: 64 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 },
       { k: 'strike', d: .9, d0: 5.4, d1: 3.2, b0: 2.5, b1: 1, h: -.2, fov0: 40, fov1: 30, side: 1 }, { k: 'vorbit', d: 1.25, a0: .35, a1: 2.7, r: 5.2, h: 1.5, fov: 44, side: 1 }, { k: 'vlow', d: .85, d0: 6, d1: 3.4, fov0: 58, fov1: 40, side: -1 },
       { k: 'vface', d: .7, d0: 1.5, d1: .95, fov: 27, side: -1 }, { k: 'wide', d: .85, r0: 20, r1: 30, h: 7, fov0: 56, fov1: 68 }],
-      { pre: P0, tgt: hv, victim: hv, ev: [{ t: P0 + D1, fn: () => { cineKick(10, 260); animeFrame(); } }, { t: RP, fn: replay }] }); } }
+      { pre: P0, tgt: hv, victim: hv, ev: [...[.35, .6, .82].map(f => ({ t: P0 * f, fn: () => { G.shake = Math.max(G.shake, .25 + f * .5); if (post) post.kick(.01 + f * .02); sfx('hit', a, .4 + f * .6); } })), { t: P0 * .8, fn: () => implode(true) }, { t: P0, fn: () => { implode(false); megaPunch(2, .7); tremor(1.6, .8); } }, { t: P0 + D1, fn: () => { invertFlash(60); cineKick(14, 420); animeFrame(); whiteCut(140); if (post) post.kick(.06); G.shake = Math.max(G.shake, 1.6); } }, { t: RP, fn: replay }] }); } }
   if (!remote) { const d = t ? new THREE.Vector3(t.x - a.x, (t.y + 1.6) - (a.y + 2), t.z - a.z).normalize() : new THREE.Vector3(Math.sin(a.yaw), -.03, Math.cos(a.yaw)); rdir = [r2(d.x), r2(d.y), r2(d.z)]; sendFx(a, 'flash', { d: rdir }); }
   a.pending.push({ t: r.impact, fn: () => { if (!a.alive) return; const o = hands(); let dir = new THREE.Vector3(...rdir);
     if (t && t.alive) dir = t.chest(_v1).sub(o).normalize(); dir.y = clamp(dir.y, -.25, .25); dir.normalize();
-    speedLines(1.2); if (a === me) cineKick(8, 140); else if (Math.hypot(camS.tx - a.x, camS.tz - a.z) < 40) cineKick(3, 0);
+    speedLines(1.2); if (Math.hypot(camS.tx - a.x, camS.tz - a.z) < 45) { megaPunch(1.6, .5); tremor(1.4, .7); } if (a === me) cineKick(8, 140); else if (Math.hypot(camS.tx - a.x, camS.tz - a.z) < 40) cineKick(3, 0);
     const R = 2.6, DUR = 1.15; let LEN = 75;   // v2: o feixe termina no PRIMEIRO personagem atingido (antes atravessava tudo até 75 m e a animação mostrava o fim do raio)
     { let best = 75, bestE = null; for (const e of enemiesOf(a)) { const rx = e.x - o.x, ry = e.y + 1.5 - o.y, rz = e.z - o.z, al = rx * dir.x + ry * dir.y + rz * dir.z; if (al < 0 || al > 75) continue; if (Math.hypot(rx - dir.x * al, ry - dir.y * al, rz - dir.z * al) > R + .7) continue; if (al < best) { best = al; bestE = e; } } if (best < 75) LEN = Math.min(75, best + 1.2); FL.hit = best; if (bestE) laserAgony(bestE, dir, 1.35, col); }
     FL.o = o.clone(); FL.dir = dir.clone(); FL.len = LEN; if (CIN.s && CIN.s.a === a) { CIN.s.bo = o.clone(); CIN.s.bdir = dir.clone(); CIN.s.blen = LEN; }
@@ -830,6 +874,7 @@ function showWorld(name, sn) {   // mostra só o mundo pedido (com a luz dele) e
     cam: { back: 9, h: 2.5, lat: 2.6, swing: 2.5, ahead: 8, fov0: 60, fov1: 84, min: 1.2 }, scale: .9, title: St.venue === 'blue' ? 'ESTÁDIO AZUL' : 'ESTÁDIO DOURADO', sub: 'TORCIDA · REFLETORES · O GOL', color: '#ffc04d' };
 }
 function novaTourEnter(a, s, i) {
+  cineKick(34, 0); tremor(.9, .35);   // FOV esticado a cada mundo: sensação de velocidade absurda
   const tr = s.tour; tr.cur = i; let info = null;
   try { info = showWorld(tr.order[i], tr.snap); } catch (e) { console.warn('supernova: mundo ' + tr.order[i], e); try { tourHideAll(); } catch (_) { } }
   tr.info = info; whiteCut(520); if (!tr.core) tr.core = makeCore(scene, 0xffa044);
@@ -896,6 +941,7 @@ function updateNovaSequence(a,dt){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));
     if(!s.flags.charge){s.flags.charge=true;a.play('omega');sfx('novaCharge',a,1.5);const starPos=s.launch.clone().add(new THREE.Vector3(0,3,0));s.chargeStar=powers.solarStar(starPos,62,9.5,0xffa044);powers.charge(()=>a.hero.getHand('r',new THREE.Vector3()).add(a.hero.getHand('l',new THREE.Vector3())).multiplyScalar(.5),3.0,0xffa044);}
     setCam(new THREE.Vector3(a.x,a.y+3,a.z),150,.22);
+    { const k=clamp((t-3.6)/3,0,1); s.hb=(s.hb||0)-dt; if(s.hb<=0){ s.hb=.66-.42*k; G.shake=Math.max(G.shake,.14+.7*k); if(post)post.kick(.006+.024*k); sfx('hit',a,.45+.7*k); if(a===me)powers.screenFlash('rgba(255,170,70,.28)',.12+.1*k,.4+.3*k); } }   // coração da estrela: pulsos cada vez mais rápidos e fortes
   } else if(t<11.5+NOVA_OFF){
     put(s.launch.x,s.launch.y,s.launch.z,Math.atan2(s.dir.x,s.dir.z));
     // v2: VOO PELOS MUNDOS REAIS — o núcleo atravessa o Vale Esmeralda, o Espaço de Treino e o Estádio de verdade, com a câmera dentro de cada um
@@ -919,11 +965,16 @@ function updateNovaSequence(a,dt){
           if(s.env===world){const gone=world.destroyAlong(target.x,target.z,target.x,target.z,145);debris(gone.slice(0,180));const pts=[{x:target.x,y:world.terrainAt(target.x,target.z),z:target.z}];for(let i=0;i<64;i++){const an=i/64*TAU,d=8+(i%8)*13,x=target.x+Math.cos(an)*d,z=target.z+Math.sin(an)*d;pts.push({x,y:world.terrainAt(x,z),z});}powers.scorch(pts,24,28);}
           if(authOf(a))for(const e of enemiesOf(a)){const dx=e.x-target.x,dz=e.z-target.z,d=Math.hypot(dx,dz);if(TUT||(d<145&&Math.abs(e.y-target.y)<95))damage(e,Math.max(1,Math.ceil(e.hp/CS.mulAt(a.char,a.lvl||1))),a,'super',{kx:dx/(d||1)*55,kz:dz/(d||1)*55,up:28});}
           G.shake=Math.max(G.shake,3.2);powers.screenFlash('rgba(255,246,224,1)',.9,1);
+          implode(false);invertFlash(70);megaPunch(2.4,.9);tremor(3,1);cineKick(14,650);if(post)post.kick(.08);whiteCut(420);   // explosão: inversão 70 ms, bloom estourado, grave solto   // impacto: pausa, aberração de cor e corte branco
+          fx.emit(target.x,target.y+4,target.z,260,{color:[1,.62,.2],speed:30,up:34,life:2.4,size:.55,grav:14,spread:1});fx.emit(target.x,target.y+2,target.z,140,{color:[1,.95,.8],speed:55,up:12,life:1.2,size:.4,grav:6,spread:1});   // chuva de brasas e estilhaços
+          for(const [dl,col,R,sh] of [[240,0xfff0c0,210,2.4],[560,0xff5a1c,330,1.8],[980,0x8a4cff,470,1.3]])setTimeout(()=>{fx.ring(target.x,target.y,target.z,col,R,1.4,.7);G.shake=Math.max(G.shake,sh);if(post)post.kick(.03);},dl);   // ondas de choque em cascata
+          for(let i=1;i<=7;i++)setTimeout(()=>{G.shake=Math.max(G.shake,2.2-i*.28);},1200+i*260);   // tremores secundários
         });
       },18);
       sfx('beam',a,1.7);banner('SUPERNOVA · RUPTURA DAS TRÊS REALIDADES',2200);
     }
-    const k=clamp((t-12.8-NOVA_OFF)/.92,0,1),p=s.projectileStart.clone().lerp(s.projectileEnd,k);s.projectilePos=p;setCam(p,165,.16);
+    const k=clamp((t-12.8-NOVA_OFF)/.92,0,1),p=s.projectileStart.clone().lerp(s.projectileEnd,k);s.projectilePos=p;s.camSm=(s.camSm||p.clone()).lerp(p,1-Math.exp(-dt*6));setCam(s.camSm,165,.16);   // câmera com peso: atrasa um pouco atrás do projétil
+    if(k>.62&&!s.flags.implode){s.flags.implode=true;implode(true);cineKick(30,0);tremor(1.2,.6);}   // implosão: escurece, silêncio, a lente se contrai
   } else {
     if(!s.flags.impactView){s.flags.impactView=true;const p=s.projectileEnd.clone();setCam(p.clone().add(new THREE.Vector3(0,28,0)),95,.92);G.shake=Math.max(G.shake,3.4);}
     const k=sm((t-14.35-NOVA_OFF)/2.6);put(lerp(s.launch.x,s.start.x,k),lerp(s.launch.y,s.start.y,k),lerp(s.launch.z,s.start.z,k),s.start.yaw);
@@ -1017,7 +1068,7 @@ function doBlitz(a, remote, pathIn) {
   if (!remote) { a.cd.vel = SKILL_CD.vel; sendFx(a, 'blitz', { p: path.map(q => [r2(q[0]), r2(q[1]), q[2] || '']) }); }
   if (registerVelocityBurst(a, path)) return true;
   const auth = authOf(a), col = 0xc9a8ff, focusA = G.spec || me, imm = a === focusA;   // imm = quem assiste de dentro do espaço-tempo
-  a.play('blitz'); sfx('superCharge', a, .8); a.hero.setGlow(1);
+  a.play('blitz'); sfx('superCharge', a, .8); a.hero.setGlow(1); powerBeat(a, { fire: .3, punch: [1.1, .4], trem: [.9, .5], fov: 22 });
   if (imm) banner('EXPANSÃO · ESPAÇO-TEMPO', 1500);
   const chest = () => new THREE.Vector3(a.x, a.y + 1.6, a.z);
   fx.puff(a.x, a.y, a.z, 20, { r: .6, speed: 5, up: .3, size: 1, life: .8 }); fx.ring(a.x, a.y + .1, a.z, col, 7, .7, .3);
@@ -1078,7 +1129,7 @@ function doAtlasGuard(a, remote=false) {
 function doAtlasResonance(a,remote=false,free=false) {   // free: pulso liberado pelo CONTRA-IMPACTO quando ninguém o atinge (não gasta energia nem exige a barra cheia)
   if (!remote && !free && (a.energy<100 || a.vault || a.climb || a.drop || a.held || a.dash || a.hero.isBusy())) return false;
   if (!remote && !free) { a.energy=0; sendFx(a,'atlasResonance',{}); }
-  const auth=authOf(a), origin=new THREE.Vector3(a.x,a.y,a.z), col=0xb638ff; a.play('super'); a.busyMove=1.25; a.hero.setGlow(1); sfx('superCharge',a,1);
+  const auth=authOf(a), origin=new THREE.Vector3(a.x,a.y,a.z), col=0xb638ff; a.play('super'); a.busyMove=1.25; a.hero.setGlow(1); sfx('superCharge',a,1); powerBeat(a, { fire: .48, imp: 1, punch: [2, .7], trem: [1.4, .8], inv: 40, fov: 12, shake: 1.2 });
   if(a===me) banner('RESSONÂNCIA ZERO',1700);
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.4,a.z),1.2,col,13,{gain:1.1,streak:1}); aura(a,.9,col);
   {const hv=cineVictim(a,'area'); if(hv)cineStart(a,[{k:'low',w:1,d0:6,d1:3,h0:.2,h1:1.2,fov0:64,fov1:50},{k:'top',d:.7,h0:3,h1:15,fov0:48,fov1:66},{k:'orbit',d:.6,r:9,a0:.2,a1:2.6,h:2.4,fov:56}],{pre:.48,lock:true,tgt:hv,victim:hv,pal:0xb638ff,pal2:0x4ad8ff});}
@@ -1089,7 +1140,7 @@ function doAtlasResonance(a,remote=false,free=false) {   // free: pulso liberado
 function doAtlasRift(a,remote=false) {
   if(!remote && (a.cd.vel>0||a.vault||a.climb||a.drop||a.held||a.hero.isBusy()))return false;
   if(!remote){a.cd.vel=SKILL_CD.velC;sendFx(a,'atlasRift',{});}
-  const auth=authOf(a),dir=new THREE.Vector3(Math.sin(a.yaw),0,Math.cos(a.yaw)),side=new THREE.Vector3(dir.z,0,-dir.x),start=new THREE.Vector3(a.x,a.y+.12,a.z); a.play('super');a.busyMove=1.05;a.hero.setGlow(1);sfx('charge',a,.9);
+  const auth=authOf(a),dir=new THREE.Vector3(Math.sin(a.yaw),0,Math.cos(a.yaw)),side=new THREE.Vector3(dir.z,0,-dir.x),start=new THREE.Vector3(a.x,a.y+.12,a.z); a.play('super');a.busyMove=1.05;a.hero.setGlow(1);sfx('charge',a,.9); powerBeat(a, { fire: .35, imp: 1, punch: [1.2, .4], trem: [1.3, .7], fov: 8, shake: .9 });
   if(a===me)banner('FENDA SÍSMICA',1300);
   for(let i=1;i<=3;i++){const hit=new Set(),dist=i*3.4,pt=start.clone().addScaledVector(dir,dist); a.pending.push({t:.2+i*.15,fn:()=>{if(!a.alive)return;fx.ring(pt.x,pt.y,pt.z,0xb638ff,5+i*1.2,.48,.3);fx.shock(pt.x,pt.y,pt.z,0x9b35e8);const crack=pt.clone();crack.y+=.35;fx.flash(crack,0xd9a2ff,5,.22);if(auth)for(const e of enemiesOf(a)){if(hit.has(e.id))continue;const dx=e.x-a.x,dz=e.z-a.z,along=dx*dir.x+dz*dir.z,across=Math.abs(dx*side.x+dz*side.z);if(along>dist-2.5&&along<dist+2.1&&across<2.6&&Math.abs(e.y-a.y)<2.4){hit.add(e.id);damage(e,18,a,'super',{kx:dir.x*9,kz:dir.z*9,up:2.5});if(e.simulated)e.stunT=Math.max(e.stunT||0,.45);}}}});}
   powers.cinemaLight(()=>new THREE.Vector3(a.x,a.y+1.2,a.z),.8,0xa82cff,7,{gain:.6});return true;
@@ -1257,8 +1308,10 @@ function updateAtlasFist(a, dt) {
       }
       s.pendingElbow = null; a.hero.setContactElbow(null); v.hero.clearSoftContact?.();
     }
+    if (t >= 5.35 && !s.flags.imp) { s.flags.imp = true; implode(true); }   // implosão antes da primeira pancada: escuro e silêncio
     if (t >= s.nextHit) {
       s.nextHit += .82; const n = s.hits++, kick = n % 5 === 4, elbowStrike = n % 4 === 2;
+      if (n === 0) implode(false); megaPunch(kick ? 2.4 : 1, kick ? .7 : .3); if (kick) { invertFlash(33); tremor(1.2, .9); } else tremor(.5, .4);   // cada pancada com peso; o chute final inverte a tela
       if (elbowStrike) {
         a.play('elbow'); s.pendingElbow = { at: t + .245 };
       } else {
@@ -1318,6 +1371,7 @@ function sampleSolarCamera(keys, t) {
   return { yaw: lerp(p.yaw, q.yaw, k), pitch: lerp(p.pitch, q.pitch, k), dist: lerp(p.dist, q.dist, k) };
 }
 function finishSolarSequence(a, s, aborted = false) {
+  G.shotCam = null;
   if (!s || s.cleaned) return; s.cleaned = true;
   const v = s.victim;
   if (s.sky) { scene.remove(s.sky.group); s.sky.geometry.dispose(); s.sky.shell.geometry.dispose(); s.sky.shell.material.dispose(); s.sky.stars.material.dispose(); }
@@ -1417,7 +1471,8 @@ function updateSolarSequence(a, dt) {
     put(a, s.kickBase.x, s.kickBase.y, s.kickBase.z, s.yaw, 0, 0, false);
     put(v, lerp(s.kickBase.x + d.x * 1.8 + side.x * 1.2, s.kickPoint.x, k), lerp(s.spaceCenter.y + 11.5, s.kickPoint.y, k), lerp(s.kickBase.z + d.z * 1.8 + side.z * 1.2, s.kickPoint.z, k), s.yaw + k * 1.4, 0, 0, false);
   } else if (t < 23.45) {
-    const k = sm((t - 17.1) / 6.35), x = s.kickBase.x, y = s.kickBase.y, z = s.kickBase.z;
+    const xk = clamp((t - 17.1) / 6.35, 0, 1), k = (Math.pow(2, 7 * xk - 7) - 1 / 128) / (1 - 1 / 128), x = s.kickBase.x, y = s.kickBase.y, z = s.kickBase.z;   // ease-in-expo: começa devagar e dispara absurdamente rápido
+    if (a === me || v === me) G.fovKick = Math.max(G.fovKick || 0, 46 * k * k);   // túnel de FOV acompanhando a velocidade
     put(a, x, y, z, s.yaw, 0, 0, false);
     put(v, lerp(s.kickPoint.x, s.preSun.x, k), lerp(s.kickPoint.y, s.preSun.y, k) + Math.sin(k * Math.PI) * 5, lerp(s.kickPoint.z, s.preSun.z, k), s.yaw + k * 5.2, 0, 0, false);
   } else if (t < 26.15) {
@@ -1428,7 +1483,14 @@ function updateSolarSequence(a, dt) {
     put(a, lerp(s.kickBase.x, s.spaceCenter.x, k * .25), s.kickBase.y, lerp(s.kickBase.z, s.spaceCenter.z, k * .25), s.yaw + Math.PI, 0, 0, false);
     put(v, s.sun.x, s.sun.y, s.sun.z, s.yaw, 0, 0, false); v.solarHidden = t >= 26.3;
   }
-  // Plano-sequência com cortes virtuais: aproximações, órbita, enquadramento do chute e close da pose final.
+  // CORTES SECOS (direção de cena): 1) o arremesso, câmera baixa olhando para cima; 2) close em Cyber carregando; 3) feixe engolindo o Sol, plano aberto; 4) a silhueta batendo no Sol
+  { const V3 = THREE.Vector3, ak = s.kickBase, vp = v.chest(new V3()); let sc = null;
+    if (t >= 16.4 && t < 22.8) { const cp = new V3(ak.x - d.x * 3.2 + side.x * 1.6, ak.y - 1.8, ak.z - d.z * 3.2 + side.z * 1.6); sc = { p: cp, l: vp, f: 40 };
+      if (t > 21.5) { const dist = cp.distanceTo(vp); fx.flash(vp, 0xffe2a0, clamp(dist * .07, .5, 7), .1); } }   // o inimigo vira um ponto brilhante no céu
+    else if (t >= 22.8 && t < 23.55) { const hp = a.hero.getHand('r', new V3()).add(a.hero.getHand('l', new V3())).multiplyScalar(.5); sc = { p: new V3(a.x + d.x * 2.7 + side.x * .7, a.y + 1.75, a.z + d.z * 2.7 + side.z * .7), l: new V3(a.x, a.y + 1.7, a.z), f: 33 }; if (!s.flags.dimC) { s.flags.dimC = true; implode(true); setTimeout(() => implode(false), 340); } }
+    else if (t >= 23.55 && t < 25.9) { const mid = new V3(ak.x, ak.y, ak.z).lerp(new V3(s.sun.x, s.sun.y, s.sun.z), .45); sc = { p: new V3(ak.x - d.x * 14 + side.x * 17, ak.y + 7, ak.z - d.z * 14 + side.z * 17), l: mid, f: 64 }; }
+    else if (t >= 25.9 && t < 28.3) { sc = { p: new V3(s.sun.x - d.x * 72 + side.x * 10, s.sun.y + 4, s.sun.z - d.z * 72 + side.z * 10), l: new V3(s.sun.x - d.x * 27, s.sun.y, s.sun.z - d.z * 27), f: 50 }; }
+    G.shotCam = sc ? { p: [sc.p.x, sc.p.y, sc.p.z], l: [sc.l.x, sc.l.y, sc.l.z], f: sc.f } : null; }
   const cam = sampleSolarCamera(s.camKeys, t);
   if (s.cameraMode === 'moba') { camS.yaw = s.yaw; camS.pitch = 1.02; camS.dist = 27; camS.mode = 'moba'; }
   else { camS.yaw = s.yaw + cam.yaw; camS.pitch = cam.pitch; camS.dist = cam.dist; camS.mode = 'tps'; }
@@ -1444,6 +1506,7 @@ function updateSolarSequence(a, dt) {
   // O Sol nasce no espaço separado do mapa original.
   if (t >= 8.1 && !s.flags.sun) { s.flags.sun = true; powers.solarStar(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 26, 21.3, 0xff8b2e); powers.cinemaLight(() => new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 3.1, 0xffb04a, 34, { gain: 1.5 }); }
   if (t >= 11.0 && !s.flags.throw) { s.flags.throw = true; fx.ring(a.x, a.y + 2, a.z, 0xffffff, 7.5, .5, .25); fx.flash(v.chest(new THREE.Vector3()), 0xffffff, 4.8, .25); sfx('whoosh', a, 1.25); }
+  if (t >= 17.6 && !s.flags.dust) { s.flags.dust = true; starDust(5.2, 110); }
   if (t >= 15.5 && !s.flags.kickReady) { s.flags.kickReady = true; powers.cinemaLight(() => v.chest(new THREE.Vector3()), .85, 0xffd18a, 13, { gain: 1.35 }); }
   if (t >= 16.55 && !s.flags.kick) { s.flags.kick = true; const p = v.chest(new THREE.Vector3()); fx.flash(p, 0xffffff, 7.5, .24); fx.ring(p.x, p.y, p.z, s.col, 9, .55, .32); powers.cinemaLight(() => p, .65, 0xffffff, 15, { gain: 1.6 }); sfx('punch', a, 1.35); if (a === me || v === me) G.shake = Math.max(G.shake, 1.1); }
   // FLASH Ω: mesmo desenho do feixe original, agora com proporção colossal e carga muito mais intensa.
@@ -1454,9 +1517,10 @@ function updateSolarSequence(a, dt) {
     powers.cinemaLight(() => o, 1.6, 0xffffff, 32, { gain: 1.8 }); powers.cinemaLight(() => end, 1.8, 0xffffff, 42, { gain: 1.9 });
     fx.flash(v.chest(new THREE.Vector3()), 0xffffff, 15, .38); fx.ring(v.x, v.y, v.z, 0xffffff, 13, .75, .4);
     powers.screenFlash('rgba(239,248,255,.98)', .38, 1); sfx('beam', a, 1.35); sfx('super', a, 1.0); G.shake = Math.max(G.shake, 1.5);
+    megaPunch(3, .7); tremor(2.4, 1); setTimeout(() => invertFlash(33), 500);   // bloom 3.0 no disparo, tremor contínuo e inversão de 2 quadros quando o feixe alcança o Sol
   }
   // A estrela explode depois de o alvo quase alcançar a superfície.
-  if (t >= 26.15 && !s.flags.nova) { s.flags.nova = true; powers.supernova(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 58, 0xffa23a, () => { fx.flash(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 0xffffff, 38, .72); }); sfx('nova', a, 1.3); G.shake = Math.max(G.shake, 1.4); }
+  if (t >= 26.15 && !s.flags.nova) { s.flags.nova = true; powers.supernova(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 58, 0xffa23a, () => { fx.flash(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 0xffffff, 38, .72); }); sfx('nova', a, 1.3); G.shake = Math.max(G.shake, 1.4); G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + 100); megaPunch(3, .5); invertFlash(33); }   // congela 0,1 s no impacto e dá o pico de brilho do Sol
   // O golpe final é resolvido no clarão; evita eliminar um oponente com pouca vida por um erro de sincronização.
   if (t >= 26.35 && !s.flags.damage && v && v.alive && authOf(a)) { s.flags.damage = true; const dmg = Math.max(0, Math.min(68, (v.hp - 1) / CS.mulAt(a.char, a.lvl || 1))); if (dmg > 0) damage(v, dmg, a, 'super', { kx: d.x * 16, kz: d.z * 16, up: 8 }); if (a === me) hitMarker(); }
   // O universo da técnica também colapsa; o mundo de origem permaneceu guardado e intacto.
@@ -1473,7 +1537,7 @@ function doOmega(a, remote, target) {
   const auth = authOf(a), col = 0xff8a36, origin = new THREE.Vector3(a.x, a.y, a.z), dir = t ? new THREE.Vector3(t.x - a.x, 0, t.z - a.z).normalize() : new THREE.Vector3(Math.sin(a.yaw), 0, Math.cos(a.yaw)), side = new THREE.Vector3(dir.z, 0, -dir.x);
   const center = t ? new THREE.Vector3(t.x, t.y + 1.2, t.z) : origin.clone().addScaledVector(dir, 15);
   const spots = [center.clone().addScaledVector(dir, -4).addScaledVector(side, -3), center.clone().addScaledVector(dir, 2).addScaledVector(side, 4), center.clone().addScaledVector(dir, 4).addScaledVector(side, -3)];
-  const r = a.play('omega'); a.busyMove = 4.6; a.hero.setGlow(1); sfx('superCharge', a); if (a === me) banner('LÂMINA ÔMEGA', 1800);
+  const r = a.play('omega'); a.busyMove = 4.6; a.hero.setGlow(1); sfx('superCharge', a); powerBeat(a, { fire: r.impact, imp: 1, punch: [2.4, .8], trem: [3, .8], inv: 40, fov: 16, shake: 1.6 }); if (a === me) banner('LÂMINA ÔMEGA', 1800);
   powers.wings(a.hero, 4.4, col); fx.ring(a.x, a.y, a.z, col, 6, .6); powers.cinemaLight(() => new THREE.Vector3(a.x, a.y + 2, a.z), 4.1, col, 9, { gain: 1.1, streak: 1.1 });
   if (a.simulated) a.stunT = 0;
   a.pending.push({ t: .42, fn: () => { if (!a.alive) return; a.play('blitz'); powers.warp(() => a.alive ? new THREE.Vector3(a.x, a.y + 1.5, a.z) : null, () => dir, .75, col, 1.6); fx.flash(origin, 0xffffff, 5, .22); } });
@@ -1507,6 +1571,15 @@ function damage(t, dmg, src, kind, kb) {
   if (src && (src === me || (src.kind === 'bot' && src.simulated))) src.energy = Math.min(100, src.energy + CS.powerOf(src.char, base));
   fx.number(t.chest(), dmg, t === me ? 'hurt' : src === me ? (kind === 'super' ? 'k-super' : kind === 'laser' ? 'k-skill' : 'k-punch') : 'other');
   t.hero.hitFlash();
+  { const w = clamp(dmg / Math.max(40, t.maxHp || 100) * 4, 0, 1), loc = src === me || t === me;   // PESO DO IMPACTO: faíscas, onda de choque, tremor, pausa e som crescem com o dano
+    if (w > .05) { const c = t.chest(new THREE.Vector3()), hot = kind === 'super' || w > .5;
+      fx.impact(c, hot ? 0xfff2cc : 0xffffff, w > .4); fx.ring(c.x, c.y, c.z, hot ? 0xffd27a : 0xffffff, 2.2 + 5 * w, .26 + .22 * w, .1 + .1 * w);
+      fx.emit(c.x, c.y, c.z, (8 + 34 * w) | 0, { color: [1, .78, .38], speed: 4 + 9 * w, up: 1.6, life: .45 + .3 * w, size: .06 + .05 * w, grav: 11, spread: 1 });
+      if (w > .35) fx.puff(t.x, t.y + .15, t.z, (3 + 6 * w) | 0, { r: .5, speed: 2 + 3 * w, up: .5, size: 1.1, life: 1, color: [.5, .46, .4] });
+      sfx('hit', t, .6 + .6 * w);
+      if (w > .2 && t.hero.inr) { const g = .5 + 1.6 * w, sd = Math.random() < .5 ? -1 : 1; try { t.hero.inr.x.v += -5 * g; t.hero.inr.z.v += sd * 4 * g; t.hero.inr.head.v += -9 * g * (Math.random() + .3); t.hero.inr.arm.v += 5 * g; if (t.hero.soft) { t.hero.soft.chest.v += .6 * g; t.hero.soft.abdomen.v += .5 * g; } } catch (_) { } }   // recuo do corpo: tronco, cabeça e braços são jogados
+      if (loc) { G.shake = Math.max(G.shake, .18 + .9 * w); if (post) post.kick(.008 + .03 * w); if (w > .12) G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + 30 + 110 * w);
+        if (t === me && w > .12) powers.screenFlash('rgba(255,40,30,.5)', .16 + .2 * w, .6); } } }
   if (t === me || (t.kind === 'bot' && t.simulated)) applyDamage(t, dmg, src ? src.id : null, kind, kb);
   else net.send('hit', { target: t.id, dmg, kind, by: src ? src.id : '', x: r2(kb ? kb.kx : 0), z: r2(kb ? kb.kz : 0), zn: kb && kb.zone || 0, kn: kb && kb.knock || 0, rs: kb && kb.resist ? 1 : 0, st: kb && kb.stun || 0 });
 }
@@ -1543,6 +1616,8 @@ function applyDamage(t, dmg, byId, kind, kb) {
 function kill(t, byId, remote) {
   if (!t.alive) return; if (t.solarSequence && t.solarSequence.finish) t.solarSequence.finish(true); if (t.atlasSequence) finishAtlasFist(t, t.atlasSequence, true); if (t.atlasVictim) { const owner = actors.get(t.atlasVictim); if (owner && owner.atlasSequence) finishAtlasFist(owner, owner.atlasSequence, true); } if (t.velocityDuel) finishVelocityDuel(t, t.velocityDuel); if (t.velocityDuelBy) { const owner = actors.get(t.velocityDuelBy); if (owner && owner.velocityDuel) finishVelocityDuel(owner, owner.velocityDuel); } t.alive = false; t.hp = 0; t.solarVictim = null; t.solarOwner = null; t.solarSequence = null; t.dash = null; t.play('death'); sfx('death', t); G.deadSet.add(t.id); t.vault = null; t.climb = null;
   const k = actors.get(byId); if (k && k !== t && !remote) { k.kills++; if (k === me) { sfx('kill', null); banner('ELIMINOU ' + t.name.toUpperCase(), 1500); } }
+  if (k === me || t === me) { try { const c = t.chest(new THREE.Vector3()), mine = k === me; G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + (mine ? 520 : 380)); cineKick(mine ? 9 : 6, 0); G.shake = Math.max(G.shake, mine ? 1.2 : .9); if (post) post.kick(.05);
+    fx.ring(c.x, c.y, c.z, 0xffffff, 9, .6, .2); fx.flash(c, 0xfff2cc, 5, .25); fx.emit(c.x, c.y, c.z, 60, { color: [1, .7, .3], speed: 9, up: 5, life: .9, size: .09, grav: 8, spread: 1 }); if (t === me) powers.screenFlash('rgba(255,30,20,.6)', .5, .8); } catch (_) { } }   // o momento da eliminação: câmera lenta, tranco e explosão de brasas
   feed(k ? k.name : 'Zona', t.name, k === me || t === me);
   if (TRAINLIKE) { setTimeout(() => { if (actors.has(t.id)) respawnDummy(t); }, 3500); return; }
   if (!remote && (t === me || (t.kind === 'bot' && t.simulated))) net.send('death', { victim: t.id, killer: byId || '', name: t.name, kname: k ? k.name : '' });
@@ -2073,7 +2148,10 @@ function frame(t) {
   syncPBR(sun, world.time || t / 1000); HERO_CAM.copy(camera.position); phys.update(dt);
   bounce.color.copy(hemi.groundColor).multiplyScalar(1.5); bounce.intensity = .5 * Math.min(1.5, sun.intensity / 2.9);
   bounce.position.copy(sun.position).sub(sun.target.position).multiplyScalar(-1); bounce.position.y = -Math.abs(bounce.position.y) - 30; bounce.position.add(bounce.target.position);
+  let _tq = null; if (G.trem) { const now = performance.now(), T = G.trem; if (now > T.until) G.trem = null; else { const k = Math.min(1, (T.until - now) / 400) * T.a, s = now * .001; _tq = camera.quaternion.clone();   // ruído suave (soma de senos incomensuráveis ≈ Perlin)
+    camera.rotateZ(k * .012 * (Math.sin(s * 23) + Math.sin(s * 37.3) * .6)); camera.rotateX(k * .008 * (Math.sin(s * 29.1) + Math.sin(s * 41.7) * .5)); camera.rotateY(k * .008 * (Math.sin(s * 19.7) + Math.sin(s * 33.9) * .5)); } }
   if (post) { post.setGrade(ENV.realmOn ? 'realm' : 'arena'); post.render(scene, camera, dtS); } else renderer.render(scene, camera);
+  if (_tq) camera.quaternion.copy(_tq);
 }
 let pushList = [], pushCtr = 0;
 const _frus = new THREE.Frustum(), _pvm = new THREE.Matrix4(), _cSph = new THREE.Sphere();

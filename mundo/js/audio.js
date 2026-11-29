@@ -28,6 +28,7 @@ export class Audio {
     this.startAmbient();
     this.loadExternalSamples();
   }
+  duck(on) { try { if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? Math.min(this.vol, .03) : this.vol, this.ctx.currentTime, on ? .05 : .02); } catch (_) { } }   // corta o som (silêncio antes da explosão)
   setVolume(v) { this.vol = v; localStorage.setItem('cyberarena.vol', v); if (this.master) this.master.gain.value = v; }
 
   async loadExternalSamples() {

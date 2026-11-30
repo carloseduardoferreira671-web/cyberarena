@@ -2,6 +2,7 @@
    Peças reutilizadas pelas cenas: LASER do Cyber (impacto + replay), ABISMO ETERNO do Atlas (várias câmeras, rosto, replay) e SUPERNOVA (voo pelos mundos reais).
    Este arquivo só calcula câmeras/caminhos e desenha camadas de tela (legenda, faixa REPLAY, cortes brancos). Quem chama (game.js) é quem posiciona atores e efeitos. */
 import * as THREE from '../lib/three.module.min.js';
+import { triggerImpactFlash } from './post.js';
 
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x, lerp = (a, b, t) => a + (b - a) * t, sm = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 export { sm as smooth };
@@ -71,10 +72,11 @@ export function pickShot(list, t) { for (const s of list) if (t >= s.t0 && t < s
 export function makeCore(scene, color = 0xffa044) {
   const g = new THREE.Group(), geos = [], mats = [];
   const mk = (r, c, op, add) => { const geo = new THREE.SphereGeometry(r, 24, 16), mat = new THREE.MeshBasicMaterial({ color: c, transparent: op < 1, opacity: op, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, fog: false }); geos.push(geo); mats.push(mat); const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; g.add(m); return m; };
-  const core = mk(1, 0xfff3d6, 1, false), h1 = mk(1.9, color, .55, true), h2 = mk(3.1, color, .26, true), h3 = mk(5.2, 0xff6a1c, .12, true);
+  const core = mk(.5, 0xfff3d6, 1, false), h1 = mk(1.9, color, .55, true), h2 = mk(3.1, color, .26, true), h3 = mk(5.2, 0xff6a1c, .12, true);   // bola branca a 50%: dá para ver os mundos passando ao redor
+  const shellW = mk(1.45, 0xff2200, .55, true), shellS = mk(1.5, 0xff2200, .2, true); shellW.material.wireframe = true;   // esfera externa distorcida/wireframe laranja-avermelhada
   g.visible = false; scene.add(g);
   return { group: g, show(v) { g.visible = v; }, setPos(p) { g.position.copy(p); }, setScale(k) { g.scale.setScalar(k); },
-    pulse(t) { const k = 1 + Math.sin(t * 41) * .06 + Math.sin(t * 17) * .05; h1.scale.setScalar(k); h2.scale.setScalar(k * 1.08); h3.scale.setScalar(k * 1.2); core.scale.setScalar(1 + Math.sin(t * 29) * .03); },
+    pulse(t) { const k = 1 + Math.sin(t * 41) * .06 + Math.sin(t * 17) * .05; shellW.scale.set(1 + Math.sin(t * 13) * .13, 1 + Math.sin(t * 17 + 1) * .15, 1 + Math.sin(t * 11 + 2) * .12); shellW.rotation.y = t * 1.7; shellW.rotation.x = t * .9; shellS.scale.set(1 + Math.sin(t * 9 + 3) * .08, 1 + Math.sin(t * 15) * .1, 1 + Math.sin(t * 12 + 1) * .08); h1.scale.setScalar(k); h2.scale.setScalar(k * 1.08); h3.scale.setScalar(k * 1.2); core.scale.setScalar(1 + Math.sin(t * 29) * .03); },
     dispose() { g.removeFromParent(); geos.forEach(x => x.dispose()); mats.forEach(x => x.dispose()); } };
 }
 
@@ -102,8 +104,19 @@ export function caption(title, sub, ms = 3600, color = '#ffb35a') {
   const ln = document.createElement('div'); ln.style.cssText = 'margin-top:10px;height:3px;width:min(42vw,260px);background:linear-gradient(90deg,' + color + ',transparent)';
   d.append(a, b, ln); document.body.appendChild(d); setTimeout(() => { d.style.opacity = '0'; }, Math.max(600, ms - 600)); setTimeout(() => d.remove(), ms);
 }
+/** FOV dinâmico: abre/fecha o campo de visão suavemente (efeito túnel de hipervelocidade). */
+export function setDynamicFOV(camera, targetFov, lerpSpeed = 0.12) {
+  if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * lerpSpeed; camera.updateProjectionMatrix(); }
+}
 export function whiteCut(ms = 380, color = '#fff') {
   if (typeof document === 'undefined') return; const d = document.createElement('div');
-  d.style.cssText = 'position:fixed;inset:0;z-index:9;pointer-events:none;background:' + color + ';opacity:1;transition:opacity ' + ms + 'ms ease-out'; document.body.appendChild(d);
+  const wh = /^(#fff(fff)?|white)$/i.test(color); if (wh) { ms = Math.min(ms, 60); try { triggerImpactFlash(45, .04); } catch (_) { } }   // corte branco: no máx. 0.35 de opacidade por 60 ms + flash de impacto
+  d.style.cssText = 'position:fixed;inset:0;z-index:9;pointer-events:none;background:' + color + ';opacity:' + (wh ? .35 : 1) + ';transition:opacity ' + ms + 'ms ease-out'; document.body.appendChild(d);
   requestAnimationFrame(() => requestAnimationFrame(() => { d.style.opacity = '0'; })); setTimeout(() => d.remove(), ms + 80);
+}
+
+/** Modo cinema: esmaece o HUD de toque enquanto a câmera controla um especial. */
+export function cinemaMode(on) {
+  if (typeof document === 'undefined') return;
+  if (on) document.body.classList.add('cinematic-mode'); else document.body.classList.remove('cinematic-mode');
 }

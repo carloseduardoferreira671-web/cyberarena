@@ -223,3 +223,8 @@ body.tut-lock #btns .ab:not(.tut-focus){pointer-events:none!important;opacity:.2
 body.tut-lock #tools,body.tut-lock #emotes,body.tut-lock #mmWrap,body.tut-lock #feed{visibility:hidden}
 body.tut-on #btns .ab.tut-focus{position:relative;z-index:54}
 body.tut-on.tut-hide-box #tutBox{display:none}
+
+/* MODO CINEMA: durante Extinção Solar / Supernova o HUD de toque some (8%) e não recebe toque */
+body.cinematic-mode .touch-controls,body.cinematic-mode .action-buttons,body.cinematic-mode .hud-secondary,
+body.cinematic-mode #joy,body.cinematic-mode #btns,body.cinematic-mode #top,body.cinematic-mode #feed,body.cinematic-mode #mmWrap,body.cinematic-mode #chatPanel,body.cinematic-mode #chatLog{opacity:.08 !important;pointer-events:none;transition:opacity .25s ease-out}
+#joy,#btns,#top,#feed,#mmWrap,#chatPanel,#chatLog{transition:opacity .25s ease-out}

@@ -4,7 +4,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { World, U, WATER_Y, CWm } from './world.js';
 import { Hero, SKINS, SKIN_IDS, CHARS, useHeroEnv, heroEnv, applyCinematicToonScene, HERO_CAM } from './hero.js';
-import { PostFX } from './post.js';
+import { PostFX, triggerImpactFlash } from './post.js';
 import { syncPBR, PBR_CFG } from './pbr.js';
 import { CamShake, PhysParticles } from './combatfx.js';
 import { loadClassic, makeCharacter, classicReady, loadAtlasGLB } from './classic.js';
@@ -13,7 +13,7 @@ import { MOVES } from './moves.js';
 import { EMOTES } from './clipctl.js';
 import { SOFT as SOFTBODY } from './softbody.js';
 import { Realm, REALM_X } from './realm.js';
-import { Path, chaseCam, charShot, pickShot, makeCore, replayTag, caption, whiteCut, smooth as dirSm } from './cinedir.js';
+import { Path, chaseCam, charShot, pickShot, makeCore, replayTag, caption, whiteCut, setDynamicFOV, cinemaMode, smooth as dirSm } from './cinedir.js';
 import { LAYOUT } from './w2/layout.js';
 import { Stadium } from './stadium.js';
 import { createSoccer } from './soccer.js';
@@ -474,7 +474,8 @@ function cineStart(a, shots, o = {}) {
   CIN.s = { a, list, t: 0, dur: t, tgt: o.tgt || null, proj: null, lock: true, ev: (o.ev || []).slice().sort((x, y) => x.t - y.t) }; letterbox(t + .1); colorGrade(o.pal != null ? o.pal : SKINS[a.skin].accent, t, o.pal2);
 }
 function cineApply(dt) {
-  if (G.shotCam) { const d = G.shotCam; camera.position.set(d.p[0], d.p[1], d.p[2]); if (G.shake > 0) camera.position.add(_cH.set((Math.random() - .5) * G.shake * .12, (Math.random() - .5) * G.shake * .12, 0)); camera.lookAt(d.l[0], d.l[1], d.l[2]); if (Math.abs(camera.fov - d.f) > .05) { camera.fov = d.f; camera.updateProjectionMatrix(); } return; }   // corte seco: posição, alvo e FOV definidos pela cena
+  if (G.shotCam) { const d = G.shotCam; camera.position.set(d.p[0], d.p[1], d.p[2]); if (G.shake > 0) camera.position.add(_cH.set((Math.random() - .5) * G.shake * .12, (Math.random() - .5) * G.shake * .12, 0)); camera.lookAt(d.l[0], d.l[1], d.l[2]); if (G.trem && performance.now() < G.trem.until) { const s = performance.now() * .001, k = G.trem.a; camera.position.x += k * .07 * Math.sin(s * 31); camera.position.y += k * .07 * Math.sin(s * 43 + 1); camera.rotateZ(k * .014 * (Math.sin(s * 27) + .6 * Math.sin(s * 47))); }   // micro-tremores contínuos: rotação Z e posição X/Y
+    if (Math.abs(camera.fov - d.f) > .05) { camera.fov = d.f; camera.updateProjectionMatrix(); } return; }   // corte seco: posição, alvo e FOV definidos pela cena
   const c = CIN.s; if (!c) return;
   const a = c.a; c.t += Math.min(.05, dtS);   // v2: a cena corre em tempo REAL (a câmera lenta do replay só desacelera o jogo, não a câmera)
   if (!a.alive || c.t >= c.dur || spaceSt) { if (c.rp) replayTag(false); CIN.s = null; camS.init = false; camS.cur = null; return; }
@@ -548,11 +549,11 @@ function cineVictim(a, kind, t, rdir) {
 /* ---- linguagem de anime na tela: quadro de impacto (branco → negro com linhas), linhas de velocidade e aura de energia ---- */
 function animeFrame() {
   try { const n = performance.now(); if (G._af && n - G._af < 800) return; G._af = n; if (post) post.kick(.02);
-    const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:7;background:#fff;opacity:1';
+    const d = document.createElement('div'); d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:7;background:#fff;opacity:.35'; triggerImpactFlash(45, .04);
     const ln = (c) => 'repeating-conic-gradient(from 0deg at 50% 50%,' + c + ' 0 1deg,transparent 1deg 3.9deg)', l = document.createElement('div'), m = 'radial-gradient(circle at 50% 50%,transparent 10%,#000 60%)';
     l.style.cssText = 'position:absolute;inset:0;opacity:0;-webkit-mask:' + m + ';mask:' + m; d.appendChild(l); document.body.appendChild(d);
-    setTimeout(() => { d.style.background = '#000'; l.style.background = ln('#fff'); l.style.opacity = '1'; }, 55);
-    setTimeout(() => { d.style.background = '#fff'; l.style.background = ln('#000'); }, 105);
+    setTimeout(() => { d.style.background = '#000'; d.style.opacity = '1'; l.style.background = ln('#fff'); l.style.opacity = '1'; }, 55);
+    setTimeout(() => { d.style.background = '#fff'; d.style.opacity = '.35'; l.style.background = ln('#000'); }, 105);
     setTimeout(() => { d.style.transition = 'opacity .25s'; d.style.opacity = '0'; }, 150); setTimeout(() => d.remove(), 460); } catch (_) { }
 }
 function speedLines(dur = 1) {
@@ -569,8 +570,12 @@ function aura(a, dur, col) {
 }
 /* camada cinematográfica: pulso de FOV (zoom de impacto), hit-stop curto e faixas de cinema nas ultimates */
 /* PÓS-PROCESSAMENTO DE IMPACTO: bloom estourado + distorção, inversão de cores, implosão (escuro e mudo) e micro-tremor contínuo da câmera */
+/* HITSTOP: congela o tempo do jogo por uma fração de segundo no impacto colossal — sem física nem animação, mas COM o tremor da câmera */
+let hitstopTimer = 0;
+export function triggerHitstop(seconds = 0.12) { hitstopTimer = Math.max(hitstopTimer, seconds); }
 let _impT = 0;
-function implode(on) { clearTimeout(_impT); if (post) post.implode(on); try { audio.duck(on); } catch (_) { } if (on) _impT = setTimeout(() => implode(false), 1600); }
+let _impOn = false, _cinOn = false;
+function implode(on, quiet) { clearTimeout(_impT); if (post) post.implode(on); try { audio.duck(on); if (!on && _impOn && !quiet) { audio.boom(); } } catch (_) { } _impOn = !!on; if (on) _impT = setTimeout(() => implode(false, true), 1600); }   // vácuo sonoro (15%) -> no impacto volta a 100% + sub-bass 65->30 Hz
 function megaPunch(b = 1.6, p = .6) { if (post) post.punch(b, p); }
 function invertFlash(ms = 60) { if (post) post.invert(ms); }
 function tremor(sec, amp) { G.trem = { until: performance.now() + sec * 1000, a: amp, t0: performance.now() }; }
@@ -874,7 +879,7 @@ function showWorld(name, sn) {   // mostra só o mundo pedido (com a luz dele) e
     cam: { back: 9, h: 2.5, lat: 2.6, swing: 2.5, ahead: 8, fov0: 60, fov1: 84, min: 1.2 }, scale: .9, title: St.venue === 'blue' ? 'ESTÁDIO AZUL' : 'ESTÁDIO DOURADO', sub: 'TORCIDA · REFLETORES · O GOL', color: '#ffc04d' };
 }
 function novaTourEnter(a, s, i) {
-  cineKick(34, 0); tremor(.9, .35);   // FOV esticado a cada mundo: sensação de velocidade absurda
+  cineKick(34, 0); tremor(.9, .35); triggerImpactFlash(40, .05);   // ruptura de um mundo para o outro; FOV esticado a cada mundo: sensação de velocidade absurda
   const tr = s.tour; tr.cur = i; let info = null;
   try { info = showWorld(tr.order[i], tr.snap); } catch (e) { console.warn('supernova: mundo ' + tr.order[i], e); try { tourHideAll(); } catch (_) { } }
   tr.info = info; whiteCut(520); if (!tr.core) tr.core = makeCore(scene, 0xffa044);
@@ -889,7 +894,7 @@ function novaTourStep(a, s, t) {
   const u = clamp((t - NOVA_T0 - i * NOVA_SCENE) / NOVA_SCENE, 0, 1), su = .02 + .96 * (u * .85 + .15 * dirSm(u));
   info.path.at(su, tr.pos); tr.core.setPos(tr.pos); tr.core.pulse(t);
   fx.emit(tr.pos.x, tr.pos.y, tr.pos.z, 5, { color: [1, .62, .2], speed: 2.5, up: .4, life: .7, size: .55, grav: 0 });
-  const fov = chaseCam(info.path, su, info.cam, tr.camP, tr.camL, info.ground); s.dirCam = { pos: tr.camP, look: tr.camL, fov };
+  chaseCam(info.path, su, info.cam, tr.camP, tr.camL, info.ground); setDynamicFOV(camera, [65, 88, 112][i], .12); s.dirCam = { pos: tr.camP, look: tr.camL, fov: camera.fov };   // FOV por mundo: 65 (Vale) → 88 (Estádio) → 112 (Espaço)
 }
 function novaTourEnd(a, s, backToSpace) {   // idempotente: também é chamada se a cena for interrompida
   const tr = s && s.tour; if (!tr || !tr.active) return; tr.active = false; tourOn = false; s.dirCam = null; if (tr.core) tr.core.show(false);
@@ -965,7 +970,8 @@ function updateNovaSequence(a,dt){
           if(s.env===world){const gone=world.destroyAlong(target.x,target.z,target.x,target.z,145);debris(gone.slice(0,180));const pts=[{x:target.x,y:world.terrainAt(target.x,target.z),z:target.z}];for(let i=0;i<64;i++){const an=i/64*TAU,d=8+(i%8)*13,x=target.x+Math.cos(an)*d,z=target.z+Math.sin(an)*d;pts.push({x,y:world.terrainAt(x,z),z});}powers.scorch(pts,24,28);}
           if(authOf(a))for(const e of enemiesOf(a)){const dx=e.x-target.x,dz=e.z-target.z,d=Math.hypot(dx,dz);if(TUT||(d<145&&Math.abs(e.y-target.y)<95))damage(e,Math.max(1,Math.ceil(e.hp/CS.mulAt(a.char,a.lvl||1))),a,'super',{kx:dx/(d||1)*55,kz:dz/(d||1)*55,up:28});}
           G.shake=Math.max(G.shake,3.2);powers.screenFlash('rgba(255,246,224,1)',.9,1);
-          implode(false);invertFlash(70);megaPunch(2.4,.9);tremor(3,1);cineKick(14,650);if(post)post.kick(.08);whiteCut(420);   // explosão: inversão 70 ms, bloom estourado, grave solto   // impacto: pausa, aberração de cor e corte branco
+          implode(false);camera.fov=45;camera.updateProjectionMatrix();G.fovKick=0;triggerHitstop(.16);triggerImpactFlash(50,.05);megaPunch(2.4,.9);tremor(3,1);   // impacto final: corte seco a FOV 45 + hitstop 0,16 s + flash de impacto
+        cineKick(14,650);if(post)post.kick(.08);whiteCut(420);   // explosão: inversão 70 ms, bloom estourado, grave solto   // impacto: pausa, aberração de cor e corte branco
           fx.emit(target.x,target.y+4,target.z,260,{color:[1,.62,.2],speed:30,up:34,life:2.4,size:.55,grav:14,spread:1});fx.emit(target.x,target.y+2,target.z,140,{color:[1,.95,.8],speed:55,up:12,life:1.2,size:.4,grav:6,spread:1});   // chuva de brasas e estilhaços
           for(const [dl,col,R,sh] of [[240,0xfff0c0,210,2.4],[560,0xff5a1c,330,1.8],[980,0x8a4cff,470,1.3]])setTimeout(()=>{fx.ring(target.x,target.y,target.z,col,R,1.4,.7);G.shake=Math.max(G.shake,sh);if(post)post.kick(.03);},dl);   // ondas de choque em cascata
           for(let i=1;i<=7;i++)setTimeout(()=>{G.shake=Math.max(G.shake,2.2-i*.28);},1200+i*260);   // tremores secundários
@@ -1485,9 +1491,9 @@ function updateSolarSequence(a, dt) {
   }
   // CORTES SECOS (direção de cena): 1) o arremesso, câmera baixa olhando para cima; 2) close em Cyber carregando; 3) feixe engolindo o Sol, plano aberto; 4) a silhueta batendo no Sol
   { const V3 = THREE.Vector3, ak = s.kickBase, vp = v.chest(new V3()); let sc = null;
-    if (t >= 16.4 && t < 22.8) { const cp = new V3(ak.x - d.x * 3.2 + side.x * 1.6, ak.y - 1.8, ak.z - d.z * 3.2 + side.z * 1.6); sc = { p: cp, l: vp, f: 40 };
+    if (t >= 16.4 && t < 23.2) { const ek = Math.pow(clamp((t - 17.1) / 6.35, 0, 1), 2); const cp = new V3(ak.x - d.x * 3.2 + side.x * 1.6, ak.y - 1.8, ak.z - d.z * 3.2 + side.z * 1.6); sc = { p: cp, l: vp, f: 40 + 55 * ek };
       if (t > 21.5) { const dist = cp.distanceTo(vp); fx.flash(vp, 0xffe2a0, clamp(dist * .07, .5, 7), .1); } }   // o inimigo vira um ponto brilhante no céu
-    else if (t >= 22.8 && t < 23.55) { const hp = a.hero.getHand('r', new V3()).add(a.hero.getHand('l', new V3())).multiplyScalar(.5); sc = { p: new V3(a.x + d.x * 2.7 + side.x * .7, a.y + 1.75, a.z + d.z * 2.7 + side.z * .7), l: new V3(a.x, a.y + 1.7, a.z), f: 33 }; if (!s.flags.dimC) { s.flags.dimC = true; implode(true); setTimeout(() => implode(false), 340); } }
+    else if (t >= 23.2 && t < 23.55) { sc = { p: new V3(a.x + d.x * 2.4 + side.x * .5, a.y + .25, a.z + d.z * 2.4 + side.z * .5), l: new V3(a.x, a.y + 1.9, a.z), f: 38 }; if (!s.flags.dimC) { s.flags.dimC = true; implode(true); setTimeout(() => implode(false), 350); } }   // tomada 1: charge, FOV 38, de baixo para cima, 0,35 s com o ambiente escurecendo
     else if (t >= 23.55 && t < 25.9) { const mid = new V3(ak.x, ak.y, ak.z).lerp(new V3(s.sun.x, s.sun.y, s.sun.z), .45); sc = { p: new V3(ak.x - d.x * 14 + side.x * 17, ak.y + 7, ak.z - d.z * 14 + side.z * 17), l: mid, f: 64 }; }
     else if (t >= 25.9 && t < 28.3) { sc = { p: new V3(s.sun.x - d.x * 72 + side.x * 10, s.sun.y + 4, s.sun.z - d.z * 72 + side.z * 10), l: new V3(s.sun.x - d.x * 27, s.sun.y, s.sun.z - d.z * 27), f: 50 }; }
     G.shotCam = sc ? { p: [sc.p.x, sc.p.y, sc.p.z], l: [sc.l.x, sc.l.y, sc.l.z], f: sc.f } : null; }
@@ -1513,14 +1519,14 @@ function updateSolarSequence(a, dt) {
   if (t >= 23.55 && !s.flags.beam) {
     s.flags.beam = true; const o = a.hero.getHand('r', new THREE.Vector3()).add(a.hero.getHand('l', new THREE.Vector3())).multiplyScalar(.5);
     const end = new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), beamDir = end.clone().sub(o).normalize(), beamLen = o.distanceTo(end);
-    powers.megaBeam(o, beamDir, beamLen, 15.5, 2.6, 0xffc16a);
+    powers.megaBeam(o, beamDir, beamLen, 15.5, 2.6, 0xff5500);
     powers.cinemaLight(() => o, 1.6, 0xffffff, 32, { gain: 1.8 }); powers.cinemaLight(() => end, 1.8, 0xffffff, 42, { gain: 1.9 });
     fx.flash(v.chest(new THREE.Vector3()), 0xffffff, 15, .38); fx.ring(v.x, v.y, v.z, 0xffffff, 13, .75, .4);
     powers.screenFlash('rgba(239,248,255,.98)', .38, 1); sfx('beam', a, 1.35); sfx('super', a, 1.0); G.shake = Math.max(G.shake, 1.5);
     megaPunch(3, .7); tremor(2.4, 1); setTimeout(() => invertFlash(33), 500);   // bloom 3.0 no disparo, tremor contínuo e inversão de 2 quadros quando o feixe alcança o Sol
   }
   // A estrela explode depois de o alvo quase alcançar a superfície.
-  if (t >= 26.15 && !s.flags.nova) { s.flags.nova = true; powers.supernova(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 58, 0xffa23a, () => { fx.flash(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 0xffffff, 38, .72); }); sfx('nova', a, 1.3); G.shake = Math.max(G.shake, 1.4); G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + 100); megaPunch(3, .5); invertFlash(33); }   // congela 0,1 s no impacto e dá o pico de brilho do Sol
+  if (t >= 26.15 && !s.flags.nova) { s.flags.nova = true; powers.supernova(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 58, 0xffa23a, () => { fx.flash(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 0xffffff, 38, .72); }); sfx('nova', a, 1.3); G.shake = Math.max(G.shake, 1.4); triggerHitstop(.14); megaPunch(3, .5); invertFlash(33); }   // congela 0,1 s no impacto e dá o pico de brilho do Sol
   // O golpe final é resolvido no clarão; evita eliminar um oponente com pouca vida por um erro de sincronização.
   if (t >= 26.35 && !s.flags.damage && v && v.alive && authOf(a)) { s.flags.damage = true; const dmg = Math.max(0, Math.min(68, (v.hp - 1) / CS.mulAt(a.char, a.lvl || 1))); if (dmg > 0) damage(v, dmg, a, 'super', { kx: d.x * 16, kz: d.z * 16, up: 8 }); if (a === me) hitMarker(); }
   // O universo da técnica também colapsa; o mundo de origem permaneceu guardado e intacto.
@@ -2056,6 +2062,7 @@ function updateCamera(dt) {
   camera.lookAt(camS.tx, camS.ty, camS.tz); if (sk.roll) camera.rotateZ(sk.roll); camS.init = true;
   G.fovKick = (G.fovKick || 0) * Math.exp(-dt * 5.5); const fov = (tps ? 60 + clamp(f.spd - 6, 0, 3) * 1.5 : 50) + G.fovKick; if (Math.abs(camera.fov - fov) > .05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-dt * (G.fovKick > .3 ? 16 : 4))); camera.updateProjectionMatrix(); world.camFov = camera.fov * PI / 180; }
   cineApply(dt); seqCamApply(dt);
+  { const on = !!(me && (me.novaSequence || me.solarSequence || me.solarVictim || novaFocus || G.shotCam)); if (on !== _cinOn) { _cinOn = on; cinemaMode(on); } }   // HUD esmaece enquanto a câmera assume o especial
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
   { const sd = U.uSun.value, texel = Q.shadows ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
@@ -2141,6 +2148,10 @@ function frame(t) {
   if (fpsT > 1000) { fpsAvg = fpsN * 1000 / fpsT; if (SET.showFps) $('fps').textContent = Math.round(fpsAvg) + ' FPS · ' + qName.toUpperCase() + ' · ' + curPR.toFixed(2) + '× · N' + aqIdx + ' · ' + renderer.info.render.triangles.toLocaleString('pt-BR') + ' tri'; fpsN = 0; fpsT = 0; }
   aqFrame(el, t);
   if (G.phase === 'loading') return;
+  if (hitstopTimer > 0) {   // tempo congelado: nada de física/animação; mantém o tremor e continua renderizando
+    hitstopTimer -= raw; const bp = camera.position.clone(); camera.position.add(_cH.set((Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .1));
+    if (post) post.render(scene, camera, dtS); else renderer.render(scene, camera); camera.position.copy(bp); return;
+  }
   tick(dt);
   fx.setScale(renderer.domElement.height / 2 / Math.tan(camera.fov * PI / 360));
   const se = Math.max(shadowEvery, targetFps() >= 100 ? 2 : 1);

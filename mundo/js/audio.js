@@ -18,6 +18,28 @@ const LINES = {
     super: ['Protocolo final ativado.', 'Poder máximo.', 'Transformando.', 'Energia total.'],
   },
 };
+const HEAVY = /^(hit|hit_?metal|expl\w*|nova|meteor|super)$/i;   // cooldown de 120 ms: evita metralhadora de som
+export function subBass(ctx, dest, f0 = 65, f1 = 30, dur = .6, vol = .9) {
+  const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur + .08);
+  o.connect(g); g.connect(dest); o.start(t); o.stop(t + dur + .1);
+}
+// "vacuo sonoro": abaixa o master a ~12% e, ao fim da duracao, solta tudo de volta + sub-bass
+export function triggerAudioVacuum(audioCtx, masterGain, vacuumDuration = 0.4, restoreVol = 1.0) {
+  const now = audioCtx.currentTime;
+  masterGain.gain.cancelScheduledValues(now);
+  masterGain.gain.setTargetAtTime(0.12, now, 0.04);
+  setTimeout(() => {
+    const t = audioCtx.currentTime;
+    masterGain.gain.cancelScheduledValues(t);
+    masterGain.gain.setValueAtTime(restoreVol, t);
+    const osc = audioCtx.createOscillator(), sub = audioCtx.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(85, t); osc.frequency.exponentialRampToValueAtTime(28, t + 0.65);
+    sub.gain.setValueAtTime(0.9, t); sub.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    osc.connect(sub); sub.connect(masterGain); osc.start(t); osc.stop(t + 0.72);
+  }, vacuumDuration * 1000);
+}
 export class Audio {
   constructor() { this.ctx = null; this.vol = +(localStorage.getItem('cyberarena.vol') ?? .8); this.listener = { x: 0, z: 0, yaw: 0 }; this.amb = null; this.last = {}; }
   unlock() {
@@ -28,7 +50,9 @@ export class Audio {
     this.startAmbient();
     this.loadExternalSamples();
   }
-  duck(on) { try { if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? Math.min(this.vol, .03) : this.vol, this.ctx.currentTime, on ? .05 : .02); } catch (_) { } }   // corta o som (silêncio antes da explosão)
+  duck(on) { try { if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? this.vol * .15 : this.vol, this.ctx.currentTime, on ? .05 : .02); } catch (_) { } }   // corta o som (silêncio antes da explosão)
+  vacuum(dur = .4) { try { if (this.ctx && this.master) triggerAudioVacuum(this.ctx, this.master, dur, this.vol); } catch (_) { } }
+  boom() { try { if (this.ctx && this.master) subBass(this.ctx, this.master); } catch (_) { } }   // sub-bass do impacto: 65 Hz -> 30 Hz em 0,6 s
   setVolume(v) { this.vol = v; localStorage.setItem('cyberarena.vol', v); if (this.master) this.master.gain.value = v; }
 
   async loadExternalSamples() {
@@ -262,7 +286,7 @@ export class Audio {
     if (cyc !== b.cyc) { b.cyc = cyc; if (L && exert > .4) { const o = this.out(null, 1.5), tt = t + .01; if (ch === 'atlas') { /* sem voz sintética ao se mover */ } /* sem chiado de robô */ } }
   }
   play(name, pos, k = 1, ch = 'atlas') {
-    if (!this.ctx || this.vol <= 0) return; const now = this.ctx.currentTime; if (this.last[name] && now - this.last[name] < .03) return; this.last[name] = now;
+    if (!this.ctx || this.vol <= 0) return; const now = this.ctx.currentTime; if (this.last[name] && now - this.last[name] < (HEAVY.test(name) ? .12 : .03)) return; this.last[name] = now;
     const robot = ch === 'nexus';
     if (robot) {
       // Robôs: movimento e ataque = só o baque do passo; acerto = carne e sangue (igual ao Atlas). Sem prato/chiado/voz.

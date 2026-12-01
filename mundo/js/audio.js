@@ -19,6 +19,7 @@ const LINES = {
   },
 };
 const HEAVY = /^(hit|hit_?metal|expl\w*|nova|meteor|super)$/i;   // cooldown de 120 ms: evita metralhadora de som
+const CINE_MUTE = /^(hit|hit_?metal|punch|hurt)$/i;
 export function subBass(ctx, dest, f0 = 65, f1 = 30, dur = .6, vol = .9) {
   const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
   o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -53,6 +54,11 @@ export class Audio {
   duck(on) { try { if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? this.vol * .15 : this.vol, this.ctx.currentTime, on ? .05 : .02); } catch (_) { } }   // corta o som (silêncio antes da explosão)
   vacuum(dur = .4) { try { if (this.ctx && this.master) triggerAudioVacuum(this.ctx, this.master, dur, this.vol); } catch (_) { } }
   boom() { try { if (this.ctx && this.master) subBass(this.ctx, this.master); } catch (_) { } }   // sub-bass do impacto: 65 Hz -> 30 Hz em 0,6 s
+  wind(on) {   // vento/energia carregando, contínuo, enquanto o modo cinema está ativo (sem batidas repetidas)
+    try { if (!this.ctx || !this.noiseBuf || this.vol <= 0) return; const t = this.ctx.currentTime;
+      if (on && !this._wind) { const s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain(); s.buffer = this.noiseBuf; s.loop = true; f.type = 'bandpass'; f.Q.value = .9; f.frequency.setValueAtTime(380, t); f.frequency.exponentialRampToValueAtTime(1500, t + 6); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16, t + .6); s.connect(f); f.connect(g); g.connect(this.master); s.start(t); this._wind = { s, g }; }
+      else if (!on && this._wind) { const w = this._wind; this._wind = null; w.g.gain.cancelScheduledValues(t); w.g.gain.setValueAtTime(w.g.gain.value, t); w.g.gain.linearRampToValueAtTime(0, t + .3); w.s.stop(t + .35); } } catch (_) { }
+  }
   setVolume(v) { this.vol = v; localStorage.setItem('cyberarena.vol', v); if (this.master) this.master.gain.value = v; }
 
   async loadExternalSamples() {
@@ -286,7 +292,8 @@ export class Audio {
     if (cyc !== b.cyc) { b.cyc = cyc; if (L && exert > .4) { const o = this.out(null, 1.5), tt = t + .01; if (ch === 'atlas') { /* sem voz sintética ao se mover */ } /* sem chiado de robô */ } }
   }
   play(name, pos, k = 1, ch = 'atlas') {
-    if (!this.ctx || this.vol <= 0) return; const now = this.ctx.currentTime; if (this.last[name] && now - this.last[name] < (HEAVY.test(name) ? .12 : .03)) return; this.last[name] = now;
+    if (!this.ctx || this.vol <= 0) return; if (CINE_MUTE.test(name) && typeof document !== 'undefined' && document.body.classList.contains('cinematic-mode')) return;   // modo cinema: sem batidas comuns (só vento/energia + um estrondo no impacto)
+    const now = this.ctx.currentTime; if (this.last[name] && now - this.last[name] < (HEAVY.test(name) ? .12 : .03)) return; this.last[name] = now;
     const robot = ch === 'nexus';
     if (robot) {
       // Robôs: movimento e ataque = só o baque do passo; acerto = carne e sangue (igual ao Atlas). Sem prato/chiado/voz.

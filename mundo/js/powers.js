@@ -420,7 +420,7 @@ export class Powers {
   }
 
   /* ---------- CYBER: FLASH ÔMEGA — feixe de laser gigante que atravessa e destrói tudo ---------- */
-  megaBeam(o, dir, len, R, dur, color) {
+  megaBeam(o, dir, len, R, dur, color, auraOp = .45) {
     /* feixe em DOIS cilindros concêntricos: núcleo fino branco puro (30% do raio) + aura saturada na cor do poder (100% do raio, aditiva) — cor e volume sem cegar.
        Anéis de onda de choque (toro) nascem na base a cada 0,15 s e correm até a ponta enquanto o feixe estiver ativo. */
     const d = dir.clone().normalize(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
@@ -434,7 +434,7 @@ export class Powers {
     fx.flash(o, 0xffffff, R * 5, .3); fx.flash(o, color, R * 9, .5); fx.ring(o.x, o.y, o.z, color, R * 4, .5);
     const e = this.add({ t: 0, update: dt => { const t = e.t; const k = t < .08 ? t / .08 : t > dur ? Math.max(0, 1 - (t - dur) / .35) : 1;
       const rl = this.cam.position.clone().sub(o), al = rl.dot(d), pp = rl.addScaledVector(d, -al).length(), vis = Math.min(1, Math.max(.08, (pp - R * .9) / (R * 1.4)));   // câmera dentro do feixe: a aura some para não cegar
-      const w = R * k * (1 + Math.sin(t * 70) * .05); core.scale.set(w * .3, len, w * .3); aura.scale.set(w, len, w); coreMat.opacity = .95 * Math.min(1, k * 1.2); auraMat.opacity = .45 * k * vis;
+      const w = R * k * (1 + Math.sin(t * 70) * .05); core.scale.set(w * .3, len, w * .3); aura.scale.set(w, len, w); coreMat.opacity = .95 * Math.min(1, k * 1.2); auraMat.opacity = auraOp * k * vis;
       if (t < dur && t >= nextRing) { nextRing = t + .15; const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, opacity: 1, depthWrite: false, fog: false })); r.quaternion.copy(ringQ); r.renderOrder = 8; r.frustumCulled = false; this.scene.add(r); rings.push({ r, k: 0 }); }
       for (let i = rings.length - 1; i >= 0; i--) { const it = rings[i]; it.k += dt / .5; if (it.k >= 1) { it.r.removeFromParent(); it.r.material.dispose(); rings.splice(i, 1); continue; } it.r.position.copy(o).addScaledVector(d, it.k * len); it.r.scale.setScalar(R * (1.1 + it.k * 1.2) * k); it.r.material.opacity = (1 - it.k) * k; }
       if (t < dur) { for (let i = 0; i < 6; i++) { const p = o.clone().addScaledVector(d, Math.random() * len); fx.emit(p.x, p.y, p.z, 1, { color: [.8, .95, 1], speed: 6, up: 1, life: .45, size: .25, grav: 0 }); }

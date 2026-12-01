@@ -72,8 +72,8 @@ export function pickShot(list, t) { for (const s of list) if (t >= s.t0 && t < s
 export function makeCore(scene, color = 0xffa044) {
   const g = new THREE.Group(), geos = [], mats = [];
   const mk = (r, c, op, add) => { const geo = new THREE.SphereGeometry(r, 24, 16), mat = new THREE.MeshBasicMaterial({ color: c, transparent: op < 1, opacity: op, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, fog: false }); geos.push(geo); mats.push(mat); const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; g.add(m); return m; };
-  const core = mk(.5, 0xfff3d6, 1, false), h1 = mk(1.9, color, .55, true), h2 = mk(3.1, color, .26, true), h3 = mk(5.2, 0xff6a1c, .12, true);   // bola branca a 50%: dá para ver os mundos passando ao redor
-  const shellW = mk(1.45, 0xff2200, .55, true), shellS = mk(1.5, 0xff2200, .2, true); shellW.material.wireframe = true;   // esfera externa distorcida/wireframe laranja-avermelhada
+  const core = mk(.2, 0xfff3d6, .35, false), h1 = mk(1.3, color, .22, true), h2 = mk(2.1, color, .12, true), h3 = mk(3.4, 0xff6a1c, .08, true);   // v201: raio -60%, opacidade .35 — o personagem fica nítido dentro da aura laranja/dourada
+  const shellW = mk(.9, 0xff2200, .3, true), shellS = mk(.95, 0xff2200, .1, true); shellW.material.wireframe = true;   // esfera externa distorcida/wireframe laranja-avermelhada
   g.visible = false; scene.add(g);
   return { group: g, show(v) { g.visible = v; }, setPos(p) { g.position.copy(p); }, setScale(k) { g.scale.setScalar(k); },
     pulse(t) { const k = 1 + Math.sin(t * 41) * .06 + Math.sin(t * 17) * .05; shellW.scale.set(1 + Math.sin(t * 13) * .13, 1 + Math.sin(t * 17 + 1) * .15, 1 + Math.sin(t * 11 + 2) * .12); shellW.rotation.y = t * 1.7; shellW.rotation.x = t * .9; shellS.scale.set(1 + Math.sin(t * 9 + 3) * .08, 1 + Math.sin(t * 15) * .1, 1 + Math.sin(t * 12 + 1) * .08); h1.scale.setScalar(k); h2.scale.setScalar(k * 1.08); h3.scale.setScalar(k * 1.2); core.scale.setScalar(1 + Math.sin(t * 29) * .03); },

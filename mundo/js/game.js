@@ -814,7 +814,7 @@ function doFlash(a, target, remote, rdir) {
         const hp = hv.chest(new THREE.Vector3()); fx.impact(hp, 0xffffff, true); fx.ring(hp.x, hp.y, hp.z, col, 6, .5, .3); fx.flash(hp, 0xffffff, 4, .25); powers.cinemaLight(() => hv.chest(new THREE.Vector3()), 1.6, col, 12, { gain: 1.1 }); }
       laserAgony(hv, FL.dir || new THREE.Vector3(Math.sin(a.yaw), 0, Math.cos(a.yaw)), 1.7, col); };
     cineStart(a, [{ k: 'low', w: .34, d0: 7, d1: 3.6, h0: .2, h1: 1.1, fov0: 64, fov1: 48 }, { k: 'face', w: .3, d0: 1.9, d1: 1.2, fov: 34, side: -1 }, { k: 'macro', w: .24, d0: 1.5, d1: 1.0, fov: 42 },
-      { k: 'beam', d: D1, d0: 6, d1: 9, lat: 5, fov0: 84, fov1: 64 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 },
+      { k: 'beam', d: D1, d0: 10, d1: 12.5, lat: 10.5, fov0: 74, fov1: 60 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 },
       { k: 'strike', d: .9, d0: 5.4, d1: 3.2, b0: 2.5, b1: 1, h: -.2, fov0: 40, fov1: 30, side: 1 }, { k: 'vorbit', d: 1.25, a0: .35, a1: 2.7, r: 5.2, h: 1.5, fov: 44, side: 1 }, { k: 'vlow', d: .85, d0: 6, d1: 3.4, fov0: 58, fov1: 40, side: -1 },
       { k: 'vface', d: .7, d0: 1.5, d1: .95, fov: 27, side: -1 }, { k: 'wide', d: .85, r0: 20, r1: 30, h: 7, fov0: 56, fov1: 68 }],
       { pre: P0, tgt: hv, victim: hv, ev: [...[.35, .6, .82].map(f => ({ t: P0 * f, fn: () => { G.shake = Math.max(G.shake, .25 + f * .5); if (post) post.kick(.01 + f * .02); sfx('hit', a, .4 + f * .6); } })), { t: P0 * .8, fn: () => implode(true) }, { t: P0, fn: () => { implode(false); megaPunch(2, .7); tremor(1.6, .8); } }, { t: P0 + D1, fn: () => { invertFlash(60); cineKick(14, 420); animeFrame(); whiteCut(140); if (post) post.kick(.06); G.shake = Math.max(G.shake, 1.6); } }, { t: RP, fn: replay }] }); } }
@@ -825,7 +825,7 @@ function doFlash(a, target, remote, rdir) {
     const R = 2.6, DUR = 1.15; let LEN = 75;   // v2: o feixe termina no PRIMEIRO personagem atingido (antes atravessava tudo até 75 m e a animação mostrava o fim do raio)
     { let best = 75, bestE = null; for (const e of enemiesOf(a)) { const rx = e.x - o.x, ry = e.y + 1.5 - o.y, rz = e.z - o.z, al = rx * dir.x + ry * dir.y + rz * dir.z; if (al < 0 || al > 75) continue; if (Math.hypot(rx - dir.x * al, ry - dir.y * al, rz - dir.z * al) > R + .7) continue; if (al < best) { best = al; bestE = e; } } if (best < 75) LEN = Math.min(75, best + 1.2); FL.hit = best; if (bestE) laserAgony(bestE, dir, 1.35, col); }
     FL.o = o.clone(); FL.dir = dir.clone(); FL.len = LEN; if (CIN.s && CIN.s.a === a) { CIN.s.bo = o.clone(); CIN.s.bdir = dir.clone(); CIN.s.blen = LEN; }
-    registerFlashShot(a, o, dir); powers.megaBeam(o, dir, LEN, R, DUR, col); powers.cinemaLight(() => o, DUR + .3, col, 13, { gain: 1 }); powers.cinemaLight(() => o.clone().addScaledVector(dir, 6), .5, 0xffffff, 18, { gain: .4 }); sfx('beam', a); sfx('super', a, .8);
+    registerFlashShot(a, o, dir); powers.megaBeam(o, dir, LEN, R, DUR, col, .3); powers.cinemaLight(() => o, DUR + .3, col, 13, { gain: .55 }); powers.cinemaLight(() => o.clone().addScaledVector(dir, 6), .5, 0xffffff, 18, { gain: .4 }); sfx('beam', a); sfx('super', a, .8);
     if (Math.hypot(camS.tx - o.x, camS.tz - o.z) < 45) { G.shake = Math.max(G.shake, a === me ? .9 : 1.1); powers.screenFlash('rgba(220,250,255,.85)', .35, a === me ? .55 : .8); }
     // destruição do cenário ao longo do feixe
     const end = o.clone().addScaledVector(dir, LEN);
@@ -884,8 +884,9 @@ function novaTourEnter(a, s, i) {
   try { info = showWorld(tr.order[i], tr.snap); } catch (e) { console.warn('supernova: mundo ' + tr.order[i], e); try { tourHideAll(); } catch (_) { } }
   tr.info = info; whiteCut(520); if (!tr.core) tr.core = makeCore(scene, 0xffa044);
   if (info) { caption(info.title, info.sub, 4200, info.color); tr.core.setScale(info.scale); tr.core.show(true); } else tr.core.show(false);
-  speedLines(1.1); sfx('sonic', a, .9); powers.cinemaLight(() => tr.pos.clone(), NOVA_SCENE + .3, 0xffa044, 24, { gain: 1.3 });
+  speedLines(1.1); sfx('sonic', a, .9); powers.cinemaLight(() => tr.pos.clone(), NOVA_SCENE + .3, 0xffa044, 6, { gain: .12, streak: .3 });   // v202: flare discreto — o personagem fica nítido no centro
 }
+const _tv = new THREE.Vector3();
 function novaTourStep(a, s, t) {
   const tr = s.tour;
   if (!tr.active) { tr.active = true; tourOn = true; if (s.sky) s.sky.group.visible = false; if (spaceSt) setSpace(false); tr.snap = tourSnapshot(); }   // sai do "espaço" e mostra os mundos de verdade
@@ -893,6 +894,7 @@ function novaTourStep(a, s, t) {
   const info = tr.info; if (!info) { s.dirCam = null; return; }
   const u = clamp((t - NOVA_T0 - i * NOVA_SCENE) / NOVA_SCENE, 0, 1), su = .02 + .96 * (u * .85 + .15 * dirSm(u));
   info.path.at(su, tr.pos); tr.core.setPos(tr.pos); tr.core.pulse(t);
+  { info.path.at(Math.min(1, su + .02), _tv); const yw = Math.atan2(_tv.x - tr.pos.x, _tv.z - tr.pos.z); a.x = tr.pos.x; a.y = tr.pos.y - .9; a.z = tr.pos.z; a.yaw = yw; a.vx = a.vy = a.vz = 0; try { a.hero.setVisible(true); } catch (_) { } }   // o personagem voa no centro da aura, bem nítido
   fx.emit(tr.pos.x, tr.pos.y, tr.pos.z, 5, { color: [1, .62, .2], speed: 2.5, up: .4, life: .7, size: .55, grav: 0 });
   chaseCam(info.path, su, info.cam, tr.camP, tr.camL, info.ground); setDynamicFOV(camera, [65, 88, 112][i], .12); s.dirCam = { pos: tr.camP, look: tr.camL, fov: camera.fov };   // FOV por mundo: 65 (Vale) → 88 (Estádio) → 112 (Espaço)
 }
@@ -1534,7 +1536,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug')) Object.assign(window.__ca, { doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
+if (params.get('debug')) Object.assign(window.__ca, { doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
 /* CYBER · LÂMINA ÔMEGA: sequência aérea de três cortes de energia e ruptura final (substitui mísseis + canhão no chão). */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;
@@ -2062,7 +2064,7 @@ function updateCamera(dt) {
   camera.lookAt(camS.tx, camS.ty, camS.tz); if (sk.roll) camera.rotateZ(sk.roll); camS.init = true;
   G.fovKick = (G.fovKick || 0) * Math.exp(-dt * 5.5); const fov = (tps ? 60 + clamp(f.spd - 6, 0, 3) * 1.5 : 50) + G.fovKick; if (Math.abs(camera.fov - fov) > .05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-dt * (G.fovKick > .3 ? 16 : 4))); camera.updateProjectionMatrix(); world.camFov = camera.fov * PI / 180; }
   cineApply(dt); seqCamApply(dt);
-  { const on = !!(me && (me.novaSequence || me.solarSequence || me.solarVictim || novaFocus || G.shotCam)); if (on !== _cinOn) { _cinOn = on; cinemaMode(on); } }   // HUD esmaece enquanto a câmera assume o especial
+  { const on = !!(me && (me.novaSequence || me.solarSequence || me.solarVictim || novaFocus || G.shotCam || CIN.s)); if (on !== _cinOn) { _cinOn = on; cinemaMode(on); try { audio.wind(on); } catch (_) { } } }   // HUD esmaece enquanto a câmera assume o especial
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
   { const sd = U.uSun.value, texel = Q.shadows ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz

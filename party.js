@@ -143,7 +143,7 @@ export function initParty(C) {
   function addMsg(m, now) {
     const row = document.createElement('div'), l = $('pcList'), stick = l.scrollTop + l.clientHeight >= l.scrollHeight - 30;
     row.className = 'pc-m' + (m.sys ? ' sys' : m.from === me() ? ' mine' : '');
-    if (m.sys) row.textContent = m.text; else { const b = document.createElement('b'); b.textContent = m.name; row.append(b, ' ' + m.text); }
+    if (m.sys) row.textContent = m.text; else { const b = document.createElement('b'); b.setAttribute('translate', 'no'); b.textContent = m.name; row.append(b, ' ' + m.text); }
     l.appendChild(row); while (l.children.length > 80) l.firstChild.remove(); if (stick || m.from === me()) l.scrollTop = l.scrollHeight;
     if (!m.sys) { if (!P.chat && m.from !== me()) P.unread++; if (now - m.t < 8000) bubble(m.from, m.text); }
   }

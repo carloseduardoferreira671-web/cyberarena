@@ -215,7 +215,7 @@ const camS = { yaw: PI, pitch: .2, dist: 5.6, mode: SET.cam, x: 0, y: 8, z: 0, t
   const joy = $('joy'), base = $('joyB'), knob = $('joyK'); let id = null, cx = 0, cy = 0, R = 56;
   const home = () => { base.style.left = ''; base.style.top = ''; knob.style.transform = ''; };
   const drive = e => { let dx = e.clientX - cx, dy = e.clientY - cy; const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; } knob.style.transform = `translate(${dx}px,${dy}px)`; input.joy = { x: dx / R, y: -dy / R }; };
-  joy.addEventListener('pointerdown', e => { audio.unlock(); id = e.pointerId; joy.setPointerCapture(id); R = 56 * (parseFloat(getComputedStyle(joy).getPropertyValue('--js')) || 1);
+  joy.addEventListener('pointerdown', e => { try { audio.unlock(); } catch (_) { } id = e.pointerId; joy.setPointerCapture(id); R = 56 * (parseFloat(getComputedStyle(joy).getPropertyValue('--js')) || 1);
     if (joy.dataset.fixed === '1') { const b = base.getBoundingClientRect(); cx = b.left + b.width / 2; cy = b.top + b.height / 2; input.joy = { x: 0, y: 0 }; drive(e); }
     else { const r = joy.getBoundingClientRect(); cx = e.clientX; cy = e.clientY; base.style.left = (cx - r.left) + 'px'; base.style.top = (cy - r.top) + 'px'; input.joy = { x: 0, y: 0 }; }
     e.preventDefault(); });
@@ -226,7 +226,7 @@ const camS = { yaw: PI, pitch: .2, dist: 5.6, mode: SET.cam, x: 0, y: 8, z: 0, t
 const ctlEd = initCtl({ trainlike: TRAINLIKE, autoEdit: params.get('ctl') === '1', banner: (t, ms) => banner(t, ms) });   // editor de controles (treino)
 { // arrastar para girar a câmera (toque à direita / mouse)
   let id = null, lx = 0, ly = 0, moved = 0, t0 = 0, pinch = null; const touches = new Map();
-  canvas.addEventListener('pointerdown', e => { audio.unlock(); canvas.focus(); touches.set(e.pointerId, [e.clientX, e.clientY]); if (touches.size === 2) { const p = [...touches.values()]; pinch = { d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]), dist: camS.dist }; } if (id === null) { id = e.pointerId; lx = e.clientX; ly = e.clientY; moved = 0; t0 = performance.now(); canvas.setPointerCapture(e.pointerId); } });
+  canvas.addEventListener('pointerdown', e => { try { audio.unlock(); } catch (_) { } canvas.focus(); touches.set(e.pointerId, [e.clientX, e.clientY]); if (touches.size === 2) { const p = [...touches.values()]; pinch = { d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]), dist: camS.dist }; } if (id === null) { id = e.pointerId; lx = e.clientX; ly = e.clientY; moved = 0; t0 = performance.now(); canvas.setPointerCapture(e.pointerId); } });
   canvas.addEventListener('pointermove', e => { if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
     if (pinch && touches.size === 2) { const p = [...touches.values()], d = Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]); camS.dist = clamp(pinch.dist * pinch.d / d, camS.mode === 'tps' ? 3.2 : 8, camS.mode === 'tps' ? 10 : 54); return; }
     if (e.pointerId !== id) return; const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
@@ -235,13 +235,13 @@ const ctlEd = initCtl({ trainlike: TRAINLIKE, autoEdit: params.get('ctl') === '1
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { camS.dist = clamp(camS.dist * (1 + Math.sign(e.deltaY) * .1), camS.mode === 'tps' ? 3.2 : 8, camS.mode === 'tps' ? 10 : 54); e.preventDefault(); }, { passive: false });
 }
-const hold = (el, fn) => { el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); audio.unlock(); fn(); }); };
+const hold = (el, fn) => { el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { audio.unlock(); } catch (_) { } fn(); }); };
 hold($('bAtk'), () => act('punch')); hold($('bLas'), () => act('laser')); hold($('bSup'), () => act('super')); hold($('bSolar'), () => act('solar')); hold($('bJmp'), () => { input.jump = true; }); hold($('bVel'), () => act('extra')); hold($('bSwap'), () => swapAbyss(me));
 hold($('bKick'), () => act('kick')); hold($('bDodge'), () => act('dodge'));
 
 addEventListener('keydown', e => {
   if (document.activeElement === $('chatIn')) { if (e.key === 'Enter') sendChat(); if (e.key === 'Escape') closeChat(); return; }
-  audio.unlock(); const k = e.key.toLowerCase(); input.keys.add(k);
+  try { audio.unlock(); } catch (_) { } const k = e.key.toLowerCase(); input.keys.add(k);
   if (k === ' ') { input.jump = true; e.preventDefault(); }
   if (k === 'g') act('sit'); if (k === 'h') act('kick'); if (k === 'x') act('dodge');
   if (k === 'j') act('punch'); if (k === 'k') act('laser'); if (k === 'l' || k === 'q') act('super');
@@ -586,7 +586,7 @@ function aura(a, dur, col) {
 let hitstopTimer = 0;
 export function triggerHitstop(seconds = 0.12) { hitstopTimer = Math.max(hitstopTimer, seconds); }
 let _impT = 0;
-let _impOn = false, _cinOn = false;
+let _impOn = false, _cinOn = false, _cinT0 = 0;
 function implode(on, quiet) { clearTimeout(_impT); if (post) post.implode(on); try { audio.duck(on); if (!on && _impOn && !quiet) { audio.boom(); } } catch (_) { } _impOn = !!on; if (on) _impT = setTimeout(() => implode(false, true), 1600); }   // vácuo sonoro (15%) -> no impacto volta a 100% + sub-bass 65->30 Hz
 function megaPunch(b = 1.6, p = .6) { if (post) post.punch(b, p); }
 function invertFlash(ms = 60) { if (post) post.invert(ms); }
@@ -1761,7 +1761,7 @@ function closeChat() { document.body.classList.remove('chatOpen'); $('chatBar').
 function sendChat() { const v = $('chatIn').value.trim(); if (v) net.chat(v); $('chatIn').value = ''; $('chatIn').focus(); }   // continua aberto: a conversa fica visível
 $('bSetX').onclick = () => $('bSetOk').click();
 $('bChat').onclick = () => $('chatBar').classList.contains('hidden') ? openChat() : closeChat(); $('chatSend').onclick = sendChat;
-function chatLine(name, text, sys) { if (!sys && chatBarHidden()) { chUnread = Math.min(99, chUnread + 1); chBadge(); } const l = $('chatLog'), d = document.createElement('div'); d.innerHTML = sys ? `<span class="sys">${esc(text)}</span>` : `<b>${esc(name)}:</b> ${esc(text)}`; l.appendChild(d); { const cp = $('chatPanel'), e = document.createElement('div'); e.innerHTML = d.innerHTML; cp.appendChild(e); while (cp.children.length > 120) cp.firstChild.remove(); cp.scrollTop = cp.scrollHeight; } while (l.children.length > 7) l.firstChild.remove(); setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 1000); }, MODE === 'open' ? 20000 : 9000); }
+function chatLine(name, text, sys) { if (!sys && chatBarHidden()) { chUnread = Math.min(99, chUnread + 1); chBadge(); } const l = $('chatLog'), d = document.createElement('div'); d.innerHTML = sys ? `<span class="sys">${esc(text)}</span>` : `<b translate="no">${esc(name)}:</b> ${esc(text)}`; l.appendChild(d); { const cp = $('chatPanel'), e = document.createElement('div'); e.innerHTML = d.innerHTML; cp.appendChild(e); while (cp.children.length > 120) cp.firstChild.remove(); cp.scrollTop = cp.scrollHeight; } while (l.children.length > 7) l.firstChild.remove(); setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 1000); }, MODE === 'open' ? 20000 : 9000); }
 
 /* ---------- chat de voz do grupo dentro da partida (a voz mora no lobby; aqui só controlamos) ---------- */
 let chUnread = 0; const chatBarHidden = () => $('chatBar').classList.contains('hidden');
@@ -2077,7 +2077,9 @@ function updateCamera(dt) {
   camera.lookAt(camS.tx, camS.ty, camS.tz); if (sk.roll) camera.rotateZ(sk.roll); camS.init = true;
   G.fovKick = (G.fovKick || 0) * Math.exp(-dt * 5.5); const fov = (tps ? 60 + clamp(f.spd - 6, 0, 3) * 1.5 : 50) + G.fovKick; if (Math.abs(camera.fov - fov) > .05) { camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-dt * (G.fovKick > .3 ? 16 : 4))); camera.updateProjectionMatrix(); world.camFov = camera.fov * PI / 180; }
   cineApply(dt); seqCamApply(dt);
-  { const on = !!(me && (me.novaSequence || me.solarSequence || me.solarVictim || novaFocus || G.shotCam || CIN.s)); if (on !== _cinOn) { _cinOn = on; cinemaMode(on); try { audio.wind(on); } catch (_) { } } }   // HUD esmaece enquanto a câmera assume o especial
+  { const now = performance.now(); let on = !!(me && (me.novaSequence || me.solarSequence || me.solarVictim || G.shotCam || CIN.s));   // só quando a CÂMERA DO PRÓPRIO JOGADOR foi tomada (antes valia para qualquer jogador/bot lançando especial)
+    if (on) { if (!_cinT0) _cinT0 = now; if (now - _cinT0 > 45000) on = false; } else _cinT0 = 0;   // trava de segurança: nunca fica ligado mais de 45 s
+    if (on !== _cinOn) { _cinOn = on; cinemaMode(on); try { audio.wind(on); } catch (_) { } } }   // HUD esmaece enquanto a câmera assume o especial
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
   { const sd = U.uSun.value, texel = Q.shadows ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
@@ -2168,7 +2170,20 @@ function aqFrame(ms, t) {
 if (params.get('debug') && window.__ca) Object.assign(window.__ca, { aq, LADDER, applyLevel, aqFrame, getIdx: () => aqIdx, refresh: () => refreshHz });
 // app em segundo plano: não acumula tempo nem dispara a qualidade automática ao voltar
 document.addEventListener('visibilitychange', () => { last = paceT = performance.now(); dtS = 1 / 60; fpsN = 0; fpsT = 0; aq.warm = last + 2500; });
-function frame(t) {
+/* diagnóstico: se algo der erro repetido, aparece uma faixa vermelha com o texto (tire print e mande) em vez de o jogo ficar mudo/parado sem explicação */
+const ERRS = [];
+function reportErr(m) {
+  ERRS.push(String(m).slice(0, 160)); if (ERRS.length > 8) ERRS.shift();
+  try { localStorage.setItem('cyberarena.errlog', JSON.stringify(ERRS)); } catch (_) { }
+  if (ERRS.length < 2) return;
+  let b = document.getElementById('errBox');
+  if (!b) { b = document.createElement('div'); b.id = 'errBox'; b.setAttribute('translate', 'no'); b.style.cssText = 'position:fixed;left:4px;top:4px;z-index:99999;max-width:92vw;background:rgba(120,0,0,.9);color:#fff;font:11px/1.35 monospace;padding:6px 8px;border-radius:6px;white-space:pre-wrap;pointer-events:auto'; b.onclick = () => { b.remove(); ERRS.length = 0; }; document.body.appendChild(b); }
+  b.textContent = 'ERRO · toque para fechar\n' + ERRS.slice(-3).join('\n');
+}
+addEventListener('error', e => reportErr((e.message || 'erro') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno));
+addEventListener('unhandledrejection', e => reportErr('promise: ' + ((e.reason && e.reason.message) || e.reason)));
+function frame(t) { try { frameInner(t); } catch (e) { reportErr('frame: ' + (e && e.stack ? e.stack.split('\n').slice(0, 2).join(' | ') : e)); } }
+function frameInner(t) {
   requestAnimationFrame(frame); noteRaw(t);
   // ritmo de quadros: guarda o resto da divisão para o limite de FPS não "bater" com a taxa da tela (causava quadros duplicados/pulados)
   const cap = SET.fps > 0 ? SET.fps : 0;

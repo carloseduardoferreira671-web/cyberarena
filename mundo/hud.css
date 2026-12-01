@@ -224,7 +224,8 @@ body.tut-lock #tools,body.tut-lock #emotes,body.tut-lock #mmWrap,body.tut-lock #
 body.tut-on #btns .ab.tut-focus{position:relative;z-index:54}
 body.tut-on.tut-hide-box #tutBox{display:none}
 
-/* MODO CINEMA: durante Extinção Solar / Supernova o HUD de toque some (8%) e não recebe toque */
-body.cinematic-mode .touch-controls,body.cinematic-mode .action-buttons,body.cinematic-mode .hud-secondary,
-body.cinematic-mode #joy,body.cinematic-mode #btns,body.cinematic-mode #top,body.cinematic-mode #feed,body.cinematic-mode #mmWrap,body.cinematic-mode #chatPanel,body.cinematic-mode #chatLog{opacity:.08 !important;pointer-events:none;transition:opacity .25s ease-out}
+/* MODO CINEMA: durante Extinção Solar / Supernova do PRÓPRIO jogador o HUD esmaece (8%).
+   Botões e analógico só esmaecem, NUNCA perdem o toque (se o modo travasse ligado, o jogo ficaria sem controle). */
+body.cinematic-mode .touch-controls,body.cinematic-mode .action-buttons,body.cinematic-mode #joy,body.cinematic-mode #btns{opacity:.08 !important;transition:opacity .25s ease-out}
+body.cinematic-mode .hud-secondary,body.cinematic-mode #top,body.cinematic-mode #feed,body.cinematic-mode #mmWrap,body.cinematic-mode #chatPanel,body.cinematic-mode #chatLog{opacity:.08 !important;pointer-events:none;transition:opacity .25s ease-out}
 #joy,#btns,#top,#feed,#mmWrap,#chatPanel,#chatLog{transition:opacity .25s ease-out}

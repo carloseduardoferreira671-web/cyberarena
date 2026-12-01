@@ -98,6 +98,8 @@ addEventListener('resize', onResize);
 const world = new World(renderer, scene, Q, { quality: ULTRA ? 'low' : qBase, ultra: ULTRA, theme: SET.theme, sun, hemi }); world.camFov = camera.fov * PI / 180;
 if (params.get('debug')) window.__ca = { renderer, scene, camera, world, THREE };   // ferramenta de diagnóstico (só com ?debug=1)
 const fx = new FX(scene, camera), audio = new Audio(), powers = new Powers(scene, fx, camera);
+const FXK0 = DEV.profile === 'low' ? .45 : DEV.profile === 'mid' ? .7 : DEV.profile === 'high' ? .9 : 1;   // v203: efeitos proporcionais ao aparelho (celular fraco = menos riscos/poeira; PC = tudo)
+powers.setFxK(FXK0); powers.initStarLight(DEV.profile === 'desktop' || DEV.profile === 'high');   // celular fraco/médio: sem PointLight (o brilho do Sol vem dos flares)
 const phys = new PhysParticles(scene, (x, z, y) => { const f = me || G.spec; return f ? envOf(f).groundAt(x, z, y + 1.5) : y - 1.2; }); phys.gore = SET.gore !== false;
 const _UPV = new THREE.Vector3(0, 1, 0);
 fx.hook = { impact: (c, big) => { if (big) phys.sparks(c, _UPV, 14, 1.1); }, shock: (x, y, z) => phys.chips(new THREE.Vector3(x, y, z), 16, 1.5), dust: (x, y, z, k) => { if (k >= 2.5) phys.chips(new THREE.Vector3(x, y, z), Math.round(k * 2), .6); } };
@@ -581,7 +583,7 @@ function invertFlash(ms = 60) { if (post) post.invert(ms); }
 function tremor(sec, amp) { G.trem = { until: performance.now() + sec * 1000, a: amp, t0: performance.now() }; }
 /* RASTRO DE POEIRA ESTELAR: 500 riscos brancos esticados no eixo Z passando rápido em direção à câmera (referência de velocidade no espaço vazio) */
 function starDust(sec, speed = 90) {
-  const N = 500, geo = new THREE.BoxGeometry(.025, .025, 1), mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), im = new THREE.InstancedMesh(geo, mat, N);
+  const N = Math.max(140, Math.round(500 * powers.fxK)), geo = new THREE.BoxGeometry(.025, .025, 1), mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), im = new THREE.InstancedMesh(geo, mat, N);
   im.frustumCulled = false; im.renderOrder = 9; const R = new Float32Array(N), A = new Float32Array(N), Z = new Float32Array(N), M = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), sc = new THREE.Vector3(), fw = new THREE.Vector3(), rt = new THREE.Vector3(), up = new THREE.Vector3();
   for (let i = 0; i < N; i++) { R[i] = 1.5 + Math.random() * 16; A[i] = Math.random() * TAU; Z[i] = Math.random() * 80; }
   scene.add(im); const e = powers.add({ t: 0, update: dt => {
@@ -2110,7 +2112,7 @@ let aqIdx = 0, shadowEvery = 1, shadowCtr = 0, shadowsOn = !!Q.shadows;
 function setPR(v) { if (Math.abs(v - curPR) < .01) return; curPR = v; renderer.setPixelRatio(curPR); onResize(); }
 const matsDirty = () => scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
 function applyLevel(i) {
-  const s = LADDER[i]; aqIdx = i; if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); shadowEvery = s.se;
+  const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1))); if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); shadowEvery = s.se;
   if (!s.sh && shadowsOn) { shadowsOn = false; renderer.shadowMap.enabled = false; sun.castShadow = false; matsDirty(); }
   else if (s.sh && !shadowsOn && Q.shadows) { shadowsOn = true; renderer.shadowMap.enabled = true; sun.castShadow = true; matsDirty(); renderer.shadowMap.needsUpdate = true; }
 }
@@ -2329,7 +2331,7 @@ async function start() {
     const warm = [new THREE.MeshBasicMaterial({ transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false }), new THREE.MeshBasicMaterial({ transparent: true, opacity: .5, side: THREE.DoubleSide })].map(m => { const o = new THREE.Mesh(new THREE.SphereGeometry(.01, 4, 3), m); o.position.copy(camera.position); scene.add(o); return o; });
     // pré-compila também os dois materiais do Cyber (completo e leve), para a troca por distância não engasgar (sem dispose: senão os programas seriam liberados)
     try { if (classicReady()) { const w = makeCharacter('cyber', 'cyber'); w.attach(scene); w.object.position.copy(camera.position); for (const l of [0, 2]) { w.setLOD(l); renderer.compile(scene, camera); } w.detach(); window.__warmHero = w; } } catch (e) { console.warn('pré-compilação do Cyber', e); }
-    renderer.compile(scene, camera); warm.forEach(o => { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); });
+    renderer.compile(scene, camera); try { powers.prewarm(renderer); } catch (e) { console.warn('prewarm poderes', e); } warm.forEach(o => { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); });
   } catch (e) { console.warn('pré-compilação', e); }
   try { await warmTextures(setP); } catch (e) { console.warn('pré-carga de texturas', e); }
   worldObjs = scene.children.filter(o => !preWorld.has(o)); realm = MODE === 'soccer' ? new Stadium(scene, Q, VENUE, { qname: qBase }) : new Realm(scene, Q);

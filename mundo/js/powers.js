@@ -202,9 +202,22 @@ function makeWings(color) {
 
 /* ===================================================== gerenciador ===================================================== */
 export class Powers {
-  constructor(scene, fx, camera) { this.scene = scene; this.fx = fx; this.cam = camera; this.list = []; this.flashEl = null; }
+  constructor(scene, fx, camera) { this.scene = scene; this.fx = fx; this.cam = camera; this.list = []; this.flashEl = null; this.fxK = 1; this.starLight = null; }
+  /* v203: a luz do Sol fica SEMPRE na cena (intensidade 0). Criar/remover uma PointLight no meio da partida faz o three.js recompilar TODOS os materiais = travada longa no celular. */
+  initStarLight(on) { if (!on || this.starLight) return; const l = new THREE.PointLight(0xffa34a, 0, 1, 2); this.scene.add(l); this.starLight = l; }
+  /* escala dos efeitos pelo aparelho (0.4–1): quantidade de riscos, poeira, anéis */
+  setFxK(k) { this.fxK = Math.max(.35, Math.min(1, k)); }
   add(e) { this.list.push(e); return e; }
   update(dt) { for (const e of this.list) { e.t += dt; if (e.update(dt) === false) e.dead = true; } this.list = this.list.filter(e => { if (e.dead) { e.dispose && e.dispose(); return false; } return true; }); }
+  /* compila de antemão os shaders dos poderes (na tela de carregamento) para a 1ª vez que aparecerem não engasgar */
+  prewarm(renderer) {
+    const before = new Set(this.scene.children), n0 = this.list.length, far = new THREE.Vector3(0, -900, 0), dir = new THREE.Vector3(0, 0, 1), P = () => far;
+    const tries = [() => this.cinemaLight(P, .05, 0xffa044, 6), () => this.warp(P, () => dir, .05), () => this.megaBeam(far, dir, 10, 1, .05, 0x8cefff), () => this.solarStar(far.clone(), 1, .05), () => this.charge && this.charge(P, .05, 0xffa044), () => this.rift && this.rift(P, .05)];
+    for (const f of tries) { try { f(); } catch (_) { } }
+    try { for (const m of this.scene.children) if (!before.has(m)) m.frustumCulled = false; renderer.compile(this.scene, this.cam); } catch (_) { }
+    for (const e of this.list.slice(n0)) { try { e.dispose && e.dispose(); } catch (_) { } }
+    this.list.length = n0; for (const m of [...this.scene.children]) if (!before.has(m)) m.removeFromParent();
+  }
   screenFlash(color = '#fff', dur = .5, peak = .95) {
     // flash BRANCO de tela cheia: opacidade máx. 0.35 e 60 ms; no lugar do branco, o flash de impacto do pós-processamento (inversão + aberração)
     { const m = /^\s*(?:#f{3}(?:f{3})?|white|rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+))/i.exec(color); const white = m && (m[1] === undefined || (+m[1] >= 200 && +m[2] >= 200 && +m[3] >= 200)); if (white) { peak = Math.min(peak, .35); dur = Math.min(dur, .06); try { triggerImpactFlash(45, .04); } catch (_) { } } }
@@ -435,7 +448,7 @@ export class Powers {
     const e = this.add({ t: 0, update: dt => { const t = e.t; const k = t < .08 ? t / .08 : t > dur ? Math.max(0, 1 - (t - dur) / .35) : 1;
       const rl = this.cam.position.clone().sub(o), al = rl.dot(d), pp = rl.addScaledVector(d, -al).length(), vis = Math.min(1, Math.max(.08, (pp - R * .9) / (R * 1.4)));   // câmera dentro do feixe: a aura some para não cegar
       const w = R * k * (1 + Math.sin(t * 70) * .05); core.scale.set(w * .3, len, w * .3); aura.scale.set(w, len, w); coreMat.opacity = .95 * Math.min(1, k * 1.2); auraMat.opacity = auraOp * k * vis;
-      if (t < dur && t >= nextRing) { nextRing = t + .15; const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, opacity: 1, depthWrite: false, fog: false })); r.quaternion.copy(ringQ); r.renderOrder = 8; r.frustumCulled = false; this.scene.add(r); rings.push({ r, k: 0 }); }
+      if (t < dur && t >= nextRing) { nextRing = t + .15 / Math.max(.5, this.fxK); const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, opacity: 1, depthWrite: false, fog: false })); r.quaternion.copy(ringQ); r.renderOrder = 8; r.frustumCulled = false; this.scene.add(r); rings.push({ r, k: 0 }); }
       for (let i = rings.length - 1; i >= 0; i--) { const it = rings[i]; it.k += dt / .5; if (it.k >= 1) { it.r.removeFromParent(); it.r.material.dispose(); rings.splice(i, 1); continue; } it.r.position.copy(o).addScaledVector(d, it.k * len); it.r.scale.setScalar(R * (1.1 + it.k * 1.2) * k); it.r.material.opacity = (1 - it.k) * k; }
       if (t < dur) { for (let i = 0; i < 6; i++) { const p = o.clone().addScaledVector(d, Math.random() * len); fx.emit(p.x, p.y, p.z, 1, { color: [.8, .95, 1], speed: 6, up: 1, life: .45, size: .25, grav: 0 }); }
         if (Math.random() < .5) fx.flash(end, color, R * 3, .12); }
@@ -455,9 +468,9 @@ export class Powers {
     const corona = new THREE.Mesh(geo('solarCorona', () => new THREE.SphereGeometry(1.18, 48, 32)), coronaMat); group.add(corona);
     const rings = [];
     for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(geo('solarRing' + i, () => new THREE.TorusGeometry(1.3 + i * .17, .012 + i * .004, 8, 96)), new THREE.MeshBasicMaterial({ color: i === 1 ? 0xffe1a0 : color, transparent: true, opacity: .72, blending: THREE.AdditiveBlending, depthWrite: false })); m.rotation.set(.5 + i * .8, .3 + i * .65, i * .55); group.add(m); rings.push(m); }
-    const light = new THREE.PointLight(0xffa34a, 26, radius * 14, 2); group.add(light);
+    const light = this.starLight; if (light) { light.color.set(0xffa34a); light.intensity = 26; light.distance = radius * 14; light.position.set(0, 0, 0); group.add(light); }
     const fx = this.fx; fx.flash(pos, 0xffffff, radius * 1.8, .42); fx.flash(pos, color, radius * 2.8, .7);
-    const e = this.add({ t: 0, update: dt => { T.value += dt; const k = ss(e.t / .35) * (e.t > dur - .45 ? Math.max(0, 1 - (e.t - (dur - .45)) / .45) : 1); group.scale.setScalar(radius * (.97 + .035 * Math.sin(e.t * 4.2)) * (.75 + .25 * k)); group.rotation.y += dt * .16; corona.rotation.y -= dt * .22; rings.forEach((m, i) => { m.rotation.x += dt * (i % 2 ? -.3 : .22); m.rotation.z += dt * (.35 + i * .12); m.material.opacity = .38 + .25 * Math.sin(e.t * 3 + i); }); if (Math.random() < .8) { const a = Math.random() * TAU, h = (Math.random() - .5) * 2, rr = radius * (1.1 + Math.random() * .25); fx.emit(pos.x + Math.cos(a) * rr, pos.y + h * radius * .55, pos.z + Math.sin(a) * rr, 1, { color: [1, .58, .2], speed: 2.2, up: 0, life: .45, size: .18, grav: 0, dir: [Math.cos(a) * 2, h, Math.sin(a) * 2], spread: .3 }); } return e.t < dur; }, dispose: () => { group.removeFromParent(); coreMat.dispose(); coronaMat.dispose(); for (const m of rings) m.material.dispose(); } });
+    const e = this.add({ t: 0, update: dt => { T.value += dt; const k = ss(e.t / .35) * (e.t > dur - .45 ? Math.max(0, 1 - (e.t - (dur - .45)) / .45) : 1); group.scale.setScalar(radius * (.97 + .035 * Math.sin(e.t * 4.2)) * (.75 + .25 * k)); group.rotation.y += dt * .16; corona.rotation.y -= dt * .22; rings.forEach((m, i) => { m.rotation.x += dt * (i % 2 ? -.3 : .22); m.rotation.z += dt * (.35 + i * .12); m.material.opacity = .38 + .25 * Math.sin(e.t * 3 + i); }); if (Math.random() < .8) { const a = Math.random() * TAU, h = (Math.random() - .5) * 2, rr = radius * (1.1 + Math.random() * .25); fx.emit(pos.x + Math.cos(a) * rr, pos.y + h * radius * .55, pos.z + Math.sin(a) * rr, 1, { color: [1, .58, .2], speed: 2.2, up: 0, life: .45, size: .18, grav: 0, dir: [Math.cos(a) * 2, h, Math.sin(a) * 2], spread: .3 }); } return e.t < dur; }, dispose: () => { if (light) { light.intensity = 0; this.scene.add(light); } group.removeFromParent(); coreMat.dispose(); coronaMat.dispose(); for (const m of rings) m.material.dispose(); } });
     return e;
   }
 
@@ -517,7 +530,7 @@ export class Powers {
   }
   /* ---------- TÚNEL ESPAÇO-TEMPO: riscos de estrelas em velocidade absurda + portais-relógio que passam voando ---------- */
   warp(getPos, getDir, dur, color = 0x9a5cff, speedK = 1) {
-    const N = 460, base = new THREE.PlaneGeometry(1, 1), g = new THREE.InstancedBufferGeometry(); g.index = base.index; g.setAttribute('position', base.attributes.position);
+    const N = Math.max(120, Math.round(460 * this.fxK)), base = new THREE.PlaneGeometry(1, 1), g = new THREE.InstancedBufferGeometry(); g.index = base.index; g.setAttribute('position', base.attributes.position);
     const sd = new Float32Array(N * 4); for (let i = 0; i < sd.length; i++) sd[i] = Math.random(); g.setAttribute('sd', new THREE.InstancedBufferAttribute(sd, 4)); g.instanceCount = N;
     const T = { value: 0 }, O = { value: 0 }, SP = { value: 0 }, P = { value: new THREE.Vector3() }, D = { value: new THREE.Vector3(0, 0, 1) }, UP = { value: new THREE.Vector3(0, 1, 0) }, SI = { value: new THREE.Vector3(1, 0, 0) };
     const mat = new THREE.ShaderMaterial({ ...add, uniforms: { uT: T, uO: O, uSp: SP, uP: P, uD: D, uUp: UP, uSi: SI, uC: { value: new THREE.Color(color) }, uAsp: { value: new THREE.Vector2(1, 1) }, uPW: { value: .005 } },

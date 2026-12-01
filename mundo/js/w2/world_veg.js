@@ -132,6 +132,7 @@ export async function buildVegetation(ctx) {
   if (globalThis.__DBGLOD !== undefined) globalThis.__lod = lodGroups;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
   function instanced(items, geoHi, geoLo, mat, { shadow = true, color = false, lodDist = 70, ch = CH, band = null } = {}) {
+    { const gc = globalThis.__GPUCLASS; if (gc === 'low') { shadow = false; lodDist *= .55; } else if (gc === 'mid') { lodDist *= .75; if (items.length > 40) shadow = false; } }   // v204: sombra das árvores é o que mais pesa no celular fraco
     const callNo = globalThis.__DBGLOD !== undefined ? (globalThis.__icall = (globalThis.__icall || 0) + 1) : 0;
     const buckets = new Map();
     for (const it of items) { const k = Math.floor(it.x / ch) + ',' + Math.floor(it.z / ch); let b = buckets.get(k); if (!b) buckets.set(k, b = []); b.push(it); }
@@ -418,7 +419,7 @@ export async function buildVegetation(ctx) {
         ea.set(0, S1.ry, 0); qa.setFromEuler(ea); pa.set(S1.x, S1.y + S1.h / 2 - 0.05, S1.z); sa.set(S1.r, S1.h, S1.r); ma.compose(pa, qa, sa); im.setMatrixAt(a++, ma);
         ea.set(-Math.PI / 2, S1.ry, 0); qa.setFromEuler(ea); pa.set(S1.x, S1.y + S1.h - 0.04, S1.z); sa.set(S1.r, S1.r, S1.r); ma.compose(pa, qa, sa); ic.setMatrixAt(c++, ma);
       }
-      for (const m of [im, ic]) { m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
+      for (const m of [im, ic]) { m.castShadow = globalThis.__GPUCLASS !== 'low'; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
     }
     ctx.logs = { logs: logs.length, stumps: stumps.length };
   }

@@ -61,6 +61,7 @@ const IS_APK = location.hostname === 'appassets.androidplatform.net';
 { const m = { auto: 'low', mid: 'medium', ultra4k: 'high', apk: 'low' }; if (m[SET.quality]) SET.quality = m[SET.quality]; if (!PRESETS[SET.quality]) SET.quality = 'low';
   /* padrões de TODOS (novos e já instalados), aplicados uma única vez: gráficos LEVE (quem escolheu Ultra leve continua) e efeitos cinematográficos no MÁXIMO; depois a escolha de cada um vale */
   if (!localStorage.getItem('cyberarena.defaults.v2')) { if (SET.quality !== 'ultra') SET.quality = 'low'; SET.cine = 'auto'; try { localStorage.setItem('cyberarena.defaults.v2', '1'); saveSet(); } catch (_) { } } }
+globalThis.__GPUCLASS = detectDevice().profile;   // v204: a vegetação (muitos triângulos) usa isso: celular fraco = sem sombra nas árvores e detalhe alto só bem perto
 const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), Q = clampPreset(PRESETS[qName], DEV), ULTRA = qName === 'ultra';   // v158: celular fraco/médio recebe resolução, sombra e AA limitados ao que a GPU aguenta
 const THEMES = ['classic', 'forest', 'fire']; SET.theme = THEMES.includes(SET.theme) ? SET.theme : 'classic';
 if (SET.showFps) $('fps').classList.remove('hidden');
@@ -88,6 +89,15 @@ const sun = new THREE.DirectionalLight(0xfff0d6, 2.9); sun.castShadow = Q.shadow
 if (Q.shadows) { sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap); Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 220 }); sun.shadow.bias = -.0005; sun.shadow.normalBias = .04; }
 const onResize = () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (post) post.resize(); };
 try { post = new PostFX(renderer, { tier: cineTier, samples: Q.aa && !isTouch && !Q.ss && cineTier >= 2 ? 4 : 0, vivid: cineTier >= 4 }); } catch (e) { console.warn('post', e); post = null; }
+/* v204: o pós-processamento (HDR + oclusão + borrão de movimento) era MÁXIMO em todos os aparelhos e só descia depois que a resolução chegava ao fim da escada → no celular fraco o jogo ficava pesado o tempo todo.
+   Agora o nível é calibrado UMA vez por aparelho (mede alguns segundos de jogo, escolhe o maior nível que mantém a taxa de quadros) e fica salvo; o ajuste automático continua cuidando do resto. Só vale no modo Automático. */
+const CALKEY = 'cyberarena.cal.v1', CAL = { on: false, t0: 0, n: 0, sum: 0, best: -1, up: false, id: '', slow: 0 };
+if (post && post.hdr && (SET.cine === 'auto' || SET.cine == null)) {
+  CAL.id = (DEV.gpu || '') + '|' + screen.width + 'x' + screen.height + '|' + DEV.profile;
+  let st = null; try { st = JSON.parse(localStorage.getItem(CALKEY) || 'null'); } catch (_) { }
+  if (st && st.id === CAL.id && st.tier >= 0 && st.tier <= 4 && Date.now() - (st.ts || 0) < 14 * 864e5 && !params.get('cal')) { post.baseTier = st.tier; post.setTier(st.tier); }
+  else { const prior = DEV.profile === 'low' ? 2 : DEV.profile === 'mid' ? 3 : 4; post.baseTier = prior; post.setTier(prior); CAL.on = !params.get('nocal'); }
+}
 // GI aproximada: reflexos do céu (IBL fraco) + luz de rebatimento vinda do chão, na cor do solo
 try { const env = heroEnv(); if (env) { scene.environment = env; scene.environmentIntensity = .22; } } catch (e) { }
 if (cineTier >= 4) { renderer.toneMappingExposure = 1.14; hemi.intensity = 1.3; hemi.color.set(0xb8d8ff); hemi.groundColor.set(0x5f7a3c); sun.color.set(0xffe9c4); sun.intensity = 3.15; if (scene.environment) scene.environmentIntensity = .34; scene.fog.color.set(0x93c4f2); }   // MÁXIMO: luz mais viva e céu mais azul
@@ -1773,7 +1783,8 @@ try { const pv0 = PV(); if (pv0) { pv0.hear.add(renderVoice); addEventListener('
 setInterval(renderVoice, 1000);
 // configurações
 $('bSet').onclick = () => { $('sQ').value = SET.quality; $('sTheme').value = SET.theme; $('sF').value = String(SET.fps); $('sShow').checked = SET.showFps; $('sSens').value = SET.sens; $('sVol').value = audio.vol; $('sCam').value = camS.mode; $('sPad').checked = SET.pad; $('sCine').value = String(SET.cine); $('sGore').checked = SET.gore !== false; $('settings').classList.remove('hidden'); };
-$('bSetOk').onclick = () => { SET.quality = $('sQ').value; SET.theme = $('sTheme').value; SET.fps = +$('sF').value; SET.showFps = $('sShow').checked; SET.sens = +$('sSens').value; SET.pad = $('sPad').checked; SET.cine = $('sCine').value; SET.gore = $('sGore').checked; PBR_CFG.gore = SET.gore; phys.gore = SET.gore; if (post) post.setTier(SET.cine === 'auto' ? 4 : +SET.cine); post && (post.baseTier = post.tier); if (post) post.vivid = post.tier >= 4; audio.setVolume(+$('sVol').value); if ($('sCam').value !== camS.mode) setCameraMode($('sCam').value, false); saveSet(); $('fps').classList.toggle('hidden', !SET.showFps); document.body.classList.toggle('showpad', SET.pad); $('settings').classList.add('hidden'); };
+$('bSetOk').onclick = () => { try { localStorage.removeItem(CALKEY); } catch (_) { }   // mudou as configurações: recalibra na próxima partida
+   SET.quality = $('sQ').value; SET.theme = $('sTheme').value; SET.fps = +$('sF').value; SET.showFps = $('sShow').checked; SET.sens = +$('sSens').value; SET.pad = $('sPad').checked; SET.cine = $('sCine').value; SET.gore = $('sGore').checked; PBR_CFG.gore = SET.gore; phys.gore = SET.gore; if (post) post.setTier(SET.cine === 'auto' ? 4 : +SET.cine); post && (post.baseTier = post.tier); if (post) post.vivid = post.tier >= 4; audio.setVolume(+$('sVol').value); if ($('sCam').value !== camS.mode) setCameraMode($('sCam').value, false); saveSet(); $('fps').classList.toggle('hidden', !SET.showFps); document.body.classList.toggle('showpad', SET.pad); $('settings').classList.add('hidden'); };
 // sair
 $('bExit').onclick = () => { const live = MODE === 'battle' && G.phase === 'live' && me && me.alive; $('exT').textContent = live ? 'Sair da partida?' : MODE === 'open' ? 'Sair do mundo aberto?' : 'Voltar ao lobby?'; $('exP').textContent = live ? 'Você será eliminado e receberá o resultado atual.' : 'Você pode voltar quando quiser.'; $('ovExit').classList.remove('hidden'); };
 $('bExNo').onclick = () => $('ovExit').classList.add('hidden');
@@ -2116,9 +2127,26 @@ function applyLevel(i) {
   if (!s.sh && shadowsOn) { shadowsOn = false; renderer.shadowMap.enabled = false; sun.castShadow = false; matsDirty(); }
   else if (s.sh && !shadowsOn && Q.shadows) { shadowsOn = true; renderer.shadowMap.enabled = true; sun.castShadow = true; matsDirty(); renderer.shadowMap.needsUpdate = true; }
 }
+function calFinish(t, tier) { CAL.on = false; if (post) { post.baseTier = tier; post.setTier(tier); } try { localStorage.setItem(CALKEY, JSON.stringify({ id: CAL.id, tier, ts: Date.now() })); } catch (_) { } aq.warm = t + 1500; aq.win = t; aq.n = aq.sum = aq.miss = 0; }
+function calFrame(ms, t) {
+  if (ms > 250) { CAL.t0 = 0; CAL.n = 0; CAL.sum = 0; if (++CAL.slow >= 3) { CAL.slow = 0; if (CAL.up) return calFinish(t, CAL.best); if (post.tier <= 0) return calFinish(t, 0); post.setTier(post.tier - 1); } return; }   // 1 travada = realocação (recomeça a janela); 3 seguidas = aparelho realmente lento: desce um nível
+  CAL.slow = 0;
+  if (!CAL.t0) { CAL.t0 = t; CAL.n = 0; CAL.sum = 0; return; }
+  const el = t - CAL.t0; if (el < 600) return;                                  // descarta o assentamento após trocar de nível
+  CAL.n++; CAL.sum += ms; if (el < 1700 || CAL.n < 14) return;
+  const ok = CAL.sum / CAL.n <= 1000 / targetFps() * 1.12, T = post.tier; CAL.t0 = 0;
+  if (ok) {
+    if (!CAL.up && CAL.best < 0 && T < 4 && DEV.profile !== 'low') { CAL.best = T; CAL.up = true; post.setTier(T + 1); return; }   // aguentou o palpite inicial: tenta 1 nível acima
+    return calFinish(t, T);
+  }
+  if (CAL.up) return calFinish(t, CAL.best);                                    // o nível acima não aguentou: volta ao anterior
+  if (T <= 0) return calFinish(t, 0);
+  post.setTier(T - 1);
+}
 const aq = { win: 0, n: 0, sum: 0, miss: 0, slow: 0, fast: 0, lastChange: 0, up: false, blocked: -1, blockedUntil: 0, wait: 10000, warm: 0 };
 function aqFrame(ms, t) {
   if (G.phase === 'loading' || document.hidden) { aq.n = aq.sum = aq.miss = aq.slow = aq.fast = 0; aq.win = t; aq.warm = t + 2500; return; }
+  if (CAL.on) { calFrame(ms, t); return; }
   if (t < aq.warm || ms > 250) { aq.win = Math.max(aq.win, aq.warm - 500); return; }   // ignora carregamento, troca de aba e o instante após realocar o framebuffer
   const budget = 1000 / targetFps(); aq.n++; aq.sum += ms; if (ms > budget * 1.4) aq.miss++;
   if (t - aq.win < 500) return;

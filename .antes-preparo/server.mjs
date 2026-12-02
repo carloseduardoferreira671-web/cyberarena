@@ -10,6 +10,7 @@ import zlib from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createSocial } from './social.mjs';
+import { createRanking } from './ranking.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -100,7 +101,7 @@ function auth(body) {
   let p = players.get(id);
   if (!p) { p = { id, secret_hash: h, name: name || 'Cyber' + Math.floor(1000 + Math.random() * 9000), skin: skin || 'cyber', char: char || 'nexus', trophies: 0, xp: 0, wins: 0, kills: 0, matches: 0, best_placement: null, last_chat_at: 0 };
     const b = body.backup;   // perfil perdido no servidor (reinício sem disco): restaura da cópia do aparelho, com limites
-    if (b && typeof b === 'object') { const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0)); p.trophies = n(b.trophies, 6000); p.xp = n(b.xp, 2000000); p.wins = n(b.wins, 100000); p.kills = n(b.kills, 1000000); p.matches = n(b.matches, 100000); p.best_placement = b.best >= 1 && b.best <= 16 ? Math.floor(b.best) : null; }
+    if (b && typeof b === 'object') { const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0)); p.trophies = n(b.trophies, 6000); p.xp = n(b.xp, 2000000); p.wins = n(b.wins, 100000); p.kills = n(b.kills, 1000000); p.matches = n(b.matches, 100000); p.best_placement = b.best >= 1 && b.best <= 16 ? Math.floor(b.best) : null; p.restored = p.trophies > 0; p.restored_m = p.matches; }
     players.set(id, p); dirty = true; }
   else if (p.secret_hash !== h) throw new HttpError(403, 'Identidade não confere');
   else { if (name && name !== p.name) { p.name = name; dirty = true; } if (skin && skin !== p.skin) { p.skin = skin; dirty = true; } if (char && char !== p.char) { p.char = char; dirty = true; } }
@@ -113,6 +114,7 @@ const live = (m, ms) => !m.left && nowMs() - m.last_seen < ms;
 const activeCount = (r, ms) => { let n = 0; for (const m of r.members.values()) if (live(m, ms)) n++; return n; };
 /* amigos + grupo + chat + voz do lobby (online-server/social.mjs) */
 const social = createSocial({ players, rooms, live, rankOf, levelOf, markDirty: () => { dirty = true; }, HttpError, cleanText, cleanCode });
+const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf });
 function membersOf(r) { return [...r.members.values()].filter(m => live(m, 10000)).sort((a, b) => a.joined_at - b.joined_at).map(m => { const p = players.get(m.pid); return { id: m.pid, name: p.name, skin: p.skin, trophies: p.trophies, plat: m.plat || 'web', s: m.state, alive: m.alive, age: nowMs() - m.last_seen }; }); }
 function hostOf(r) { const h = [...r.members.values()].filter(m => live(m, 4000)).sort((a, b) => a.joined_at - b.joined_at)[0]; return h ? h.pid : null; }
 function roomInfo(r, hostId, pl) { return { roomId: r.id, mode: r.mode, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: nowMs(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) }; }
@@ -232,10 +234,13 @@ function finish(p, body) {
   if (!m.placement && !r.ended_at) { placement = alive; m.alive = false; m.placement = alive; r.scores[p.id] = { ...(r.scores[p.id] || { k: 0 }), p: alive }; r.deaths++; }
   placement = Math.max(1, Math.min(MAX_PLAYERS, placement));
   const kills = Math.min(15, Number(r.scores?.[p.id]?.k || 0));
-  const trophiesDelta = TROPHY_TABLE[placement] + 2 * kills, xpGain = 40 + 15 * kills + 6 * (17 - placement);
-  p.trophies = Math.max(0, p.trophies + trophiesDelta); p.xp += xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
+  ranking.ensure(p);
+  const base = TROPHY_TABLE[placement] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - placement);
+  const x = ranking.onMatch(p, { placement, kills, base, xpBase, humans: Math.max(1, activeCount(r, 20000)) });   // streak, boosts, escudo, maestria, missões e histórico
+  const trophiesDelta = x.trophiesDelta, xpGain = x.xpGain;
+  p.xp += xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
   p.best_placement = Math.min(p.best_placement ?? 99, placement); dirty = true;
-  const result = { placement, kills, trophiesDelta, xpGain };
+  const result = { placement, kills, trophiesDelta, xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady };
   m.rewarded = true; m.result = result; m.left = true;
   return { ...result, profile: profileOut(p) };
 }
@@ -247,8 +252,11 @@ async function api(req, res, route) {
   try {
     if (route === 'health') return send(res, 200, { ok: true, gameApi: true, social: true, rooms: rooms.size, players: players.size, ...social.stats() });
     if (route === 'leaderboard' && req.method === 'GET') {
-      const top = [...players.values()].sort((a, b) => b.trophies - a.trophies || b.xp - a.xp).slice(0, 50);
-      return send(res, 200, { players: top.map((p, i) => ({ pos: i + 1, id: String(p.id).slice(0, 6), name: p.name, skin: p.skin, trophies: p.trophies, wins: p.wins, level: levelOf(p.xp).level, rank: rankOf(p.trophies).name })) });
+      const u = new URL(req.url, 'http://x'), b = ranking.getBoard({ id: '', trophies: 0, ct: {} }, { scope: u.searchParams.get('scope') || 'global', key: u.searchParams.get('key') || '', off: +u.searchParams.get('off') || 0, lim: +u.searchParams.get('lim') || 50 });
+      return send(res, 200, { players: b.entries, total: b.total, size: b.size, season: b.season });
+    }
+    if (route === 'player' && req.method === 'GET') {
+      const r = ranking.publicProfile(new URL(req.url, 'http://x').searchParams.get('id') || ''); if (!r) throw new HttpError(404, 'Jogador não encontrado'); return send(res, 200, r);
     }
     if (route === 'stats' && req.method === 'GET') {
       const t = nowMs(); let online = 0, battles = 0, open = 0, waiting = 0, apk = 0, web = 0;
@@ -265,8 +273,10 @@ async function api(req, res, route) {
     let text = ''; for await (const c of req) { text += c; if (text.length > 24000) throw new HttpError(413, 'Requisição grande demais'); }
     let body; try { body = JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'JSON inválido'); }
     const p = auth(body);
+    ranking.touch(p, body, req.headers);
+    if (route.startsWith('rank/')) return send(res, 200, ranking.handle(route, p, body));
     switch (route) {
-      case 'profile': return send(res, 200, profileOut(p));
+      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p) });
       case 'mm/queue': return send(res, 200, queue(p, body));
       case 'room/sync': return send(res, 200, sync(p, body));
       case 'room/leave': { const r = isId(body.roomId) ? rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return send(res, 200, { ok: true }); }
@@ -275,7 +285,7 @@ async function api(req, res, route) {
     if (route.startsWith('social/')) return send(res, 200, social.handle(route, p, body));
     throw new HttpError(404, 'Rota não encontrada');
   } catch (e) {
-    if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+    if (e && e.status && e.message && (e instanceof HttpError || e instanceof ranking.Bad)) return send(res, e.status, { error: e.message });
     console.error('api error', e); return send(res, 500, { error: 'Erro interno' });
   }
 }

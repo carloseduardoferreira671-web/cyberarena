@@ -2032,6 +2032,18 @@ function checkEnd() {
   if (al <= 1 && me.alive) { G.ended = true; G.placement = 1; G.phase = 'over'; sfx('victory'); me.play('dance'); $('wK').textContent = me.kills + (me.kills === 1 ? ' abate' : ' abates'); setTimeout(() => $('ovWin').classList.remove('hidden'), 1500); }
   else if (al <= 1 && !me.alive && G.phase === 'spectate') { G.ended = true; setTimeout(() => showResults(), 2500); }
 }
+/* v156: bônus de sequência/boost/escudo, subida de rank e maestria na tela de resultado (valores vêm do servidor) */
+function rankExtras(res) {
+  if (!res || NOPROG || res.offline) return; const note = $('rNote'); if (!note) return;
+  let box = document.getElementById('rkExtra'); if (!box) { box = document.createElement('div'); box.id = 'rkExtra'; box.className = 'rk-extra'; note.parentNode.insertBefore(box, note); }
+  box.textContent = ''; const add = (cls, txt) => { const e = document.createElement('div'); e.className = cls; e.textContent = txt; box.appendChild(e); return e; };
+  if (res.tierUp) add('up', res.tierUp.down ? 'Rank caiu: ' + res.tierUp.to : 'SUBIU DE RANK! ' + res.tierUp.to);
+  const b = res.bonus || {}, tags = []; if (b.streak) tags.push('🔥 Sequência +' + b.streak); if (b.tpBoost) tags.push('🏆 Boost +' + b.tpBoost); if (b.shield) tags.push('🛡️ Escudo salvou ' + b.shield + ' 🏆'); if (b.xpBoost) tags.push('⚡ XP +' + b.xpBoost);
+  if (res.mastery) tags.push('🎖️ Maestria +' + res.mastery.gained + ' (Nv ' + res.mastery.level + ')');
+  if (res.mastery && res.mastery.unlocked && res.mastery.unlocked.length) tags.push('🎁 Nível de maestria liberou prêmios!');
+  if (res.missionsReady > 0) tags.push('🎯 ' + res.missionsReady + ' missão(ões) para resgatar');
+  if (tags.length) { const t = add('tg', ''); tags.forEach(x => { const i = document.createElement('i'); i.textContent = x; t.appendChild(i); }); }
+}
 async function showResults() {
   if (G.result) return; G.result = 'pending'; ['ovDeath', 'ovWin'].forEach(i => $(i).classList.add('hidden'));
   const placement = G.placement || aliveCount(); $('rTitle').textContent = placement === 1 ? 'VITÓRIA!' : 'Colocação #' + placement; $('rPl').textContent = '#' + placement; $('rK').textContent = me.kills; $('ovRes').classList.remove('hidden'); $('rNote').textContent = 'Calculando recompensas…';
@@ -2040,6 +2052,7 @@ async function showResults() {
   const p = res.profile || {}; $('rL').textContent = p.level || 1; $('rR').textContent = p.rank ? p.rank.name + ' ' + ['', 'I', 'II', 'III'][p.rank.tier || 1] : '—'; setTimeout(() => $('rXb').style.width = (p.levelNext ? p.levelXp / p.levelNext * 100 : 0) + '%', 100);
   if (NOPROG) { $('rT').textContent = '—'; $('rT').style.color = '#9bb4dc'; $('rX').textContent = '—'; }
   $('rNote').textContent = NOPROG ? 'Modo offline: sem troféus, XP ou recompensas. Nada é salvo na conta.' : res.offline ? 'Modo offline: progresso não é salvo.' : `Total: ${p.trophies} troféus · ${p.wins} vitórias`;
+  try { rankExtras(res); } catch (e) { console.warn('rankExtras', e); }
   if (embedded && !NOPROG) parent.postMessage({ type: 'cyberarena:match-result', result: Object.assign({}, res, { char: me.char, matchId: G.seed || Date.now(), lvl: ME_BUFF.lvl }) }, '*');
   net.leave();
 }

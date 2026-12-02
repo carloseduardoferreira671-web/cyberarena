@@ -136,23 +136,12 @@ function openFriends() {
 }
 function setCode(c) { S.code = c; sessionStorage.setItem('cyberarena.code', c); renderMode(); }
 
-/* ---------- ranking ---------- */
-async function openRanking() {
-  const medal = ['🥇', '🥈', '🥉'];
-  const m = modal(`<div class="rk2"><div class="rk2-h"><div><small class="l3d-k">RANKING GLOBAL</small><h2>Top 50 por troféus</h2></div><button id="rkClose" class="rk2-x">✕</button></div><div id="rkList" class="rk2-b"><p class="rk2-ld">Carregando…</p></div></div>`);
-  m.classList.add('rk2-modal'); $('rkClose').onclick = () => m.classList.add('hidden');
-  const load = async () => {
-    const list = await net.leaderboard(); const idn = getIdentity(), me = (idn.playerId || '').slice(0, 6), pr = S.profile || {};
-    const mt = +pr.trophies || 0, mr = rankOf(mt), mine = list && list.find(p => p.id === me);
-    const meCard = `<div class="rk2-me"><div class="rk2-av">${esc((idn.name || 'CA').slice(0, 2).toUpperCase())}</div><div><b>${esc(idn.name || 'VOCÊ')}</b><small>${esc(mr.name)} · Nv ${(pr.level || (levelOf(+pr.xp || 0).level)) || 1}</small></div><div class="rk2-t">🏆 <b>${mt}</b></div><div class="rk2-pos">${mine ? '#' + mine.pos : list ? 'fora do Top 50' : 'sem conexão'}</div></div>`;
-    if (!list) { $('rkList').innerHTML = meCard + '<div class="rk2-off"><b>Ranking indisponível</b><span>Sem conexão com o servidor. Seus troféus continuam salvos e entram no ranking quando ele voltar.</span><button id="rkRetry">TENTAR DE NOVO</button></div>'; $('rkRetry').onclick = () => { $('rkList').innerHTML = '<p class="rk2-ld">Carregando…</p>'; load(); }; return; }
-    if (!list.length) { $('rkList').innerHTML = meCard + '<div class="rk2-off"><b>Ninguém no ranking ainda</b><span>Jogue uma partida e seja o primeiro!</span></div>'; return; }
-    const top = list.slice(0, 3), rest = list.slice(3), order = [1, 0, 2];
-    const pod = `<div class="rk2-pod">${order.filter(i => top[i]).map(i => { const p = top[i]; return `<div class="rk2-p pd${i + 1} ${p.id === me ? 'me' : ''}"><span class="rk2-md">${medal[i]}</span><div class="rk2-pav">${esc(String(p.name).slice(0, 2).toUpperCase())}</div><b>${esc(p.name)}</b><small>${esc(p.rank)}</small><em>🏆 ${p.trophies}</em></div>`; }).join('')}</div>`;
-    $('rkList').innerHTML = meCard + pod + `<div class="rk2-ls">${rest.map(p => `<div class="rk ${p.id === me ? 'me' : ''}"><b>#${p.pos}</b><span>${esc(p.name)}</span><small>${esc(p.rank)} · Nv ${p.level}</small><em>🏆 ${p.trophies}</em></div>`).join('')}</div>`;
-  };
-  load();
+/* ---------- ranking (Arena Competitiva: ranking_ui.js) ---------- */
+function openRanking() {
+  if (window.cyberOfflineMode) { toast('Indisponível no modo offline. Conecte-se à internet para usar.'); return; }
+  import('./ranking_ui.js').then(m => m.openArena({ net, onClose: () => refreshProfile() })).catch(e => { console.error(e); toast('Não foi possível abrir a Arena'); });
 }
+window.openArena = openRanking;
 
 /* ---------- tela de personagens ---------- */
 function buildCharacters() {
@@ -174,6 +163,7 @@ function renderChars() {
 function renderProfile() {
   const p = S.profile; if (!p) return; const r = p.rank || rankOf(p.trophies), tier = ['', 'I', 'II', 'III'][r.tier] || '';
   if ($('mcRank')) $('mcRank').textContent = `🏆 ${p.trophies} · ${r.name} ${tier} · Nv ${p.level}`;
+  if ($('mcRankBtn')) $('mcRankBtn').dataset.n = p.missionsReady > 0 ? String(p.missionsReady) : '';
   const set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcT', p.trophies); set('lcR', r.name + ' ' + tier); set('lcL', p.level); set('lcW', p.wins); set('lcK', p.kills); set('lcM', p.matches);
   if ($('lcXp')) $('lcXp').style.width = (p.levelXp / p.levelNext * 100) + '%'; set('lcXpT', `${p.levelXp} / ${p.levelNext} XP para o nível ${p.level + 1}` + (p.offline ? ' · offline' : ''));

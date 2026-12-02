@@ -11,6 +11,7 @@ const API = (() => {
   return inApp ? DEFAULT_API : (/\.pages\.dev$/.test(location.hostname) ? 'https://cyberarena-jr3i.onrender.com/api/' : '/api/');
 })();
 const PLATFORM = location.hostname === 'appassets.androidplatform.net' ? 'apk' : 'web';   // APK e site entram nas MESMAS salas (cross-play)
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
 const KEY = 'cyberarena.identity', LKEY = 'cyberarena.localProfile';
 const rnd = n => { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); };
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : rnd(8) + '-' + rnd(4) + '-' + rnd(4) + '-' + rnd(4) + '-' + rnd(12));
@@ -50,7 +51,7 @@ export class Net {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
     try {
       const t0 = Date.now();
-      const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ playerId: this.id.playerId, secret: this.id.secret, name: this.id.name, skin: this.id.skin, char: this.id.char, platform: PLATFORM, backup: readBackup() }, body || {})), signal: ctl.signal });
+      const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ playerId: this.id.playerId, secret: this.id.secret, name: this.id.name, skin: this.id.skin, char: this.id.char, platform: PLATFORM, backup: readBackup(), tz: TZ }, body || {})), signal: ctl.signal });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) { const e = new Error(data.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
       if (data.serverNow) { const est = data.serverNow + (Date.now() - t0) / 2 - Date.now(); this.offset = this.hasOffset ? this.offset * .8 + est * .2 : est; this.hasOffset = true; }
@@ -63,7 +64,10 @@ export class Net {
     if (this.online) { try { const p = await this._post('profile', {}); p.offline = false; writeBackup(p); return p; } catch (e) { if (!e.status) this.online = false; } }
     return localProfile(this.id);
   }
-  post(path, body) { return this._post(path, body); }   // chamadas avulsas (amigos/grupo do lobby)
+  post(path, body) { return this._post(path, body); }
+  /* sistema competitivo (rank/*): null se estiver offline */
+  async rk(path, body) { if (!this.online) return null; try { return await this._post('rank/' + path, body || {}); } catch (e) { if (!e.status) this.online = false; throw e; } }
+  async publicPlayer(id) { if (!this.online) return null; try { const r = await fetch(API + 'player?id=' + encodeURIComponent(id)); return r.ok ? await r.json() : null; } catch (_) { return null; } }   // chamadas avulsas (amigos/grupo do lobby)
   async queue({ mode, code, party }) {
     this.mode = mode;
     if (this.online) {

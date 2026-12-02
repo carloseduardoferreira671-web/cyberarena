@@ -105,6 +105,7 @@
   };
 
   /* ---------- estado ---------- */
+  let SEEN = null; try { if (localStorage.getItem('cyberarena.i18nseen') === '1') SEEN = window.__i18nSeen = new Set(); } catch (_) { }
   let pref = 'auto', lang = SRC, chatOn = true, started = false, idx = -1, mem = {}, saveT = 0;
   try { pref = localStorage.getItem(LS_LANG) || 'auto'; const c = localStorage.getItem(LS_CHAT); chatOn = c === null ? true : c === '1'; } catch (_) { }
   const isSrc = l => l === 'pt-BR' || l === 'pt-PT';
@@ -131,7 +132,18 @@
   /* ---------- texto → modelo com números ---------- */
   const LET = /\p{L}{2}/u, NUM = /\d+(?:[.,:\/]\d+)*/g;
   function norm(s) { return s.replace(/\s+/g, ' ').trim(); }
-  function handLookup(key) { const e = D[key]; return e && idx >= 0 ? e[idx] : null; }
+  const PACK = {};   // pacotes de idioma completos (i18n-en.js etc.): PACK[idioma][texto em português] = tradução
+  function handLookup(key) { const p = PACK[lang]; if (p && p[key] !== undefined) return p[key]; const e = D[key]; return e && idx >= 0 ? e[idx] : null; }
+  const SEP = /(\s·\s|\s—\s|\s\/\s|\s\|\s|\s-\s)/;
+  function partLookup(body) {      // textos montados "A · B": traduz cada pedaço pelo dicionário e junta; tira símbolos/emojis das pontas
+    const mm = /^([^\p{L}\d{]*)([\s\S]*?)([^\p{L}\d}]*)$/u.exec(body); if (!mm || !mm[2]) return null;
+    const pre = mm[1], core = mm[2], post = mm[3];
+    const one = c => { const m = model(c); const h = handLookup(c) || handLookup(m.t); return h ? fill(h, m.nums) : null; };
+    let r = (pre || post) ? one(core) : null; if (r) return pre + r + post;
+    const parts = core.split(SEP); if (parts.length < 3) return null; const out = [];
+    for (let i = 0; i < parts.length; i++) { if (i % 2) { out.push(parts[i]); continue; } const p = parts[i].trim(); if (!LET.test(p)) { out.push(parts[i]); continue; } const t = one(p); if (t == null) return null; out.push(t); }
+    return pre + out.join('') + post;
+  }
   function model(text) { const nums = []; const t = text.replace(NUM, m => { nums.push(m); return '{' + (nums.length - 1) + '}'; }); return { t, nums }; }
   function fill(t, nums) { return t.replace(/\{(\d+)\}/g, (m, i) => nums[i] !== undefined ? nums[i] : m); }
   function matchCase(src, out) { const L = src.replace(/[^\p{L}]/gu, ''); return L.length > 1 && L === L.toUpperCase() && L !== L.toLowerCase() ? out.toLocaleUpperCase(lang) : out; }
@@ -146,7 +158,20 @@
     let e = pend.get(k); if (!e) pend.set(k, e = { text, chat, waiters: new Set() }); e.waiters.add(cb);
     if (!flushT) flushT = setTimeout(flush, 140);
   }
+  let proxyBad = 0;
+  function apiBase() {
+    try { const o = localStorage.getItem('cyberarena.api'); if (/^https?:\/\//.test(o || '')) return o.replace(/\/*$/, '/'); } catch (_) { }
+    const h = location.hostname; if (/\.pages\.dev$/.test(h)) return 'https://cyberarena-jr3i.onrender.com/api/';
+    return /^https?:$/.test(location.protocol) && h !== 'localhost' ? '/api/' : null;
+  }
+  async function viaServer(texts, sl) {          // o servidor do jogo traduz (não depende de CORS do aparelho) e guarda cache
+    const base = apiBase(); if (!base || proxyBad > 2) throw new Error('noproxy');
+    const r = await fetch(base + 'translate?sl=' + sl + '&tl=' + tcode(lang) + '&q=' + encodeURIComponent(texts.join('\n')));
+    if (!r.ok) { proxyBad++; throw new Error('proxy ' + r.status); }
+    const j = await r.json(); if (typeof j.text !== 'string') { proxyBad++; throw new Error('proxy fmt'); } proxyBad = 0; return j.text.split('\n');
+  }
   async function gt(texts, sl) {
+    try { return await viaServer(texts, sl); } catch (_) { }
     const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl + '&tl=' + tcode(lang) + '&dt=t&q=' + encodeURIComponent(texts.join('\n'));
     const r = await fetch(url); if (!r.ok) throw new Error('gt ' + r.status);
     const j = await r.json(); return j[0].map(s => s[0]).join('').split('\n');
@@ -183,7 +208,8 @@
     const body = norm(raw); if (!body || body.length > 600 || !LET.test(body)) return null;
     if (!chat) { const h = handLookup(body); if (h) return h; }
     const m = model(body);
-    if (!chat) { const h2 = handLookup(m.t); if (h2) return fill(h2, m.nums); }
+    if (!chat) { const h2 = handLookup(m.t); if (h2) return fill(h2, m.nums); const hp = partLookup(body); if (hp) return hp; }
+    if (SEEN) SEEN.add(m.t);
     const k = ckey(chat, m.t), hit = mem[k];
     if (hit && hit !== BAD) return matchCase(body, fill(hit, m.nums));
     const k2 = ckey(chat, body);
@@ -297,16 +323,60 @@
     if (on()) { scan(ov.querySelector('.h')); scan(inp); const a = ov.querySelector('.auto'); if (a) scan(a); }
   }
 
-  function setLang(code) { pref = code; try { localStorage.setItem(LS_LANG, code); } catch (_) { } apply(); }
+  function setLang(code) { if (code === pref) return; pref = code; try { localStorage.setItem(LS_LANG, code); } catch (_) { } try { location.reload(); } catch (_) { apply(); } }   // recarrega para tudo carregar no idioma novo
   function setChatTr(v) { chatOn = !!v; try { localStorage.setItem(LS_CHAT, chatOn ? '1' : '0'); } catch (_) { } restoreAll(); if (on()) scan(document.documentElement); refreshUI(); }
 
   /* t(): para textos montados no JS (retorna a tradução se já houver; senão o original e traduz em segundo plano) */
   function t(s) { if (!on() || typeof s !== 'string') return s; const r = lookup(s, false, () => { }); return r == null ? s : r; }
 
-  window.I18N = { t, setLang, setChatTr, openPicker, get lang() { return lang; }, get pref() { return pref; }, langs: LANGS, apply, scan, refresh: refreshUI };
+  window.I18N = { addPack(l, o) { const rn = x => { let n = 0; return x.replace(/\{\d+\}/g, () => '{' + (n++) + '}'); }, q = {}; for (const k in o) q[rn(k)] = rn(o[k]); PACK[l] = Object.assign(PACK[l] || {}, q); if (l === lang && on()) { restoreAll(); scan(document.documentElement); } }, t, setLang, setChatTr, openPicker, get lang() { return lang; }, get pref() { return pref; }, langs: LANGS, apply, scan, refresh: refreshUI };
+
+
+  /* ---------- pré-tradução: no 1º carregamento num idioma, traduz TODO o dicionário de uma vez (com barra de progresso) ---------- */
+  const PRE_V = 'p1';
+  let preState = null;       // { done, total } enquanto roda
+  function preDone() { try { return localStorage.getItem('cyberarena.pre.' + lang) === PRE_V; } catch (_) { return false; } }
+  async function preload(onProg) {
+    if (!on() || preDone()) return true;
+    const keys = Object.keys(PACK.en || {}).filter(k => !handLookup(k) && !(mem[ckey(false, k)] && mem[ckey(false, k)] !== BAD));
+    const total = keys.length; let done = 0, ok = 0, fails = 0; const myLang = lang;
+    if (!total) { try { localStorage.setItem('cyberarena.pre.' + lang, PRE_V); } catch (_) { } return true; }
+    const batches = []; let cur = [], len = 0;
+    for (const k of keys) { if (cur.length >= 25 || (len + k.length > 1400 && cur.length)) { batches.push(cur); cur = []; len = 0; } cur.push(k); len += k.length + 3; }
+    if (cur.length) batches.push(cur);
+    let qi = 0, abort = false;
+    const store = (k, t) => { t = String(t || '').trim(); if (!t) return false; const need = k.match(/\{\d+\}/g) || []; if (need.some(x => !t.includes(x))) return false; mem[ckey(false, k)] = t; ok++; return true; };
+    async function worker() {
+      while (!abort && myLang === lang) {
+        const b = batches[qi++]; if (!b) return;
+        let outs = null;
+        try { const o = await gt(b, 'pt'); if (o.length === b.length) outs = o; } catch (_) { }
+        if (!outs) { outs = []; for (const k of b) { try { outs.push(await one(k, 'pt')); } catch (_) { outs.push(null); } } }
+        let any = false; b.forEach((k, i) => { if (outs[i] != null && store(k, outs[i])) any = true; });
+        if (!any) { if (++fails >= 3 && !ok) abort = true; } else fails = 0;
+        done += b.length; preState = { done, total }; if (onProg) onProg(done, total);
+      }
+    }
+    await Promise.all([worker(), worker(), worker()]);
+    if (myLang !== lang) return false;
+    clearTimeout(saveT); try { localStorage.setItem(LS_CACHE + lang, JSON.stringify(mem)); } catch (_) { }
+    const full = ok >= total * 0.9;
+    if (full) { try { localStorage.setItem('cyberarena.pre.' + lang, PRE_V); } catch (_) { } }
+    return full;
+  }
+  function gate() {                // tela de carregamento do idioma (só na 1ª vez)
+    if (!on() || isSrc(lang) || lang === 'en' || preDone() || !(PACK.en && Object.keys(PACK.en).length)) return;
+    const ov = document.createElement('div'); ov.setAttribute('translate', 'no'); ov.id = 'i18nGate';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0b1220;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:700 16px system-ui,sans-serif;color:#cfe6ff';
+    ov.innerHTML = '<div style="font-size:34px">🌐</div><div>' + (NAME[lang] || lang) + '</div><div style="width:min(70vw,360px);height:8px;background:#1b2740;border-radius:6px;overflow:hidden"><i style="display:block;height:100%;width:3%;background:linear-gradient(90deg,#27d3ff,#6af0b0);transition:width .25s"></i></div>';
+    document.body.appendChild(ov); const bar = ov.querySelector('i'); let closed = false;
+    const close = () => { if (closed) return; closed = true; ov.remove(); restoreAll(); scan(document.documentElement); refreshUI(); };
+    const tm = setTimeout(close, 25000);            // internet lenta: libera o jogo e segue traduzindo em segundo plano
+    preload((d, t) => { bar.style.width = Math.max(3, Math.round(d / t * 100)) + '%'; }).then(() => { clearTimeout(tm); close(); }, () => { clearTimeout(tm); close(); });
+  }
 
   /* ---------- início ---------- */
   apply(true);
-  const boot = () => { if (!started) { started = true; refreshUI(); if (on()) scan(document.documentElement); } };
+  const boot = () => { if (!started) { started = true; refreshUI(); if (on()) scan(document.documentElement); try { gate(); } catch (_) { } } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

@@ -12,7 +12,7 @@ const FRIENDS_MAX = 100, REQ_MAX = 30, KEEP_MSGS = 60;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const isMode = m => m === 'battle' || m === 'open' || m === 'train' || m === 'space' || m === 'soccer_gold' || m === 'soccer_blue';
 
-export function createSocial({ players, rooms, live, rankOf, levelOf, markDirty, HttpError, cleanText, cleanCode }) {
+export function createSocial({ players, rooms, live, rankOf, levelOf, markDirty, HttpError, cleanText, cleanCode, chatGuard }) {
   /* servidores STUN/TURN para a voz. TURN é opcional (TURN_URL, TURN_USER, TURN_PASS) mas recomendado: sem ele,
      algumas redes de celular (NAT simétrico) não conseguem ligar a voz entre si. ICE_SERVERS (JSON) substitui tudo. */
   const ICE = (() => {
@@ -159,6 +159,7 @@ export function createSocial({ players, rooms, live, rankOf, levelOf, markDirty,
   }
   function chat(p, body) {
     const party = needParty(p), text = cleanText(body.text); if (!text) return { ok: true };
+    if (chatGuard) chatGuard(p, text);   // moderação: silenciados não falam; texto fica no registro dos sentinelas
     const t = now(); if (t - (lastChat.get(p.id) || 0) < 500) fail(429, 'Devagar! Espere um instante para enviar de novo');
     lastChat.set(p.id, t);
     party.msgs.push({ id: ++msgSeq, from: p.id, name: p.name, text, t }); if (party.msgs.length > KEEP_MSGS) party.msgs.shift();

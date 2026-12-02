@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createSocial } from './social.mjs';
 import { createRanking } from './ranking.mjs';
+import { createModeration } from './moderation.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -18,7 +19,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PORT = Number(process.env.PORT || 3000);
 const MAX_PLAYERS = 16, BATTLE_MS = 6 * 60 * 1000;
 const TROPHY_TABLE = [0, 32, 24, 18, 13, 8, 8, 4, 4, 0, 0, -4, -4, -7, -7, -10, -10];
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type' };
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,x-admin-token' };
 
 /* ---------------- util ---------------- */
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -83,7 +84,7 @@ function savePlayers() {
 }
 setInterval(savePlayers, remoteOn ? 10000 : 20000).unref();
 let leaving = false;
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (leaving) return; leaving = true; dirty = true; savePlayers(); if (remoteOn) await saveRemote(true); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (leaving) return; leaving = true; dirty = true; savePlayers(); try { await mod.save(); } catch {} if (remoteOn) await saveRemote(true); process.exit(0); });
 
 /* Anti-sono: hospedagens grátis (Render) dormem sem tráfego. O servidor chama o próprio endereço público a cada 10 min.
    Usa KEEPALIVE_URL, ou RENDER_EXTERNAL_URL (Render cria sozinho), ou RAILWAY_PUBLIC_DOMAIN. */
@@ -104,7 +105,7 @@ function auth(body) {
     if (b && typeof b === 'object') { const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0)); p.trophies = n(b.trophies, 6000); p.xp = n(b.xp, 2000000); p.wins = n(b.wins, 100000); p.kills = n(b.kills, 1000000); p.matches = n(b.matches, 100000); p.best_placement = b.best >= 1 && b.best <= 16 ? Math.floor(b.best) : null; p.restored = p.trophies > 0; p.restored_m = p.matches; }
     players.set(id, p); dirty = true; }
   else if (p.secret_hash !== h) throw new HttpError(403, 'Identidade não confere');
-  else { if (name && name !== p.name) { p.name = name; dirty = true; } if (skin && skin !== p.skin) { p.skin = skin; dirty = true; } if (char && char !== p.char) { p.char = char; dirty = true; } }
+  else { if (name && name !== p.name && !(p.mod && p.mod.badNames && p.mod.badNames.includes(name))) { p.name = name; dirty = true; } if (skin && skin !== p.skin) { p.skin = skin; dirty = true; } if (char && char !== p.char) { p.char = char; dirty = true; } }
   return p;
 }
 
@@ -113,8 +114,18 @@ const nowMs = () => Date.now();
 const live = (m, ms) => !m.left && nowMs() - m.last_seen < ms;
 const activeCount = (r, ms) => { let n = 0; for (const m of r.members.values()) if (live(m, ms)) n++; return n; };
 /* amigos + grupo + chat + voz do lobby (online-server/social.mjs) */
-const social = createSocial({ players, rooms, live, rankOf, levelOf, markDirty: () => { dirty = true; }, HttpError, cleanText, cleanCode });
+const chatGuard = (p, text) => { const u = mod.isMuted(p); if (u) throw new HttpError(403, 'Você está silenciado até ' + new Date(u).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (BRT)'); mod.logChat(p, text, 'grupo'); };
+const social = createSocial({ players, rooms, live, rankOf, levelOf, markDirty: () => { dirty = true; }, HttpError, cleanText, cleanCode, chatGuard });
 const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf });
+/* moderação: casos/auditoria/apelos ficam em moddata.json (e no Redis, se ligado). Painel: /admin com ADMIN_TOKEN (24+ caracteres) no ambiente. */
+const MFILE = path.join(DATA_DIR, 'moddata.json'), MKEY = (process.env.REDIS_KEY || 'cyberarena:players') + ':mod';
+const mod = createModeration({ players, markDirty: () => { dirty = true; }, sid: p => String(p.id).slice(0, 8), adminToken: process.env.ADMIN_TOKEN || '',
+  persist: {
+    async read() { if (remoteOn) { try { const r = await redisCmd(['GET', MKEY], 8000); if (r) return r; } catch (e) { console.error('moderação: Redis indisponível, usando arquivo:', e.message); } } try { return fs.readFileSync(MFILE, 'utf8'); } catch { return null; } },
+    async write(str) { try { fs.writeFileSync(MFILE + '.tmp', str); fs.renameSync(MFILE + '.tmp', MFILE); } catch (e) { console.error('moderação: salvar arquivo', e.message); } if (remoteOn) await redisCmd(['SET', MKEY, str], 8000); },
+  } });
+await mod.start();
+if (!mod.adminOn()) console.log('AVISO: painel /admin DESATIVADO. Defina ADMIN_TOKEN (24+ caracteres) nas variáveis de ambiente do Render.'); else console.log('painel de moderação ligado em /admin');
 function membersOf(r) { return [...r.members.values()].filter(m => live(m, 10000)).sort((a, b) => a.joined_at - b.joined_at).map(m => { const p = players.get(m.pid); return { id: m.pid, name: p.name, skin: p.skin, trophies: p.trophies, plat: m.plat || 'web', s: m.state, alive: m.alive, age: nowMs() - m.last_seen }; }); }
 function hostOf(r) { const h = [...r.members.values()].filter(m => live(m, 4000)).sort((a, b) => a.joined_at - b.joined_at)[0]; return h ? h.pid : null; }
 function roomInfo(r, hostId, pl) { return { roomId: r.id, mode: r.mode, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: nowMs(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) }; }
@@ -192,7 +203,8 @@ function sync(p, body) {
     const type = typeof e?.type === 'string' ? e.type : '', d = e?.data && typeof e.data === 'object' ? e.data : {};
     if (type === 'chat') {
       const text = cleanText(d.text); if (!text) continue;
-      if (t - (p.last_chat_at || 0) < 700) continue; p.last_chat_at = t;
+      if (mod.isMuted(p)) continue;   // silenciado: a mensagem não sai
+      if (t - (p.last_chat_at || 0) < 700) continue; p.last_chat_at = t; mod.logChat(p, text, 'sala:' + r.id.slice(0, 6));
       pushEvent(r, p.id, 'chat', { text, name: p.name });
     } else if (type === 'hit') {
       if (!running && r.mode !== 'space' && r.mode !== 'train') continue;   // no teste de poderes e no treino online os jogadores podem se acertar
@@ -234,9 +246,11 @@ function finish(p, body) {
   if (!m.placement && !r.ended_at) { placement = alive; m.alive = false; m.placement = alive; r.scores[p.id] = { ...(r.scores[p.id] || { k: 0 }), p: alive }; r.deaths++; }
   placement = Math.max(1, Math.min(MAX_PLAYERS, placement));
   const kills = Math.min(15, Number(r.scores?.[p.id]?.k || 0));
+  if (mod.rankFrozen(p)) { p.matches++; dirty = true; const fr = { placement, kills, trophiesDelta: 0, xpGain: 0, frozen: true }; m.rewarded = true; m.result = fr; m.left = true; return { ...fr, profile: profileOut(p) }; }   // suspensão do ranqueado: sem troféus/XP/missões
   ranking.ensure(p);
+  const others = [...r.members.values()].filter(o => o.pid !== p.id).map(o => String(o.pid).slice(0, 8)).slice(0, 4);   // outros humanos da partida (sentinela de conluio)
   const base = TROPHY_TABLE[placement] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - placement);
-  const x = ranking.onMatch(p, { placement, kills, base, xpBase, humans: Math.max(1, activeCount(r, 20000)) });   // streak, boosts, escudo, maestria, missões e histórico
+  const x = ranking.onMatch(p, { placement, kills, base, xpBase, humans: Math.max(1, activeCount(r, 20000)), extra: { dur: Math.max(0, Math.round((nowMs() - r.start_at) / 1000)), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) } });   // streak, boosts, escudo, maestria, missões e histórico
   const trophiesDelta = x.trophiesDelta, xpGain = x.xpGain;
   p.xp += xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
   p.best_placement = Math.min(p.best_placement ?? 99, placement); dirty = true;
@@ -248,8 +262,16 @@ function finish(p, body) {
 /* ---------------- HTTP ---------------- */
 const send = (res, status, data) => { /*gz-api*/ const b = JSON.stringify(data), h = { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS }; if (b.length > 300 && /\bgzip\b/.test(res._ae || '')) { const z = zlib.gzipSync(b, { level: 4 }); h['content-encoding'] = 'gzip'; h.vary = 'accept-encoding'; res.writeHead(status, h); return res.end(z); } res.writeHead(status, h); res.end(b); };
 
+async function adminApi(req, res, route) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const actor = mod.adminAuth(req.headers['x-admin-token'], ip);
+  let body = {}; if (req.method === 'POST') { let text = ''; for await (const c of req) { text += c; if (text.length > 20000) throw new HttpError(413, 'Requisição grande demais'); } try { body = JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'JSON inválido'); } }
+  const q = Object.fromEntries(new URL(req.url, 'http://x').searchParams);
+  return send(res, 200, mod.adminHandle(route, body, q, actor));
+}
 async function api(req, res, route) {
   try {
+    if (route.startsWith('admin/')) return await adminApi(req, res, route.slice(6));
     if (route === 'health') return send(res, 200, { ok: true, gameApi: true, social: true, rooms: rooms.size, players: players.size, ...social.stats() });
     if (route === 'leaderboard' && req.method === 'GET') {
       const u = new URL(req.url, 'http://x'), b = ranking.getBoard({ id: '', trophies: 0, ct: {} }, { scope: u.searchParams.get('scope') || 'global', key: u.searchParams.get('key') || '', off: +u.searchParams.get('off') || 0, lim: +u.searchParams.get('lim') || 50 });
@@ -273,10 +295,12 @@ async function api(req, res, route) {
     let text = ''; for await (const c of req) { text += c; if (text.length > 24000) throw new HttpError(413, 'Requisição grande demais'); }
     let body; try { body = JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'JSON inválido'); }
     const p = auth(body);
-    ranking.touch(p, body, req.headers);
+    ranking.touch(p, body, req.headers); mod.touch(p);
+    const blocked = mod.gate(p, route); if (blocked) return send(res, 403, blocked);
+    if (route.startsWith('mod/')) return send(res, 200, mod.publicHandle(route, p, body));
     if (route.startsWith('rank/')) return send(res, 200, ranking.handle(route, p, body));
     switch (route) {
-      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p) });
+      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p), mod: mod.summary(p) });
       case 'mm/queue': return send(res, 200, queue(p, body));
       case 'room/sync': return send(res, 200, sync(p, body));
       case 'room/leave': { const r = isId(body.roomId) ? rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return send(res, 200, { ok: true }); }
@@ -285,7 +309,7 @@ async function api(req, res, route) {
     if (route.startsWith('social/')) return send(res, 200, social.handle(route, p, body));
     throw new HttpError(404, 'Rota não encontrada');
   } catch (e) {
-    if (e && e.status && e.message && (e instanceof HttpError || e instanceof ranking.Bad)) return send(res, e.status, { error: e.message });
+    if (e && e.status && e.message && (e instanceof HttpError || e instanceof ranking.Bad || e instanceof mod.Bad)) return send(res, e.status, { error: e.message });
     console.error('api error', e); return send(res, 500, { error: 'Erro interno' });
   }
 }
@@ -335,6 +359,7 @@ http.createServer((req, res) => {
   res._ae = req.headers['accept-encoding'] || '';
   if ((url.pathname.startsWith('/api/') || url.pathname === '/api') && req.method !== 'OPTIONS' && limited(req)) return send(res, 429, { error: 'Muitas requisições' });
   if (url.pathname === '/sobre') return serveStatic(req, res, '/site/index.html');   // página de apresentação (opcional); o jogo É o site em "/"
+  if (url.pathname === '/admin') { fs.readFile(path.join(__dirname, 'admin.html'), (err, buf) => { if (err) { res.writeHead(404); return res.end('painel não encontrado'); } res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }); res.end(buf); }); return; }
   if (url.pathname === '/jogar') { res.writeHead(302, { location: '/' }); return res.end(); }
   if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
   if (url.pathname.startsWith('/api/') || url.pathname === '/api') return api(req, res, url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, ''));

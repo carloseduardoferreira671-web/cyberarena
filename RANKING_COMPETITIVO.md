@@ -25,3 +25,48 @@ Detectada pelo cabeçalho do país (`cf-ipcountry`, `x-vercel-ip-country`, …) 
 - Perfis ficam em `players.json`/Redis como antes. Para ranking competitivo de verdade use Redis ou volume persistente.
 - Abates/colocação ainda vêm do cliente (anti-cheat é outro trabalho). Perfis restaurados do backup do aparelho só entram nos rankings após 10 partidas novas.
 - As recompensas cosméticas aparecem no ranking/perfil; ainda não são desenhadas dentro da partida 3D.
+
+
+---
+# Moderação (v157)
+
+Tudo em `online-server/moderation.mjs` + painel `online-server/admin.html` (rota `/admin`).
+
+## Como ligar o painel (você não precisa da conta do dono)
+No Render → seu serviço → **Environment** → adicione `ADMIN_TOKEN` com uma senha longa (24+ caracteres, ex.: gere em um gerenciador de senhas). Faça deploy e abra `https://SEU-SERVIDOR.onrender.com/admin`. Sem a variável o painel fica desligado. 5 erros de token = bloqueio de 15 min por IP.
+Para o estado sobreviver a reinícios, use o Redis (`REDIS_URL`/token já suportados) ou um disco persistente em `DATA_DIR`.
+
+## Fluxo
+Denúncia → **caso** → **sentinelas** analisam a conta a cada 10 min durante a janela → decisão → punição → aviso ao jogador → apelo.
+
+## Tempos (mecânica do tempo)
+| Item | Valor |
+|---|---|
+| Janela de observação | 72 h; 7 dias se grave (3+ denunciantes ponderados) ou reincidente; cada nova denúncia estende +24 h |
+| Via rápida | prova objetiva forte (≥100 pts) decide em até 6 h |
+| Ciclo dos sentinelas | 10 min (`MOD_TICK_MS`) |
+| Denúncia | mesmo alvo 1x/24 h; 5/dia; mínimo 5 partidas |
+| Strikes | valem 90 dias (aviso 30 dias); 30 dias limpo apaga 1 |
+| Chat guardado | últimas 40 msgs por jogador, 14 dias |
+
+## Sentinelas
+Duração (vitória < 90 s, 10+ abates < 150 s), Velocidade (>11 partidas/h, +700 🏆/24 h), Estatística (win rate >75%/90%), Conluio (mesmo par 4+ vezes em 7 dias: um vence, o outro morre cedo), Chat (ofensa, ódio, ameaça real, dados pessoais, aliciamento, spam/golpe, flood), Nome, Volume de denúncias (teto 30 pts).
+
+## Escada de punição (por categoria, pontos 20/40/60/80/100/140 = degraus 1–6)
+- **hack**: aviso → ranqueado 3d → ban 7d → 30d → 90d → 365d (permanente só com humano)
+- **conluio**: aviso → ranqueado 3d → 14d → ban 30d → 90d → 365d (com remoção de troféus)
+- **chat**: aviso → mute 24h → 3d → 7d → 30d → ban 30d
+- **spam**: aviso → mute 6h → 24h → 3d → 7d → ban 7d
+- **nome**: troca automática → +mute 24h → +mute 72h → ban 3d → 7d → 30d
+- **segurança**: mute preventivo 7d e **sempre humano** (nunca ban automático)
+Reincidência (strikes ativos) sobe até +2 degraus.
+
+## Salvaguardas contra punir inocente
+Denúncia sozinha nunca pune; punição forte exige 2 fontes de prova (ou 1 prova forte); o bot só aplica sozinho até o degrau configurado (padrão 4º) e pede revisão acima disso; falta de prova não penaliza o denunciante (só arquivo manual por humano); apelo com revisão automática para infração leve; tudo na auditoria. Falas comuns de jogo ("vou te matar") não contam como ameaça.
+
+## Eventos por horário
+Hora Dourada (19h–21h BRT: +20% troféus em Top 3) e Fim de Semana de XP (+50% XP).
+
+## Privacidade (LGPD)
+Os chats ficam guardados por 14 dias só para moderação. Atualize sua Política de Privacidade para informar isso e o uso de análise automatizada com revisão humana/apelo. Ameaças graves e segurança de menores podem exigir acionar as autoridades: isso é decisão sua, não do bot.
+Edite as listas de palavras em `moderation.mjs` (const WORDS) conforme a comunidade.

@@ -61,7 +61,7 @@ export class Net {
   serverNow() { return Date.now() + this.offset; }
   async profile(update) {
     if (update) this.id = saveIdentity(update);
-    if (this.online) { try { const p = await this._post('profile', {}); p.offline = false; writeBackup(p); return p; } catch (e) { if (!e.status) this.online = false; } }
+    if (this.online) { try { const p = await this._post('profile', {}); p.offline = false; if (p.name && p.name !== this.id.name) this.id = saveIdentity({ name: p.name }); writeBackup(p); return p; } catch (e) { if (!e.status) this.online = false; } }
     return localProfile(this.id);
   }
   post(path, body) { return this._post(path, body); }

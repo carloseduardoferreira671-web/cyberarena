@@ -35,6 +35,7 @@ export class World {
   constructor(renderer, scene, quality, opts = {}) {
     this.r = renderer; this.scene = scene; this.q = quality; this.opts = opts; this.time = 0; this.camFov = 1; this.cullHold = false;
     this.interior = null; this.portal = null; this.fires = []; this.bushes = []; this.minimap = null; this.mapScale = 1; this.theme = 'classic';
+    this._interactorPool = Array.from({ length: 8 }, () => ({ x: 0, y: -999, z: 0, r: 0 })); this._interactors = []; this._camRef = { position: null };
   }
   async build(onProgress) {
     const o = this.opts, w = await buildWorld(THREE, this.scene, this.r, { quality: o.quality || 'medium', ultra: !!o.ultra, theme: o.theme || 'classic', onProgress, ext: { sun: o.sun, hemi: o.hemi } });
@@ -49,7 +50,19 @@ export class World {
     const M = w.minimap, sc = M.canvas.width / (M.maxX - M.minX), cv = document.createElement('canvas'); cv.width = Math.round(WD.HX * 2 * sc); cv.height = Math.round(WD.HZ * 2 * sc);
     const g = cv.getContext('2d'); g.fillStyle = '#2d4a2a'; g.fillRect(0, 0, cv.width, cv.height);
     g.drawImage(M.canvas, (M.minX + WD.HX) * sc, (M.minZ + WD.HZ) * sc, M.canvas.width, M.canvas.height);
-    this.scene.traverse(o => { if (o.isMesh && o.geometry.attributes.aMask) for (const m of [].concat(o.material)) m.userData.caPBR = true; });
+    this.scene.traverse(o => { if (o.isMesh && o.geometry.attributes.aMask) for (const m of [].concat(o.material)) { m.userData = m.userData || {}; m.userData.caPBR = true; } });
+    /* Nos presets leves, simplifica apenas materiais Standard de meshes identificados como plataformas; o terreno com shader PBR fica intacto. */
+    if (o.lowEnd && typeof o.downgradeMaterial === 'function') {
+      const platformName = /platform|plataform|plataforma|piso|floor|stage|spawn[_ -]?pad|arena[_ -]?pad|ring/i;
+      this.scene.traverse(mesh => {
+        if (!mesh.isMesh || !mesh.material || (mesh.geometry && mesh.geometry.attributes && mesh.geometry.attributes.aMask)) return;
+        let p = mesh, match = !!(mesh.userData && (mesh.userData.isPlatform || mesh.userData.platform || mesh.userData.caPlatform));
+        while (p && p !== this.scene && !match) { match = platformName.test(String(p.name || '')); p = p.parent; }
+        if (!match) return;
+        if (Array.isArray(mesh.material)) mesh.material = mesh.material.map(o.downgradeMaterial);
+        else mesh.material = o.downgradeMaterial(mesh.material);
+      });
+    }
     this.minimap = cv; this.mapScale = sc;
     return this;
   }
@@ -86,9 +99,12 @@ export class World {
   }
   update(dt, camPos, focus) {
     this.time += dt; U.uTime.value = this.time; const w = this.w; if (!w) return;
-    const p = U.uPush.value; w.setInteractors(p.filter(v => v.y > -900).map(v => ({ x: v.x, y: v.y, z: v.z, r: v.w })));
+    const p = U.uPush.value, out = this._interactors, pool = this._interactorPool; out.length = 0;
+    for (let i = 0, n = 0; i < p.length; i++) { const v = p[i]; if (v.y <= -900) continue; const item = pool[n++]; item.x = v.x; item.y = v.y; item.z = v.z; item.r = v.w; out.push(item); }
+    w.setInteractors(out);
     if (focus) w.setFocus(focus.x, focus.z, focus.y); else if (camPos) w.setFocus(camPos.x, camPos.z, camPos.y);
-    w.update(dt, this.time, camPos ? { position: camPos } : null);
+    this._camRef.position = camPos || null;
+    w.update(dt, this.time, camPos ? this._camRef : null);
     U.uWind.value.copy(w.U.uWind.value);
   }
 }

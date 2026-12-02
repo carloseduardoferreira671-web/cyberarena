@@ -9,6 +9,17 @@
 const URLQ = new URLSearchParams(location.search);
 const PROFILES = ['low', 'mid', 'high'];
 
+/* Política compartilhada para o perfil adaptativo do jogo. */
+export const PERF_POLICY = Object.freeze({
+  sampleMs: 2000,
+  lowFps: 48,
+  criticalFps: 38,
+  recoverFps: 56,
+  recoverWindows: 3,
+  distantBotEvery: 3,
+  hudEvery: 3,
+});
+
 /* limites por perfil.  pr = teto da resolução (pixelRatio) · mpx = teto de megapixels renderizados · shadowMap = teto do mapa de sombra
    cine = teto do pós-processamento (0 off · 1 bloom+grading · 2 +SSAO · 3 +motion blur · 4 MÁXIMO sem motion blur) · aa = antialias do canvas
    tex = maior textura do mapa ('1k' | '2k' | '4k') · maxTexPx = lado máximo das texturas extras (rugosidade/AO) */
@@ -63,6 +74,11 @@ export function detectDevice() {
   return cache;
 }
 
+/* Preservar aparência com o material mais barato nos presets leves e em GPUs de entrada. */
+export function shouldUseLiteMaterials(quality, dev = detectDevice()) {
+  return dev.profile === 'low' || quality === 'low' || quality === 'ultra';
+}
+
 /* aplica o orçamento a um preset de qualidade (devolve uma cópia; o preset original não muda) */
 export function clampPreset(Q, dev = detectDevice(), w = innerWidth, h = innerHeight) {
   const L = dev.limits, o = { ...Q };
@@ -90,8 +106,7 @@ export function texMaxTier(quality, dev = detectDevice()) {
   return order[Math.min(want, cap)];
 }
 
-
-/* Monitor adaptativo contínuo: janela móvel de 2 s, sem depender do FPS declarado pela tela. */
+/* Monitor adaptativo contínuo: janela móvel de 2 s */
 export function createAutoFPS({ renderer, maxPixelRatio = 1, minPixelRatio = .75, onChange = null } = {}) {
   let start = 0, frames = 0, total = 0, pixelRatio = maxPixelRatio, fxScale = 1, critical = false;
   return {
@@ -99,18 +114,18 @@ export function createAutoFPS({ renderer, maxPixelRatio = 1, minPixelRatio = .75
       if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return null;
       if (!start) start = now;
       frames++; total += frameMs;
-      if (now - start < 2000) return null;
+      if (now - start < PERF_POLICY.sampleMs) return null;
       const fps = frames * 1000 / total;
       const oldPR = pixelRatio, oldFX = fxScale, oldCritical = critical;
-      if (fps < 48) {
-        const severity = Math.max(0, Math.min(1, (48 - fps) / 18));
+      if (fps < PERF_POLICY.lowFps) {
+        const severity = Math.max(0, Math.min(1, (PERF_POLICY.lowFps - fps) / 18));
         pixelRatio = Math.max(minPixelRatio, pixelRatio - Math.max(.025, .10 * severity));
         fxScale = Math.max(.45, fxScale - Math.max(.035, .18 * severity));
-      } else if (fps > 56) {
+      } else if (fps > PERF_POLICY.recoverFps) {
         pixelRatio = Math.min(maxPixelRatio, pixelRatio + .025);
         fxScale = Math.min(1, fxScale + .04);
       }
-      critical = fps < 38;
+      critical = fps < PERF_POLICY.criticalFps;
       if (renderer && Math.abs(pixelRatio - oldPR) >= .015) renderer.setPixelRatio(pixelRatio);
       if (typeof window !== 'undefined') window.FX_SCALE = fxScale;
       if (onChange && (oldPR !== pixelRatio || oldFX !== fxScale || oldCritical !== critical)) onChange({ fps, pixelRatio, fxScale, critical });

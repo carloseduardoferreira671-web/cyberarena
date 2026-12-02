@@ -169,7 +169,7 @@ function renderProfile() {
   if ($('lcXp')) $('lcXp').style.width = (p.levelXp / p.levelNext * 100) + '%'; set('lcXpT', `${p.levelXp} / ${p.levelNext} XP para o nível ${p.level + 1}` + (p.offline ? ' · offline' : ''));
   if ($('lcNameIn') && !$('lcNameIn').value) $('lcNameIn').value = p.name || '';
 }
-async function refreshProfile() { S.profile = await net.profile(); renderProfile(); }
+async function refreshProfile() { S.profile = await net.profile(); renderProfile(); import('./moderation_ui.js').then(m => m.checkAccount(net, S.profile)).catch(() => { }); }
 let toastT = 0; function toast(t) { let el = $('l3dToast'); if (!el) { el = document.createElement('div'); el.id = 'l3dToast'; document.body.appendChild(el); } el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3200); }
 
 try { if (getIdentity().skin !== 'cyber') saveIdentity({ skin: 'cyber' }); } catch (_) { }

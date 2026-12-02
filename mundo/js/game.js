@@ -24,7 +24,7 @@ import { Audio } from './audio.js';
 import { NOPROG, Net, getIdentity, saveIdentity } from './net.js';
 import { initCtl } from './ctledit.js';
 import { initTutMatch } from './tutmatch.js';
-import { detectDevice, clampPreset, capCine, createAutoFPS } from './perf.js';   // v158: orçamento de desempenho por aparelho
+import { detectDevice, clampPreset, capCine, PERF_POLICY, shouldUseLiteMaterials } from './perf.js';   // orçamento + política adaptativa
 
 const $ = id => document.getElementById(id);
 const PI = Math.PI, TAU = PI * 2, CW = CWm, WD = CW.W;
@@ -62,7 +62,9 @@ const IS_APK = location.hostname === 'appassets.androidplatform.net';
   /* padrões de TODOS (novos e já instalados), aplicados uma única vez: gráficos LEVE (quem escolheu Ultra leve continua) e efeitos cinematográficos no MÁXIMO; depois a escolha de cada um vale */
   if (!localStorage.getItem('cyberarena.defaults.v2')) { if (SET.quality !== 'ultra') SET.quality = 'low'; SET.cine = 'auto'; try { localStorage.setItem('cyberarena.defaults.v2', '1'); saveSet(); } catch (_) { } } }
 globalThis.__GPUCLASS = detectDevice().profile;   // v204: a vegetação (muitos triângulos) usa isso: celular fraco = sem sombra nas árvores e detalhe alto só bem perto
-const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), Q = clampPreset(PRESETS[qName], DEV), ULTRA = qName === 'ultra';   // v158: celular fraco/médio recebe resolução, sombra e AA limitados ao que a GPU aguenta
+const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), Q = clampPreset(PRESETS[qName], DEV), ULTRA = qName === 'ultra';
+const LOW_END = shouldUseLiteMaterials(qName, DEV);
+const SHADOWS_CAPABLE = !!Q.shadows && !LOW_END;   // Leve/Ultra Leve e GPUs de entrada usam sombra blob, sem ShadowMap real
 const THEMES = ['classic', 'forest', 'fire']; SET.theme = THEMES.includes(SET.theme) ? SET.theme : 'classic';
 if (SET.showFps) $('fps').classList.remove('hidden');
 if (SET.pad) document.body.classList.add('showpad');
@@ -75,7 +77,7 @@ catch (e) { $('loadTip').textContent = 'WebGL indisponível neste aparelho.'; th
 const basePR = Q.ss ? Math.min(3, Math.max(window.devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight))) : Math.min(window.devicePixelRatio || 1, Q.pr); let curPR = basePR;
 renderer.setPixelRatio(curPR); renderer.setSize(innerWidth, innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-renderer.shadowMap.enabled = Q.shadows; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.enabled = SHADOWS_CAPABLE; renderer.shadowMap.type = THREE.PCFShadowMap;
 try { useHeroEnv(renderer); } catch (e) { console.warn(e); }
 PBR_CFG.gore = SET.gore !== false; PBR_CFG.aniso = qName === 'low' ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy()); globalThis.__ANISO = qName === 'ultra' ? 1 : qName === 'low' ? 2 : PBR_CFG.aniso;
 // pós-processamento cinematográfico: 0 off · 1 bloom+grading · 2 +SSAO · 3 +motion blur
@@ -84,9 +86,60 @@ const cineTier = SET.cine === 'auto' || SET.cine == null ? 4 : +SET.cine;
 let post = null;
 const scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xa8c6e2, 180, 980);
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, .2, 3200);
+
+/* Materiais Lambert compartilham mapas e cores dos Standard originais; o cache impede cópias repetidas. */
+const _lambertMaterialCache = new WeakMap();
+function downgradeStandardMaterial(material) {
+  if (!LOW_END || !material || !material.isMeshStandardMaterial || (material.userData && material.userData.caPBR)) return material;
+  if (material.userData && material.userData.caLowEndLambert) return material;
+  let light = _lambertMaterialCache.get(material);
+  if (!light) {
+    light = new THREE.MeshLambertMaterial();
+    light.copy(material); // conserva cor, mapa difuso, emissivo, alpha, normal/bump e flags compatíveis
+    light.name = material.name;
+    light.userData = Object.assign({}, material.userData || {}, { caLowEndLambert: true });
+    _lambertMaterialCache.set(material, light);
+  }
+  return light;
+}
+function optimizeLowEndRoot(root) {
+  if (!LOW_END || !root || !root.traverse) return;
+  root.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    if (Array.isArray(o.material)) o.material = o.material.map(downgradeStandardMaterial);
+    else o.material = downgradeStandardMaterial(o.material);
+  });
+}
+
+/* Sombra blob barata: plano circular, sem luz, sem ShadowMap e sem textura. */
+const _blobShadowGeo = new THREE.CircleGeometry(.62, 24);
+const _blobShadowMat = new THREE.MeshBasicMaterial({ color: 0x111925, transparent: true, opacity: .25, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1 });
+let blobShadowEnabled = !SHADOWS_CAPABLE;
+let shadowsOn = SHADOWS_CAPABLE;
+function ensureBlobShadow(actor) {
+  if (!actor._blobShadow) {
+    const shadow = new THREE.Mesh(_blobShadowGeo, _blobShadowMat);
+    shadow.name = 'CyberArenaBlobShadow'; shadow.rotation.x = -Math.PI / 2; shadow.renderOrder = 1; shadow.frustumCulled = false;
+    shadow.castShadow = false; shadow.receiveShadow = false; shadow.visible = blobShadowEnabled;
+    shadow.position.set(actor.x || 0, (actor.y || 0) - .075, actor.z || 0);
+    scene.add(shadow); actor._blobShadow = shadow; actor._shadowY = (actor.y || 0) - .075; actor._shadowTick = 0;
+  }
+  return actor._blobShadow;
+}
+function setShadowMapMode(enabled) {
+  const next = !!enabled && SHADOWS_CAPABLE;
+  if (shadowsOn === next) return;
+  shadowsOn = next; renderer.shadowMap.enabled = next; renderer.shadowMap.autoUpdate = true; sun.castShadow = next;
+  blobShadowEnabled = !next;
+  for (const actor of actors.values()) {
+    if (next) { if (actor._blobShadow) actor._blobShadow.visible = false; }
+    else ensureBlobShadow(actor).visible = true;
+  }
+  if (next) renderer.shadowMap.needsUpdate = true;
+}
 const hemi = new THREE.HemisphereLight(0xc4dcff, 0x4d5b3a, 1.15); scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff0d6, 2.9); sun.castShadow = Q.shadows; scene.add(sun); scene.add(sun.target);
-if (Q.shadows) { sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap); Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 220 }); sun.shadow.bias = -.0005; sun.shadow.normalBias = .04; }
+const sun = new THREE.DirectionalLight(0xfff0d6, 2.9); sun.castShadow = SHADOWS_CAPABLE; scene.add(sun); scene.add(sun.target);
+if (SHADOWS_CAPABLE) { sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap); Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 220 }); sun.shadow.bias = -.0005; sun.shadow.normalBias = .04; }
 const onResize = () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (post) post.resize(); };
 try { post = new PostFX(renderer, { tier: cineTier, samples: Q.aa && !isTouch && !Q.ss && cineTier >= 2 ? 4 : 0, vivid: cineTier >= 4 }); } catch (e) { console.warn('post', e); post = null; }
 /* v204: o pós-processamento (HDR + oclusão + borrão de movimento) era MÁXIMO em todos os aparelhos e só descia depois que a resolução chegava ao fim da escada → no celular fraco o jogo ficava pesado o tempo todo.
@@ -105,7 +158,7 @@ const bounce = new THREE.DirectionalLight(0x5d6b45, .5); scene.add(bounce); scen
 const shake = new CamShake();
 addEventListener('resize', onResize);
 
-const world = new World(renderer, scene, Q, { quality: ULTRA ? 'low' : qBase, ultra: ULTRA, theme: SET.theme, sun, hemi }); world.camFov = camera.fov * PI / 180;
+const world = new World(renderer, scene, Q, { quality: ULTRA ? 'low' : qBase, ultra: ULTRA, theme: SET.theme, sun, hemi, lowEnd: LOW_END, downgradeMaterial: downgradeStandardMaterial }); world.camFov = camera.fov * PI / 180;
 if (params.get('debug')) window.__ca = { renderer, scene, camera, world, THREE };   // ferramenta de diagnóstico (só com ?debug=1)
 const fx = new FX(scene, camera), audio = new Audio(), powers = new Powers(scene, fx, camera);
 const FXK0 = DEV.profile === 'low' ? .45 : DEV.profile === 'mid' ? .7 : DEV.profile === 'high' ? .9 : 1;   // v203: efeitos proporcionais ao aparelho (celular fraco = menos riscos/poeira; PC = tudo)
@@ -125,7 +178,7 @@ const BOT_NAMES = ['NeonKira', 'Vortex', 'Raio', 'Nyx', 'Blitz', 'Lumi', 'Falcã
 class Actor {
   constructor(id, name, skin, kind, char) {
     this.id = id; this.name = name || 'Cyber'; this.skin = SKINS[skin] ? skin : 'cyber'; this.kind = kind; // me | remote | bot
-    this.char = kind === 'bot' && BOTS_ATLAS ? 'atlas' : CHARS[char] ? char : 'nexus'; this.hero = makeCharacter(this.char, this.skin); this.hero.attach(scene); { const rg = this.hero.atlasRig; if (rg) { rg.wrap.scale.multiplyScalar(1.18); rg.wrap.position.y *= 1.18; } }   // personagens maiores nas partidas
+    this.char = kind === 'bot' && BOTS_ATLAS ? 'atlas' : CHARS[char] ? char : 'nexus'; this.hero = makeCharacter(this.char, this.skin); this.hero.attach(scene); optimizeLowEndRoot(this.hero.object); if (blobShadowEnabled) ensureBlobShadow(this); { const rg = this.hero.atlasRig; if (rg) { rg.wrap.scale.multiplyScalar(1.18); rg.wrap.position.y *= 1.18; } }   // personagens maiores nas partidas
     this.x = 0; this.y = 5; this.z = 0; this.yaw = 0; this.vx = 0; this.vz = 0; this.vy = 0; this.spd = 0; this.grounded = true; this.inWater = 0;
     this.lvl = 1; this.maxHp = CS.hpAt(this.char, 1); this.hp = this.maxHp; this.energy = 0; this.alive = true; this.kills = 0; this.charges = 3; this.chargeT = 0; this.cd = { punch: 0, laser: 0, super: 0, jump: 0, vel: 0, solar: 0 }; this.solarSequence = null; this.solarVictim = null;
     this.crouch = false; this.dodgeT = 0; this.dodgeCd = 0; this.down = false; this.downT = 0; this.downKind = 'back'; this.gettingUp = false; this.lunge = null;
@@ -135,12 +188,12 @@ class Actor {
   play(name, arg) { const r = this.hero.play(name, arg); this.anim = [name, (this.anim[1] + 1) % 1000]; return r; }
   get pos() { return new THREE.Vector3(this.x, this.y, this.z); }
   chest(out) { const c = this.hero && this.hero.atlasRig && this.hero.atlasRig.ctl; if (c) return c.zoneWorld('chest', out || new THREE.Vector3()); return (out || new THREE.Vector3()).set(this.x, this.y + 1.85, this.z); }
-  dispose() { this.hero.dispose(); if (this.tag) this.tag.remove(); }
+  dispose() { this.hero.dispose(); if (this.tag) this.tag.remove(); if (this._blobShadow) this._blobShadow.removeFromParent(); }
 }
 const actors = new Map(); let me = null;
 const BOTS_ATLAS = false;   // bots voltam a ser aleatórios (Cyber, Nexus e Atlas) — os 3 personagens novos já estão prontos
 const addActor = (id, name, skin, kind, char) => { let a = actors.get(id); if (!a) { a = new Actor(id, name, skin, kind, char); actors.set(id, a); } else if (char && CHARS[char] && a.char !== char && a.kind !== 'me' && !(a.kind === 'bot' && BOTS_ATLAS)) { swapChar(a, char); } return a; };
-function swapChar(a, char) { const vis = a.hero.object.visible; a.hero.dispose(); a.char = char; { const f = a.maxHp ? a.hp / a.maxHp : 1; a.maxHp = CS.hpAt(char, a.lvl || 1); a.hp = Math.round(a.maxHp * f); } a.hero = makeCharacter(char, a.skin); a.hero.attach(scene); a.hero.setVisible(vis); if (!a.alive) a.hero.play('death'); }
+function swapChar(a, char) { const vis = a.hero.object.visible; a.hero.dispose(); a.char = char; { const f = a.maxHp ? a.hp / a.maxHp : 1; a.maxHp = CS.hpAt(char, a.lvl || 1); a.hp = Math.round(a.maxHp * f); } a.hero = makeCharacter(char, a.skin); a.hero.attach(scene); optimizeLowEndRoot(a.hero.object); if (blobShadowEnabled) ensureBlobShadow(a); a.hero.setVisible(vis); if (!a.alive) a.hero.play('death'); }
 const removeActor = id => { const a = actors.get(id); if (a) { a.dispose(); actors.delete(id); } };
 /* grupo do lobby: colegas de grupo são aliados (não causam dano entre si e não entram em "inimigos" / mira) */
 let _team = null, _teamT = -1e9;
@@ -1797,6 +1850,7 @@ function nextSpec() { const al = [...actors.values()].filter(a => a.alive && a !
 
 /* ---------- etiquetas com nome e vida ---------- */
 const tagLayer = $('tags');
+const _tmpVec3 = new THREE.Vector3(), _tmpQuat = new THREE.Quaternion(), _savedCameraPos = new THREE.Vector3();
 function resolveActorBodyContacts(dt) {
   const list=[...actors.values()].filter(a=>a.alive && !a.drop && !a.solarSequence && !a.solarVictim && !a.atlasSequence && !a.atlasVictim && !a.velocityDuel && !a.velocityDuelBy);
   const minDist=.88, slop=.02, touching=resolveActorBodyContacts.touching||(resolveActorBodyContacts.touching=new Set()), now=new Set();
@@ -1820,7 +1874,8 @@ function resolveActorBodyContacts(dt) {
     }
     if(movableA){a.hero.object.position.set(a.x,a.y,a.z);a.hero.object.rotation.y=a.yaw;a.hero.object.updateMatrixWorld(true);}
     if(movableB){b.hero.object.position.set(b.x,b.y,b.z);b.hero.object.rotation.y=b.yaw;b.hero.object.updateMatrixWorld(true);}
-    const pa=new THREE.Vector3(a.x+nx*.34,a.y+1.82,a.z+nz*.34), pb=new THREE.Vector3(b.x-nx*.34,b.y+1.82,b.z-nz*.34);
+    const pa = a._contactTmp || (a._contactTmp = new THREE.Vector3()), pb = b._contactTmp || (b._contactTmp = new THREE.Vector3());
+    pa.set(a.x + nx * .34, a.y + 1.82, a.z + nz * .34); pb.set(b.x - nx * .34, b.y + 1.82, b.z - nz * .34);
     const press=clamp(.06+penetration*.45+Math.max(0,closing)*.012,.05,.3);
     a.hero.setSoftContact(pa,press); b.hero.setSoftContact(pb,press);
   }
@@ -1828,7 +1883,7 @@ function resolveActorBodyContacts(dt) {
 }
 
 function updateTags() {
-  const v = new THREE.Vector3(), W2 = innerWidth / 2, H2 = innerHeight / 2;
+  const v = _tmpVec3, W2 = innerWidth / 2, H2 = innerHeight / 2;
   for (const a of actors.values()) {
     const focusA = G.spec || me; const d = focusA ? Math.hypot(a.x - focusA.x, a.z - focusA.z) : 99; const show = a !== me && a.alive && d < 38 && a.hero.object.visible && (!spaceSt || spaceSt.ids.has(a.id));
     if (!show) { if (a.tag) a.tag.style.display = 'none'; continue; }
@@ -2042,6 +2097,11 @@ function rankExtras(res) {
   if (res.mastery) tags.push('🎖️ Maestria +' + res.mastery.gained + ' (Nv ' + res.mastery.level + ')');
   if (res.mastery && res.mastery.unlocked && res.mastery.unlocked.length) tags.push('🎁 Nível de maestria liberou prêmios!');
   if (res.missionsReady > 0) tags.push('🎯 ' + res.missionsReady + ' missão(ões) para resgatar');
+  try {   // denunciar jogadores reais da partida
+    const others = ((net.last && net.last.players) || []).filter(q => q.id !== net.id.playerId);
+    if (others.length && !document.getElementById('rkRep')) { const bt = document.createElement('button'); bt.id = 'rkRep'; bt.textContent = '🚩 Denunciar jogador'; bt.style.cssText = 'margin-top:4px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:10px;padding:6px 12px;font-weight:800;font-size:12px';
+      bt.onclick = async () => { const m = await import('../../moderation_ui.js'); const pick = others.length === 1 ? others[0] : others[Math.max(0, (parseInt(prompt('Quem denunciar?\\n' + others.map((q, i) => (i + 1) + ' - ' + q.name).join('\\n'), '1'), 10) || 1) - 1)] || others[0]; m.reportDialog(net, { id: pick.id, name: pick.name }); }; box.appendChild(bt); }
+  } catch (e) { }
   if (tags.length) { const t = add('tg', ''); tags.forEach(x => { const i = document.createElement('i'); i.textContent = x; t.appendChild(i); }); }
 }
 async function showResults() {
@@ -2095,7 +2155,7 @@ function updateCamera(dt) {
     if (on !== _cinOn) { _cinOn = on; cinemaMode(on); try { audio.wind(on); } catch (_) { } } }   // HUD esmaece enquanto a câmera assume o especial
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
-  { const sd = U.uSun.value, texel = Q.shadows ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
+  { const sd = U.uSun.value, texel = shadowsOn ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
       fx_ = -sd.x, fy_ = -sd.y, fz_ = -sd.z, upx = -rz * fy_, upy = rz * fx_ - rx * fz_, upz = rx * fy_;                                      // eixo "cima" = direita × frente
     const a = f.x * rx + f.z * rz, b = f.x * upx + f.y * upy + f.z * upz, da = Math.round(a / texel) * texel - a, db = Math.round(b / texel) * texel - b;
     const sx = f.x + rx * da + upx * db, sy = f.y + upy * db, sz = f.z + rz * da + upz * db;
@@ -2124,7 +2184,7 @@ const FLOOR = IS_APK || isTouch ? .7 : .6, SOFT = IS_APK || isTouch ? .85 : .8;
 const LADDER = (() => {
   const L = [], add = (pr, g, se, sh) => { const p = L[L.length - 1]; if (!p || p.pr !== pr || p.g !== g || p.se !== se || p.sh !== sh) L.push({ pr, g, se, sh }); };
   const prs = [basePR, ...[3, 2.5, 2, 1.75, 1.5, 1.25, 1.1, 1, .9, .8, .7, .6].filter(p => p < basePR - .04 && p >= FLOOR - .001)];
-  const hi = prs.filter(p => p >= SOFT - .001), lo = prs.filter(p => p < SOFT - .001), sh = !!Q.shadows, gr = !!Q.grass, pS = hi.length ? hi[hi.length - 1] : prs[0], se2 = sh ? 2 : 1;
+  const hi = prs.filter(p => p >= SOFT - .001), lo = prs.filter(p => p < SOFT - .001), sh = SHADOWS_CAPABLE, gr = !!Q.grass, pS = hi.length ? hi[hi.length - 1] : prs[0], se2 = sh ? 2 : 1;
   hi.forEach(p => add(p, 1, 1, 1));
   if (sh) add(pS, 1, 2, 1);
   if (gr) add(pS, .6, se2, 1);
@@ -2134,21 +2194,11 @@ const LADDER = (() => {
   if (sh) { const f = L[L.length - 1]; add(f.pr, f.g, 3, 1); add(f.pr, f.g, 3, 0); }
   return L;
 })();
-let aqIdx = 0, shadowEvery = 1, shadowCtr = 0, shadowsOn = !!Q.shadows;
+let aqIdx = 0, shadowEvery = 1, shadowCtr = 0;
 function setPR(v) { if (Math.abs(v - curPR) < .01) return; curPR = v; renderer.setPixelRatio(curPR); onResize(); }
-// Auto-FPS em janela de 2 s: ajusta resolução e efeitos secundários sem mexer nos efeitos principais.
-window.FX_SCALE = 1;
-const autoFPS = createAutoFPS({ renderer, maxPixelRatio: basePR, minPixelRatio: .75, onChange: state => {
-  if (Math.abs(curPR - state.pixelRatio) >= .015) { curPR = state.pixelRatio; onResize(); }
-  if (post) post.direct = (qName === 'low' || qName === 'ultra' || state.critical);
-} });
-if (post) post.direct = (qName === 'low' || qName === 'ultra');
-
-const matsDirty = () => scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
 function applyLevel(i) {
   const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1))); if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); shadowEvery = s.se;
-  if (!s.sh && shadowsOn) { shadowsOn = false; renderer.shadowMap.enabled = false; sun.castShadow = false; matsDirty(); }
-  else if (s.sh && !shadowsOn && Q.shadows) { shadowsOn = true; renderer.shadowMap.enabled = true; sun.castShadow = true; matsDirty(); renderer.shadowMap.needsUpdate = true; }
+  setShadowMapMode(!!s.sh && !autoShadowSuppressed);
 }
 function calFinish(t, tier) { CAL.on = false; if (post) { post.baseTier = tier; post.setTier(tier); } try { localStorage.setItem(CALKEY, JSON.stringify({ id: CAL.id, tier, ts: Date.now() })); } catch (_) { } aq.warm = t + 1500; aq.win = t; aq.n = aq.sum = aq.miss = 0; }
 function calFrame(ms, t) {
@@ -2167,6 +2217,25 @@ function calFrame(ms, t) {
   post.setTier(T - 1);
 }
 const aq = { win: 0, n: 0, sum: 0, miss: 0, slow: 0, fast: 0, lastChange: 0, up: false, blocked: -1, blockedUntil: 0, wait: 10000, warm: 0 };
+
+let autoPerfT = 0, autoPerfFrames = 0, autoShadowSuppressed = false, autoShadowHealthy = 0;
+function monitorAutoFps(t) {
+  if (!autoPerfT) { autoPerfT = t; autoPerfFrames = 0; return; }
+  autoPerfFrames++;
+  const elapsed = t - autoPerfT; if (elapsed < PERF_POLICY.sampleMs) return;
+  const measuredFps = autoPerfFrames * 1000 / Math.max(1, elapsed);
+  autoPerfT = t; autoPerfFrames = 0;
+  const belowBudget = measuredFps < PERF_POLICY.lowFps && measuredFps < targetFps() * .82;
+  if (belowBudget) {
+    autoShadowHealthy = 0;
+    if (SHADOWS_CAPABLE && shadowsOn) { autoShadowSuppressed = true; setShadowMapMode(false); }
+  } else if (measuredFps > PERF_POLICY.recoverFps) {
+    autoShadowHealthy++;
+    if (autoShadowSuppressed && autoShadowHealthy >= PERF_POLICY.recoverWindows && SHADOWS_CAPABLE && LADDER[aqIdx] && LADDER[aqIdx].sh) {
+      autoShadowSuppressed = false; setShadowMapMode(true); autoShadowHealthy = 0;
+    }
+  } else autoShadowHealthy = 0;
+}
 function aqFrame(ms, t) {
   if (G.phase === 'loading' || document.hidden) { aq.n = aq.sum = aq.miss = aq.slow = aq.fast = 0; aq.win = t; aq.warm = t + 2500; return; }
   if (CAL.on) { calFrame(ms, t); return; }
@@ -2190,7 +2259,7 @@ function aqFrame(ms, t) {
 }
 if (params.get('debug') && window.__ca) Object.assign(window.__ca, { aq, LADDER, applyLevel, aqFrame, getIdx: () => aqIdx, refresh: () => refreshHz });
 // app em segundo plano: não acumula tempo nem dispara a qualidade automática ao voltar
-document.addEventListener('visibilitychange', () => { last = paceT = performance.now(); dtS = 1 / 60; fpsN = 0; fpsT = 0; aq.warm = last + 2500; });
+document.addEventListener('visibilitychange', () => { last = paceT = performance.now(); dtS = 1 / 60; fpsN = 0; fpsT = 0; autoPerfT = 0; autoPerfFrames = 0; autoShadowHealthy = 0; aq.warm = last + 2500; });
 /* diagnóstico: se algo der erro repetido, aparece uma faixa vermelha com o texto (tire print e mande) em vez de o jogo ficar mudo/parado sem explicação */
 const ERRS = [];
 function reportErr(m) {
@@ -2210,16 +2279,16 @@ function frameInner(t) {
   const cap = SET.fps > 0 ? SET.fps : 0;
   if (cap) { const iv = 1000 / cap, pe = t - paceT; if (pe < iv - 1.5) return; paceT = pe >= iv ? t - (pe % iv) : t; } else paceT = t;
   const el = t - last; last = t; fpsN++; fpsT += el;
-  autoFPS.sample(t, el);
   // suaviza o jitter do relógio do navegador (±1–2 ms) sem esconder travadas reais: dá movimento mais "liso" a 60/120 Hz
   const raw = Math.min(.05, el / 1000); dtS = Math.abs(raw - dtS) < dtS * .4 ? dtS + (raw - dtS) * .3 : raw;
   const dt = dtS * (G.slowUntil > t ? .28 : 1);
   if (fpsT > 1000) { fpsAvg = fpsN * 1000 / fpsT; if (SET.showFps) $('fps').textContent = Math.round(fpsAvg) + ' FPS · ' + qName.toUpperCase() + ' · ' + curPR.toFixed(2) + '× · N' + aqIdx + ' · ' + renderer.info.render.triangles.toLocaleString('pt-BR') + ' tri'; fpsN = 0; fpsT = 0; }
   aqFrame(el, t);
   if (G.phase === 'loading') return;
+  monitorAutoFps(t);
   if (hitstopTimer > 0) {   // tempo congelado: nada de física/animação; mantém o tremor e continua renderizando
-    hitstopTimer -= raw; const bp = camera.position.clone(); camera.position.add(_cH.set((Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .1));
-    if (post) post.render(scene, camera, dtS); else renderer.render(scene, camera); camera.position.copy(bp); return;
+    hitstopTimer -= raw; _savedCameraPos.copy(camera.position); camera.position.add(_cH.set((Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .1));
+    if (post) post.render(scene, camera, dtS); else renderer.render(scene, camera); camera.position.copy(_savedCameraPos); return;
   }
   tick(dt);
   fx.setScale(renderer.domElement.height / 2 / Math.tan(camera.fov * PI / 360));
@@ -2228,12 +2297,12 @@ function frameInner(t) {
   syncPBR(sun, world.time || t / 1000); HERO_CAM.copy(camera.position); phys.update(dt);
   bounce.color.copy(hemi.groundColor).multiplyScalar(1.5); bounce.intensity = .5 * Math.min(1.5, sun.intensity / 2.9);
   bounce.position.copy(sun.position).sub(sun.target.position).multiplyScalar(-1); bounce.position.y = -Math.abs(bounce.position.y) - 30; bounce.position.add(bounce.target.position);
-  let _tq = null; if (G.trem) { const now = performance.now(), T = G.trem; if (now > T.until) G.trem = null; else { const k = Math.min(1, (T.until - now) / 400) * T.a, s = now * .001; _tq = camera.quaternion.clone();   // ruído suave (soma de senos incomensuráveis ≈ Perlin)
+  let _hadTremble = false; if (G.trem) { const now = performance.now(), T = G.trem; if (now > T.until) G.trem = null; else { const k = Math.min(1, (T.until - now) / 400) * T.a, s = now * .001; _tmpQuat.copy(camera.quaternion); _hadTremble = true;   // ruído suave (soma de senos incomensuráveis ≈ Perlin)
     camera.rotateZ(k * .012 * (Math.sin(s * 23) + Math.sin(s * 37.3) * .6)); camera.rotateX(k * .008 * (Math.sin(s * 29.1) + Math.sin(s * 41.7) * .5)); camera.rotateY(k * .008 * (Math.sin(s * 19.7) + Math.sin(s * 33.9) * .5)); } }
   if (post) { post.setGrade(ENV.realmOn ? 'realm' : 'arena'); post.render(scene, camera, dtS); } else renderer.render(scene, camera);
-  if (_tq) camera.quaternion.copy(_tq);
+  if (_hadTremble) camera.quaternion.copy(_tmpQuat);
 }
-let pushList = [], pushCtr = 0;
+let pushList = [], pushCtr = 0, hudFrameCtr = 0;
 const _frus = new THREE.Frustum(), _pvm = new THREE.Matrix4(), _cSph = new THREE.Sphere();
 function tick(dt) {
   // jogador local
@@ -2269,7 +2338,16 @@ function tick(dt) {
       else if (a.atlasSequence) updateAtlasFist(a, dt);
       else if (a.velocityDuel) updateVelocityDuel(a, dt);
       else if (a.solarVictim || a.atlasVictim || a.velocityDuelBy) { /* mantido pelo roteiro solar do atacante */ }
-      else if (a.simulated) { if (a.brain && canFightBots()) a.brain.update(dt); const b = a.brain; stepActor(a, fdt(a, dt), b && canFightBots() ? b.mx : 0, b && canFightBots() ? b.mz : 0, b ? Math.hypot(b.mx, b.mz) : 0, b ? b.jump : false); }
+      else if (a.simulated) {
+        if (a.brain && canFightBots()) {
+          const farAI = a.kind === 'bot' && focus && Math.hypot(a.x - focus.x, a.z - focus.z) > 16;
+          if (farAI) {
+            a._brainAccum = (a._brainAccum || 0) + dt; a._brainFrames = (a._brainFrames || 0) + 1;
+            if (a._brainFrames >= PERF_POLICY.distantBotEvery) { a.brain.update(a._brainAccum); a._brainAccum = 0; a._brainFrames = 0; }
+          } else { a._brainAccum = 0; a._brainFrames = 0; a.brain.update(dt); }
+        }
+        const b = a.brain; stepActor(a, fdt(a, dt), b && canFightBots() ? b.mx : 0, b && canFightBots() ? b.mz : 0, b ? Math.hypot(b.mx, b.mz) : 0, b ? b.jump : false);
+      }
       else interp(a, dt);
     }
     if (a.simulated && a.alive) { // regeneração e cura
@@ -2285,6 +2363,16 @@ function tick(dt) {
     const solarPair = !!solarFocus && ((!!solarFocus.novaSequence && a === solarFocus) || (!!solarFocus.solarSequence && (a === solarFocus || (a === solarFocus.solarSequence.victim && !a.solarHidden))) || (!!solarFocus.atlasSequence && (a === solarFocus || a === solarFocus.atlasSequence.victim)) || (!!solarFocus.velocityDuel && (a === solarFocus || a === solarFocus.velocityDuel.opponent)));
     const vis = solarPair || (d < (TUT ? 62 : 170) && (!spaceSt || spaceSt.ids.has(a.id)) && !a.apart && (a === focus || _frus.intersectsSphere(_cSph))) ;   // tutorial: só desenha quem está perto (partida mais leve)
     a.hero.setVisible(vis); a.hero.cloth = d < 30;
+    if (blobShadowEnabled) {
+      const bs = ensureBlobShadow(a); bs.visible = vis && a.alive && !a.apart;
+      if (bs.visible) {
+        a._shadowTick = (a._shadowTick || 0) + dt;
+        if (a.grounded && !a.drop) a._shadowY = a.y - .075;
+        else if (a._shadowY == null) a._shadowY = envOf(a).groundAt(a.x, a.z, a.y + 2) - .025;
+        bs.position.set(a.x, (a._shadowY ?? a.y - .075) + .015, a.z); // acompanha o personagem em todos os frames
+        if (a._shadowTick >= .1) { a._shadowTick = 0; const h = Math.max(0, a.y - (a._shadowY ?? a.y)); const sc = 1 - Math.min(.32, h * .035); bs.scale.set(sc, sc, 1); }
+      }
+    } else if (a._blobShadow) a._blobShadow.visible = false;
     // LOD do personagem: malha completa só em ultra e a <12 m · padrão: malha média (≈1/3 dos triângulos) · 28–55 m malha leve · >55 m leve, sem sombra e animação a 1/3 da taxa
     const full = qName === 'ultra' || qName === 'ultra4k' || qName === 'max', lod = d < 12 && full ? 0 : d < (a.hero.lod >= 2 ? 25 : 28) ? 1 : d < 55 ? 2 : 3; a.hero.setLOD(lod);   // histerese de 3 m: sem troca de malha/material quando alguém está na fronteira
     a._hdt = (a._hdt || 0) + dt; const every = lod === 3 ? 3 : lod === 2 ? 2 : 1; a._hk = ((a._hk || 0) + 1) % every; const upd = vis && a._hk === 0; const hdt = Math.min(a._hdt, .12); if (upd) a._hdt = 0;
@@ -2307,7 +2395,9 @@ function tick(dt) {
   if (tut) tut.update(dt);
   if (zoneMesh && zoneMesh.visible && G.zone) { const z = G.zone.at(battleSec()); zoneMesh.position.set(z.x, 20, z.z); zoneMesh.scale.set(Math.max(.01, z.r), 1, Math.max(.01, z.r)); }
   const fr = focus && inRealm(focus); world.update(dt, camera.position, fr ? null : focus); if (realm) realm.update(world.time, camera.position); updateEnv(dt, focus);
-  updateCamera(dt); updateTags(); updateHud(dt);
+  updateCamera(dt);
+  hudFrameCtr++;
+  if (hudFrameCtr >= PERF_POLICY.hudEvery) { hudFrameCtr = 0; updateTags(); updateHud(dt * PERF_POLICY.hudEvery); }
   // respiração do jogador (alta, por personagem)
   try { if (audio.ctx && me) { const ex = Math.max(0, Math.min(1, me.spd / 9 + (me.busyMove > 0 ? .45 : 0) + (hpPct(me) < 40 ? .25 : 0))); audio.breathe(dt, me.char, ex, me.alive && G.phase !== 'waiting' && !G.paused); } } catch (_) { }
   // ambiente sonoro
@@ -2317,7 +2407,7 @@ function tick(dt) {
 let worldObjs = [];
 const ENV = { ins: 0, realmOn: false, hemiI: hemi.intensity, sunI: sun.intensity, exp: renderer.toneMappingExposure, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, hemiC: hemi.color.clone(), hemiG: hemi.groundColor.clone(), sunC: sun.color.clone() };
 function setRealm(on) {
-  ENV.realmOn = on; if (on) { realm.build(); applyCinematicToonScene(realm.group); } realm.group.visible = on;
+  ENV.realmOn = on; if (on) { realm.build(); optimizeLowEndRoot(realm.group); applyCinematicToonScene(realm.group); } realm.group.visible = on;
   for (const o of worldObjs) { if (o.isLight || o === sun.target || o === realm.group) continue; if (on) { o.userData.wasVis = o.visible; o.visible = false; } else o.visible = o.userData.wasVis ?? true; }
   if (on && realm.light) { const L = realm.light; hemi.color.set(L.hemiC); hemi.groundColor.set(L.hemiG); hemi.intensity = L.hemiI; sun.color.set(L.sunC); sun.intensity = L.sunI; scene.fog.color.set(L.fogC); scene.fog.near = L.fogN; scene.fog.far = L.fogF; renderer.toneMappingExposure = L.exp; }
   else if (on) { hemi.color.set(0x9a8cff); hemi.groundColor.set(0x1a1030); hemi.intensity = 1.0; sun.color.set(0xb8c4ff); sun.intensity = 1.6; scene.fog.color.set(0x140b2c); scene.fog.near = 70; scene.fog.far = 330; renderer.toneMappingExposure = 1.15; }
@@ -2413,12 +2503,12 @@ async function start() {
   const sp = plazaSpot((Math.random() * 12) | 0); placeAt(me, sp); me.yaw = PI; camS.yaw = PI; camS.mode = SET.cam; camS.dist = camS.mode === 'tps' ? 5.6 : 22; camS.pitch = camS.mode === 'tps' ? .2 : .95;
   if (MODE === 'open') { G.phase = 'open'; $('btns').querySelectorAll('#bAtk,#bLas,#bSup,#bVel,#bKick').forEach(b => b.classList.add('hidden')); $('emotes').classList.add('hidden'); $('players').classList.remove('hidden'); $('enBar').classList.add('hidden'); $('pKills').classList.add('hidden'); $('pAlive').querySelector('small').textContent = 'ONLINE'; chatLine('', net.offline ? 'Sem conexão: mundo aberto local.' : 'Bem-vindo ao mundo aberto! Converse, explore e divirta-se.', true); }
   else if (MODE === 'space') { G.phase = 'train'; G.started = true; $('pAlive').classList.add('hidden'); $('mmWrap').classList.add('hidden');
-    realm.build(); applyCinematicToonScene(realm.group); me.x = realm.spawn[0]; me.z = realm.spawn[1]; me.y = realm.groundAt(me.x, me.z) + .1; me.yaw = PI; camS.yaw = PI; me.energy = 100;
+    realm.build(); optimizeLowEndRoot(realm.group); applyCinematicToonScene(realm.group); me.x = realm.spawn[0]; me.z = realm.spawn[1]; me.y = realm.groundAt(me.x, me.z) + .1; me.yaw = PI; camS.yaw = PI; me.energy = 100;
     const C = realm.islands[0]; for (let i = 0; i < 4; i++) { const b = makeBot(i, null, .3, true), ang = PI * .5 + (i - 1.5) * .45, d = 12 + (i % 2) * 4; b.x = C.x + Math.cos(ang) * d * -1; b.z = C.z - Math.sin(ang) * d; b.y = realm.groundAt(b.x, b.z) + .1; b.drop = 0; b.grounded = true; b.yaw = Math.atan2(me.x - b.x, me.z - b.z); b.brain.home = [b.x, b.z]; b.maxHp = 400 * CS.NORM; b.hp = b.maxHp; }
     $('tTimeL').textContent = 'MODO'; $('tTime').textContent = 'TESTE'; chatLine('', net.offline ? 'Teste de Poderes: 4 bots que não atacam. Energia do super recarrega rápido.' : 'Teste de Poderes ONLINE: treine com amigos! Você tem 4 bots só seus e pode atacar os outros jogadores.', true); banner('TESTE DE PODERES · MUNDO ESPACIAL', 3000); }
   else if (MODE === 'soccer') { G.phase = 'train'; G.started = true; for (const id of ['top', 'mmWrap', 'vitals', 'enBar']) { const e = $(id); e && e.classList.add('hidden'); }
     $('btns').querySelectorAll('#bKick,#bSolar,#bSwap').forEach(b => b.classList.add('hidden'));
-    realm.build(); me.x = realm.spawn[0] + (Math.random() - .5) * 12; me.z = realm.spawn[1] + 16 + (Math.random() - .5) * 6; me.y = .1; me.yaw = 0; camS.yaw = 0; me.energy = 100; camS.dist = camS.mode === 'tps' ? 7.4 : 26; if (camS.mode === 'tps') camS.pitch = .32;
+    realm.build(); optimizeLowEndRoot(realm.group); me.x = realm.spawn[0] + (Math.random() - .5) * 12; me.z = realm.spawn[1] + 16 + (Math.random() - .5) * 6; me.y = .1; me.yaw = 0; camS.yaw = 0; me.energy = 100; camS.dist = camS.mode === 'tps' ? 7.4 : 26; if (camS.mode === 'tps') camS.pitch = .32;
     skillButtons(); for (const [id, ic, tx] of [['bAtk', '⚽', 'CHUTE'], ['bLas', '➜', 'PASSE'], ['bSup', '⤴', 'CRUZAR'], ['bVel', '⚡', 'DRIBLE']]) { const I = $(id + 'I'), T = $(id + 'T'); if (I) { I.innerHTML = ic; I.style.fontSize = '30px'; I.style.fontWeight = 900; } if (T) T.textContent = tx; else { const sp = $(id).querySelector('span'); if (sp) sp.textContent = tx; } }
     const kp = makeKeeper(), sapi = { scene, stadium: realm, audio, banner, fx, actors, touch: isTouch, camera, keysDown: input.keys, me: () => me, setCamYaw: y => { camS.yaw = y; }, camState: camS, doDodge, readMove, shake: k => { G.shake = Math.max(G.shake || 0, k); }, focusCam: () => { if (camS.mode === 'tps') camS.pitch = .32; } };
     sapi.makeFieldBot = makeFieldBot; sapi.removeActor = removeActor; sapi.serverNow = () => net.serverNow(); sapi.myId = () => myId; sapi.isOffline = () => net.offline;

@@ -202,13 +202,13 @@ function makeWings(color) {
 
 /* ===================================================== gerenciador ===================================================== */
 export class Powers {
-  constructor(scene, fx, camera) { this.scene = scene; this.fx = fx; this.cam = camera; this.list = []; this.flashEl = null; this.fxK = 1; this.starLight = null; }
+  constructor(scene, fx, camera) { this.scene = scene; this.fx = fx; this.cam = camera; this.list = []; this.flashEl = null; this.fxK = 1; this.baseFxK = 1; this.starLight = null; }
   /* v203: a luz do Sol fica SEMPRE na cena (intensidade 0). Criar/remover uma PointLight no meio da partida faz o three.js recompilar TODOS os materiais = travada longa no celular. */
   initStarLight(on) { if (!on || this.starLight) return; const l = new THREE.PointLight(0xffa34a, 0, 1, 2); this.scene.add(l); this.starLight = l; }
   /* escala dos efeitos pelo aparelho (0.4–1): quantidade de riscos, poeira, anéis */
-  setFxK(k) { this.fxK = Math.max(.35, Math.min(1, k)); }
+  setFxK(k) { this.baseFxK = Math.max(.35, Math.min(1, k)); this.fxK = this.baseFxK * (typeof window !== 'undefined' ? (window.FX_SCALE ?? 1) : 1); }
   add(e) { this.list.push(e); return e; }
-  update(dt) { for (const e of this.list) { e.t += dt; if (e.update(dt) === false) e.dead = true; } this.list = this.list.filter(e => { if (e.dead) { e.dispose && e.dispose(); return false; } return true; }); }
+  update(dt) { this.fxK = this.baseFxK * (typeof window !== 'undefined' ? (window.FX_SCALE ?? 1) : 1); for (const e of this.list) { e.t += dt; if (e.update(dt) === false) e.dead = true; } this.list = this.list.filter(e => { if (e.dead) { e.dispose && e.dispose(); return false; } return true; }); }
   /* compila de antemão os shaders dos poderes (na tela de carregamento) para a 1ª vez que aparecerem não engasgar */
   prewarm(renderer) {
     const before = new Set(this.scene.children), n0 = this.list.length, far = new THREE.Vector3(0, -900, 0), dir = new THREE.Vector3(0, 0, 1), P = () => far;

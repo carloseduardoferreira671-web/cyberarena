@@ -24,7 +24,7 @@ import { Audio } from './audio.js';
 import { NOPROG, Net, getIdentity, saveIdentity } from './net.js';
 import { initCtl } from './ctledit.js';
 import { initTutMatch } from './tutmatch.js';
-import { detectDevice, clampPreset, capCine } from './perf.js';   // v158: orçamento de desempenho por aparelho
+import { detectDevice, clampPreset, capCine, createAutoFPS } from './perf.js';   // v158: orçamento de desempenho por aparelho
 
 const $ = id => document.getElementById(id);
 const PI = Math.PI, TAU = PI * 2, CW = CWm, WD = CW.W;
@@ -2136,6 +2136,14 @@ const LADDER = (() => {
 })();
 let aqIdx = 0, shadowEvery = 1, shadowCtr = 0, shadowsOn = !!Q.shadows;
 function setPR(v) { if (Math.abs(v - curPR) < .01) return; curPR = v; renderer.setPixelRatio(curPR); onResize(); }
+// Auto-FPS em janela de 2 s: ajusta resolução e efeitos secundários sem mexer nos efeitos principais.
+window.FX_SCALE = 1;
+const autoFPS = createAutoFPS({ renderer, maxPixelRatio: basePR, minPixelRatio: .75, onChange: state => {
+  if (Math.abs(curPR - state.pixelRatio) >= .015) { curPR = state.pixelRatio; onResize(); }
+  if (post) post.direct = (qName === 'low' || qName === 'ultra' || state.critical);
+} });
+if (post) post.direct = (qName === 'low' || qName === 'ultra');
+
 const matsDirty = () => scene.traverse(o => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
 function applyLevel(i) {
   const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1))); if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); shadowEvery = s.se;
@@ -2202,6 +2210,7 @@ function frameInner(t) {
   const cap = SET.fps > 0 ? SET.fps : 0;
   if (cap) { const iv = 1000 / cap, pe = t - paceT; if (pe < iv - 1.5) return; paceT = pe >= iv ? t - (pe % iv) : t; } else paceT = t;
   const el = t - last; last = t; fpsN++; fpsT += el;
+  autoFPS.sample(t, el);
   // suaviza o jitter do relógio do navegador (±1–2 ms) sem esconder travadas reais: dá movimento mais "liso" a 60/120 Hz
   const raw = Math.min(.05, el / 1000); dtS = Math.abs(raw - dtS) < dtS * .4 ? dtS + (raw - dtS) * .3 : raw;
   const dt = dtS * (G.slowUntil > t ? .28 : 1);

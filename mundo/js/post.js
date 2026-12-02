@@ -232,6 +232,15 @@ export class PostFX {
   /** substitui renderer.render(scene, camera) */
   render(scene, camera, dt = 1 / 60) {
     const r = this.r; r.info.reset();
+    // Caminho direto: evita HDR, SSAO e a pirâmide de bloom em aparelhos/modos leves.
+    if (this.direct) {
+      r.setRenderTarget(null);
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.25;
+      r.render(scene, camera);
+      return;
+    }
+    r.toneMappingExposure = 1.05;
     if (!this.hdr || this.tier <= 0 || !this.rt) { r.setRenderTarget(null); r.render(scene, camera); return; }
     this.t += dt;
     // cena em HDR

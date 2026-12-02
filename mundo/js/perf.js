@@ -89,3 +89,34 @@ export function texMaxTier(quality, dev = detectDevice()) {
   if (dev.maxTex < 4096) want = Math.min(want, 1);
   return order[Math.min(want, cap)];
 }
+
+
+/* Monitor adaptativo contínuo: janela móvel de 2 s, sem depender do FPS declarado pela tela. */
+export function createAutoFPS({ renderer, maxPixelRatio = 1, minPixelRatio = .75, onChange = null } = {}) {
+  let start = 0, frames = 0, total = 0, pixelRatio = maxPixelRatio, fxScale = 1, critical = false;
+  return {
+    sample(now, frameMs) {
+      if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return null;
+      if (!start) start = now;
+      frames++; total += frameMs;
+      if (now - start < 2000) return null;
+      const fps = frames * 1000 / total;
+      const oldPR = pixelRatio, oldFX = fxScale, oldCritical = critical;
+      if (fps < 48) {
+        const severity = Math.max(0, Math.min(1, (48 - fps) / 18));
+        pixelRatio = Math.max(minPixelRatio, pixelRatio - Math.max(.025, .10 * severity));
+        fxScale = Math.max(.45, fxScale - Math.max(.035, .18 * severity));
+      } else if (fps > 56) {
+        pixelRatio = Math.min(maxPixelRatio, pixelRatio + .025);
+        fxScale = Math.min(1, fxScale + .04);
+      }
+      critical = fps < 38;
+      if (renderer && Math.abs(pixelRatio - oldPR) >= .015) renderer.setPixelRatio(pixelRatio);
+      if (typeof window !== 'undefined') window.FX_SCALE = fxScale;
+      if (onChange && (oldPR !== pixelRatio || oldFX !== fxScale || oldCritical !== critical)) onChange({ fps, pixelRatio, fxScale, critical });
+      start = now; frames = 0; total = 0;
+      return { fps, pixelRatio, fxScale, critical };
+    },
+    get state() { return { pixelRatio, fxScale, critical }; }
+  };
+}

@@ -24,6 +24,7 @@ export class FX {
     this.dmgLayer = document.getElementById('dmg');
   }
   emit(x, y, z, n, o = {}) {
+    n = Math.max(1, Math.floor(n * (window.FX_SCALE ?? 1)));
     const col = o.color || [1, .8, .4], sp = o.speed ?? 6, up = o.up ?? 2, life = o.life ?? .5, size = o.size ?? .18;
     for (let i = 0; i < n; i++) {
       const k = this.k = (this.k + 1) % this.N, a = Math.random() * TAU, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u), m = sp * (.3 + Math.random() * .7);
@@ -33,6 +34,7 @@ export class FX {
     }
   }
   puff(x, y, z, n, o = {}) {
+    n = Math.max(1, Math.floor(n * (window.FX_SCALE ?? 1)));
     const col = o.color || [.62, .55, .45];
     for (let i = 0; i < n; i++) { const k = this.dk = (this.dk + 1) % this.D, a = Math.random() * TAU, m = (o.speed ?? 2.5) * (.4 + Math.random() * .6);
       this.dp[k * 3] = x + Math.cos(a) * (o.r || .2); this.dp[k * 3 + 1] = y + Math.random() * .2; this.dp[k * 3 + 2] = z + Math.sin(a) * (o.r || .2);

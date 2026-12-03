@@ -24,7 +24,7 @@ import { Audio } from './audio.js';
 import { NOPROG, Net, getIdentity, saveIdentity } from './net.js';
 import { initCtl } from './ctledit.js';
 import { initTutMatch } from './tutmatch.js';
-import { detectDevice, clampPreset, capCine, PERF_POLICY, shouldUseLiteMaterials } from './perf.js';   // orçamento + política adaptativa
+import { detectDevice, clampPreset, capCine, PERF_POLICY, shouldUseLiteMaterials, OPEN_LITE, isOpenLite, clampOpenPreset } from './perf.js';   // orçamento + política adaptativa
 
 const $ = id => document.getElementById(id);
 const PI = Math.PI, TAU = PI * 2, CW = CWm, WD = CW.W;
@@ -62,7 +62,7 @@ const IS_APK = location.hostname === 'appassets.androidplatform.net';
   /* padrões de TODOS (novos e já instalados), aplicados uma única vez: gráficos LEVE (quem escolheu Ultra leve continua) e efeitos cinematográficos no MÁXIMO; depois a escolha de cada um vale */
   if (!localStorage.getItem('cyberarena.defaults.v2')) { if (SET.quality !== 'ultra') SET.quality = 'low'; SET.cine = 'auto'; try { localStorage.setItem('cyberarena.defaults.v2', '1'); saveSet(); } catch (_) { } } }
 globalThis.__GPUCLASS = detectDevice().profile;   // v204: a vegetação (muitos triângulos) usa isso: celular fraco = sem sombra nas árvores e detalhe alto só bem perto
-const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), Q = clampPreset(PRESETS[qName], DEV), ULTRA = qName === 'ultra';
+const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), OPEN_LITE_ON = MODE === 'open' && isOpenLite(qName, DEV), Q = clampOpenPreset(clampPreset(PRESETS[qName], DEV), qName, DEV, MODE), ULTRA = qName === 'ultra';   // v157: OPEN_LITE_ON = Mundo Aberto em perfil leve (única condição das 4 otimizações)
 const LOW_END = shouldUseLiteMaterials(qName, DEV);
 const SHADOWS_CAPABLE = !!Q.shadows && !LOW_END;   // Leve/Ultra Leve e GPUs de entrada usam sombra blob, sem ShadowMap real
 const THEMES = ['classic', 'forest', 'fire']; SET.theme = THEMES.includes(SET.theme) ? SET.theme : 'classic';
@@ -158,7 +158,7 @@ const bounce = new THREE.DirectionalLight(0x5d6b45, .5); scene.add(bounce); scen
 const shake = new CamShake();
 addEventListener('resize', onResize);
 
-const world = new World(renderer, scene, Q, { quality: ULTRA ? 'low' : qBase, ultra: ULTRA, theme: SET.theme, sun, hemi, lowEnd: LOW_END, downgradeMaterial: downgradeStandardMaterial }); world.camFov = camera.fov * PI / 180;
+const world = new World(renderer, scene, Q, { quality: ULTRA ? 'low' : qBase, ultra: ULTRA, theme: SET.theme, sun, hemi, lowEnd: LOW_END, downgradeMaterial: downgradeStandardMaterial, openLite: OPEN_LITE_ON, lite: OPEN_LITE_ON ? OPEN_LITE : null, vegQ: { grass: OPEN_LITE.grass, grassR: OPEN_LITE.grassR, leaves: OPEN_LITE.leaves } }); world.camFov = camera.fov * PI / 180;
 if (params.get('debug')) window.__ca = { renderer, scene, camera, world, THREE };   // ferramenta de diagnóstico (só com ?debug=1)
 const fx = new FX(scene, camera), audio = new Audio(), powers = new Powers(scene, fx, camera);
 const FXK0 = DEV.profile === 'low' ? .45 : DEV.profile === 'mid' ? .7 : DEV.profile === 'high' ? .9 : 1;   // v203: efeitos proporcionais ao aparelho (celular fraco = menos riscos/poeira; PC = tudo)
@@ -2197,7 +2197,7 @@ const LADDER = (() => {
 let aqIdx = 0, shadowEvery = 1, shadowCtr = 0;
 function setPR(v) { if (Math.abs(v - curPR) < .01) return; curPR = v; renderer.setPixelRatio(curPR); onResize(); }
 function applyLevel(i) {
-  const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1))); if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); shadowEvery = s.se;
+  const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1))); if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); if (OPEN_LITE_ON) world.setWindFrozen(i > 0); shadowEvery = s.se;
   setShadowMapMode(!!s.sh && !autoShadowSuppressed);
 }
 function calFinish(t, tier) { CAL.on = false; if (post) { post.baseTier = tier; post.setTier(tier); } try { localStorage.setItem(CALKEY, JSON.stringify({ id: CAL.id, tier, ts: Date.now() })); } catch (_) { } aq.warm = t + 1500; aq.win = t; aq.n = aq.sum = aq.miss = 0; }
@@ -2394,6 +2394,7 @@ function tick(dt) {
   updateItems(dt);
   if (tut) tut.update(dt);
   if (zoneMesh && zoneMesh.visible && G.zone) { const z = G.zone.at(battleSec()); zoneMesh.position.set(z.x, 20, z.z); zoneMesh.scale.set(Math.max(.01, z.r), 1, Math.max(.01, z.r)); }
+  if (OPEN_LITE_ON) { applyOpenFar(); world.liteHold = tourOn || !!spaceSt || ENV.realmOn; world.setAnchors(me, focus); }
   const fr = focus && inRealm(focus); world.update(dt, camera.position, fr ? null : focus); if (realm) realm.update(world.time, camera.position); updateEnv(dt, focus);
   updateCamera(dt);
   hudFrameCtr++;
@@ -2402,6 +2403,19 @@ function tick(dt) {
   try { if (audio.ctx && me) { const ex = Math.max(0, Math.min(1, me.spd / 9 + (me.busyMove > 0 ? .45 : 0) + (hpPct(me) < 40 ? .25 : 0))); audio.breathe(dt, me.char, ex, me.alive && G.phase !== 'waiting' && !G.paused); } } catch (_) { }
   // ambiente sonoro
   if (focus && audio.ctx) { const spatial = inRealm(focus); const ri = spatial ? null : CW.riverInfo(focus.x, focus.z), wd = ri ? Math.max(0, ri.d - ri.hw) : 30; let fd = 99; if (!spatial) for (const f of world.fires || []) fd = Math.min(fd, Math.hypot(f[0] - focus.x, f[2] - focus.z)); audio.ambient(dt, U.uWind.value.z, wd, fd, spatial, spatial ? 0 : CW.forestDensity(focus.x, focus.z)); }
+}
+/* ---- v157 · Mundo Aberto leve: camera.far curto + neblina ----
+   O mapa já cria a neblina (cor do céu); aqui ela só é ENCURTADA (nunca alongada) para terminar antes do corte do far:
+   o horizonte some suave na cor do céu e o corte a 260 m não aparece. O céu em si não é cortado (o shader dele fixa a profundidade no far).
+   No Mundo Cristal usa o far da névoa dele; em tour/teste (cenas cinematográficas) volta ao far original. */
+const FAR_FULL = camera.far;
+function applyOpenLiteView() {
+  scene.fog.near = Math.min(scene.fog.near, OPEN_LITE.fogNear); scene.fog.far = Math.min(scene.fog.far, OPEN_LITE.fogFar);
+  camera.far = OPEN_LITE.far; camera.updateProjectionMatrix();
+}
+function applyOpenFar() {
+  const want = tourOn || spaceSt ? FAR_FULL : ENV.realmOn ? Math.max(OPEN_LITE.far, scene.fog.far + 30) : OPEN_LITE.far;
+  if (Math.abs(camera.far - want) > .5) { camera.far = want; camera.updateProjectionMatrix(); }
 }
 /* ===================================================== ambiente: interior escuro, Mundo Cristal, portal ===================================================== */
 let worldObjs = [];
@@ -2479,7 +2493,7 @@ async function warmTextures(setP) {
 async function start() {
   const setP = (p, t) => { $('loadFill').style.width = Math.round(p * 100) + '%'; if (t) $('loadTip').textContent = t; };
   const preWorld = new Set(scene.children);
-  try { await world.build(setP); Object.assign(ENV, { hemiI: hemi.intensity, sunI: sun.intensity, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, hemiC: hemi.color.clone(), hemiG: hemi.groundColor.clone(), sunC: sun.color.clone() }); applyCinematicToonScene(scene); } catch (e) { console.error(e); $('loadTip').textContent = 'Erro ao montar o mundo: ' + e.message; return; }
+  try { await world.build(setP); if (OPEN_LITE_ON) applyOpenLiteView(); Object.assign(ENV, { hemiI: hemi.intensity, sunI: sun.intensity, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, hemiC: hemi.color.clone(), hemiG: hemi.groundColor.clone(), sunC: sun.color.clone() }); applyCinematicToonScene(scene); } catch (e) { console.error(e); $('loadTip').textContent = 'Erro ao montar o mundo: ' + e.message; return; }
   try { if (!(await ensurePacks([...new Set(['cyber', ident.char].filter(Boolean))]))) { exitToLobby(); return; } } catch (e) { console.warn('pacotes', e); }
   setP(.95, 'Carregando os personagens…'); try { await loadClassic(); } catch (e) { console.warn('Cyber indisponível', e); } try { await loadAtlasGLB(); } catch (e) { console.warn('Personagens indisponíveis', e); }
   try { // pré-compila os shaders (evita travadinha na primeira vez que um poder/efeito aparece)

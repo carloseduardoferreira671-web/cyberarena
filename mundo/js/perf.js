@@ -94,6 +94,24 @@ export function clampPreset(Q, dev = detectDevice(), w = innerWidth, h = innerHe
   return o;
 }
 
+/* ---------- Mundo Aberto · modo leve (v157) ----------
+   Só vale no MODE === 'open' e só nos perfis leves: aparelho de entrada (dev.profile === 'low') ou preset Leve/Ultra leve.
+   Alto (medium), Supremo (high) e Máximo (max) em aparelho que não é 'low' NÃO passam por nada disto. O Modo Treino também não. */
+export const OPEN_LITE = Object.freeze({
+  grass: 600, grassR: 10, leaves: 20,        // vegetação: teto de lâminas, raio ao redor do jogador e folhas
+  far: 260, fogNear: 70, fogFar: 245,        // camera.far + neblina (a névoa termina antes do corte, então o corte some)
+  propDist: 90, propEvery: 15,               // props pequenos: somem além de 90 m da câmera; verificação a cada 15 quadros
+  collideDist: 40,                           // colisão de cenário só perto do jogador
+});
+export function isOpenLite(quality, dev = detectDevice()) {
+  return dev.profile === 'low' || quality === 'low' || quality === 'ultra';
+}
+/* teto de vegetação do Mundo Aberto nos perfis leves (devolve o mesmo objeto se não se aplica) */
+export function clampOpenPreset(Q, quality, dev = detectDevice(), mode = '') {
+  if (mode !== 'open' || !isOpenLite(quality, dev)) return Q;
+  return { ...Q, grass: Math.min(Q.grass, OPEN_LITE.grass), grassR: Math.min(Q.grassR, OPEN_LITE.grassR), leaves: Math.min(Q.leaves, OPEN_LITE.leaves) };
+}
+
 /* teto do pós-processamento no modo automático (quem escolheu um nível manualmente nas Configurações não é afetado) */
 export function capCine(tier, dev = detectDevice()) { return Math.min(tier, dev.limits.cine); }
 

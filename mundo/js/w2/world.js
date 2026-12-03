@@ -538,7 +538,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   const crackM = tex.crack && tex.crack.map ? patchMat(tex.crack, 0xe6e0d6) : null, mosM = tex.mosaic && tex.mosaic.map ? patchMat(tex.mosaic, 0xe8e0d4) : null;
 
   /* ---------- v143 · montanhas distantes (a foto da cordilheira em 8 painéis com bordas suaves ao redor do mundo) ---------- */
-  if (tex.mount && tex.mount.map && !FIRE) {
+  if (tex.mount && tex.mount.map && !FIRE && !ext.lite) {   // modo leve: sem painéis de montanha (ficariam além do camera.far de 260 m)
     const mm = new THREE.MeshBasicMaterial({ map: tex.mount.map, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, color: FOREST ? 0xa8c8b8 : 0xc4d4e6 });
     const ring = new THREE.Group(); ring.name = 'montanhas-distantes';
     for (let k = 0; k < 12; k++) {
@@ -675,7 +675,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
 
   /* ---------- vegetação (árvores, arbustos, grama, flores, plantações, pedras, folhas caindo) ---------- */
   prog(0.6, 'Plantando a floresta');
-  const veg = await buildVegetation({ THREE, scene, CW, S, U, phys, heightAt, hFast, tex, Q, DOM, TH: THEME, ultra, heightTex, maskTex, uDomain, WATER_Y, inPlatform, prog, yieldUI });
+  const veg = await buildVegetation({ THREE, scene, CW, S, U, phys, heightAt, hFast, tex, Q, DOM, TH: THEME, ultra, lite: ext.lite, heightTex, maskTex, uDomain, WATER_Y, inPlatform, prog, yieldUI });
 
   /* bordas do mapa */
   for (const [x, z, hx, hz] of [[bounds.minX - 1, 0, 1, 400], [bounds.maxX + 1, 0, 1, 400], [0, bounds.minZ - 1, 400, 1], [0, bounds.maxZ + 1, 400, 1]]) phys.add({ type: 'box', x, z, hx, hz, rot: 0, y0: -50, y1: 200 });
@@ -808,6 +808,10 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     ripple(x, z, k = 0.4) { ripples[rippleI].set(x, z, U.uTime.value, k); rippleI = (rippleI + 1) % 8; },
     dust(x, y, z, k = 1) { const n = Math.round(4 + 8 * k); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, s = (0.4 + Math.random()) * k; emit(x, y + 0.05, z, Math.cos(a) * s, 0.3 + Math.random() * 0.8, Math.sin(a) * s, 0.7 + Math.random() * 0.5, 0.25 + Math.random() * 0.3 * k, 0.62, 0.55, 0.45, 0.45, -0.3); } },
     leafBurst(x, y, z, n = 8) { veg.burst(x, y, z, n); },
+    /* v157 · Mundo Aberto leve (só chamados quando ext.lite está ligado) */
+    cullProps(cam) { veg.cullProps && veg.cullProps(cam); },
+    setGrassWind(on) { veg.setGrassWind && veg.setGrassWind(on); },
+    setGrassScale(k) { veg.setGrassScale && veg.setGrassScale(k); },
     update(dt, time, camera) {
       U.uTime.value = time; dropUpdate(dt);
       /* vento com rajadas que mudam devagar */

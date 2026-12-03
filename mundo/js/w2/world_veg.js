@@ -128,10 +128,39 @@ export async function buildVegetation(ctx) {
   for (const f of CW.LAYOUT.fields) { const r = CW.mulberry32(f.x0 * 31 + f.z0); for (let z = f.z0 * S + 0.6; z < f.z1 * S - 0.3; z += 0.95) for (let x = f.x0 * S + 0.4; x < f.x1 * S - 0.3; x += 0.7) { const jx = x + (r() - 0.5) * 0.2, jz = z + (r() - 0.5) * 0.2; wheat.push({ x: jx, y: heightAt(jx, jz) - 0.05, z: jz, s: 0.9 + r() * 0.3, ry: r() * 6.28 }); } }
 
   /* ---------- instâncias em blocos (para descartar o que está fora da câmera) com 2 níveis de detalhe ---------- */
+  /* v157 · props pequenos (pedras, arbustos, flores, trigo, tocos): só no modo leve. A cada chamada de cullProps, as instâncias a mais de
+     LT.propDist da câmera saem do desenho (compactação das matrizes + mesh.count); objetos grandes (raio > 3 m) nunca são ocultados. */
+  const PROPS = [];
+  function registerProp(m) {
+    if (!LT || !m || !m.isInstancedMesh) return m;
+    const n = m.count, mats = m.instanceMatrix.array, geoR = (m.geometry.boundingSphere || (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere)).radius, rad = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const o = i * 16, a = Math.hypot(mats[o], mats[o + 1], mats[o + 2]), b = Math.hypot(mats[o + 4], mats[o + 5], mats[o + 6]), c = Math.hypot(mats[o + 8], mats[o + 9], mats[o + 10]); rad[i] = geoR * Math.max(a, b, c); }
+    const at = [m.instanceMatrix, ...(m.instanceColor ? [m.instanceColor] : []), ...Object.values(m.geometry.attributes).filter(a => a.isInstancedBufferAttribute)];
+    if (!m.boundingSphere) m.computeBoundingSphere();      // esfera de TODAS as instâncias, fixada antes de compactar (continua valendo como limite)
+    PROPS.push({ m, n, big: rad.some(r => r > 3), mats: mats.slice(), rad, idx: new Uint32Array(n), sig: -1, attrs: at.map(a => ({ a, src: a.array.slice(), sz: a.itemSize })) });
+    return m;
+  }
+  function cullProps(cam) {
+    if (!PROPS.length) return;
+    const H = LT.propDist;
+    for (const p of PROPS) {
+      if (!cam) { if (p.sig !== -1) { for (const t of p.attrs) { t.a.array.set(t.src); t.a.needsUpdate = true; } p.m.count = p.n; p.sig = -1; } continue; }
+      const bs = p.m.boundingSphere, d = Math.hypot(bs.center.x - cam.x, bs.center.y - cam.y, bs.center.z - cam.z) - bs.radius;
+      if (!p.big && d > H + 3) { if (p.sig !== -2) { p.m.count = 0; p.sig = -2; } continue; }   // bloco inteiro além do limite: nem testa instância por instância
+      const mt = p.mats, rd = p.rad, idx = p.idx; let j = 0, sig = 7;
+      for (let i = 0; i < p.n; i++) {
+        const o = i * 16, dx = mt[o + 12] - cam.x, dy = mt[o + 13] - cam.y, dz = mt[o + 14] - cam.z, r = rd[i], lim = H + r;
+        if (r > 3 || dx * dx + dy * dy + dz * dz <= lim * lim) { idx[j++] = i; sig = (sig * 31 + i) | 0; }
+      }
+      sig = (sig * 31 + j) | 0; if (sig === p.sig) continue; p.sig = sig;
+      for (const t of p.attrs) { const sz = t.sz, dst = t.a.array, src = t.src; for (let k = 0; k < j; k++) { const so = idx[k] * sz, d0 = k * sz; for (let c = 0; c < sz; c++) dst[d0 + c] = src[so + c]; } t.a.needsUpdate = true; }
+      p.m.count = j;
+    }
+  }
   const CH = 72, lodGroups = [];
   if (globalThis.__DBGLOD !== undefined) globalThis.__lod = lodGroups;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
-  function instanced(items, geoHi, geoLo, mat, { shadow = true, color = false, lodDist = 70, ch = CH, band = null } = {}) {
+  function instanced(items, geoHi, geoLo, mat, { shadow = true, color = false, lodDist = 70, ch = CH, band = null, prop = false } = {}) {
     { const gc = globalThis.__GPUCLASS; if (gc === 'low') { shadow = false; lodDist *= .55; } else if (gc === 'mid') { lodDist *= .75; if (items.length > 40) shadow = false; } }   // v204: sombra das árvores é o que mais pesa no celular fraco
     const callNo = globalThis.__DBGLOD !== undefined ? (globalThis.__icall = (globalThis.__icall || 0) + 1) : 0;
     const buckets = new Map();
@@ -140,6 +169,7 @@ export async function buildVegetation(ctx) {
       const m = new THREE.InstancedMesh(geoHi, mat, list.length); m.castShadow = shadow; m.receiveShadow = true;
       list.forEach((it, i) => { _e.set(0, it.ry || 0, 0); _q.setFromEuler(_e); _p.set(it.x, it.y, it.z); _s.set(it.s, it.s * (it.sy || 1), it.s); _m.compose(_p, _q, _s); m.setMatrixAt(i, _m); if (color) m.setColorAt(i, new THREE.Color(...it.col)); });
       m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); scene.add(m);
+      if (prop) registerProp(m);
       m.userData.callId = callNo;
       if (band) { let cx = 0, cz = 0; for (const it of list) { cx += it.x; cz += it.z; } cx /= list.length; cz /= list.length; let rr = 0; for (const it of list) rr = Math.max(rr, Math.hypot(it.x - cx, it.z - cz)); m.visible = band[0] === 0; lodGroups.push({ m, band, c: { x: cx, z: cz }, rr }); }
       else if (geoLo) lodGroups.push({ m, hi: geoHi, lo: geoLo, c: m.boundingSphere.center.clone(), d: lodDist + m.boundingSphere.radius });
@@ -283,20 +313,21 @@ export async function buildVegetation(ctx) {
       g.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 1));
       const m = new THREE.InstancedMesh(g, spriteMat, list.length), pb = new THREE.InstancedMesh(blobGeo, blobMat, list.length);
       list.forEach((it, i) => { _e.set(0, it.ry || 0, 0); _q.setFromEuler(_e); _p.set(it.x, it.y, it.z); _s.set(it.s, it.s * 0.9, it.s); _m.compose(_p, _q, _s); m.setMatrixAt(i, _m); pb.setMatrixAt(i, _m); });
-      m.castShadow = false; m.receiveShadow = false; m.computeBoundingSphere(); scene.add(m);
-      if (Q >= 1) { pb.castShadow = true; pb.receiveShadow = false; pb.computeBoundingSphere(); scene.add(pb); }
+      m.castShadow = false; m.receiveShadow = false; m.computeBoundingSphere(); scene.add(m); registerProp(m);
+      if (Q >= 1) { pb.castShadow = true; pb.receiveShadow = false; pb.computeBoundingSphere(); scene.add(pb); registerProp(pb); }
     }
     ctx.decoBushes = deco.length;
-  } else instanced(bushes, bushGeo(), null, bushMat, { shadow: Q >= 1 });
-  { const rg = [rockGeo(1), rockGeo(7), rockGeo(13)]; rg.forEach((g, i) => instanced(rocks.filter((_, k) => k % 3 === i), g, null, rockMat)); }
-  instanced(flowers, flowerGeo(), null, flowerMat, { shadow: false, color: true });
+  } else instanced(bushes, bushGeo(), null, bushMat, { shadow: Q >= 1, prop: true });
+  { const rg = [rockGeo(1), rockGeo(7), rockGeo(13)]; rg.forEach((g, i) => instanced(rocks.filter((_, k) => k % 3 === i), g, null, rockMat, { prop: true })); }
+  instanced(flowers, flowerGeo(), null, flowerMat, { shadow: false, color: true, prop: true });
   KIND = 'wheat';
-  instanced(wheat, wheatGeo(), null, wheatMat, { shadow: false });
+  instanced(wheat, wheatGeo(), null, wheatMat, { shadow: false, prop: true });
   KIND = '';
   await yieldUI();
 
   /* ---------- grama na GPU: lâminas que acompanham o jogador, dobram com vento e com quem passa ---------- */
-  const GR = [15, 20, 26][Q], GN = [9000, 20000, 36000][Q];
+  const LT = ctx.lite || null;   // v157: Mundo Aberto em perfil leve (opt-in; null = comportamento de sempre)
+  const GR0 = [15, 20, 26][Q], GN0 = [9000, 20000, 36000][Q], GR = LT ? Math.min(GR0, LT.grassR) : GR0, GN = LT ? Math.min(GN0, LT.grass) : GN0;
   {
     const blade = new THREE.PlaneGeometry(0.09, 1, 1, 4); blade.translate(0, 0.5, 0);
     const p = blade.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setX(i, p.getX(i) * (1 - y * 0.85)); }
@@ -306,9 +337,9 @@ export async function buildVegetation(ctx) {
     g.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3)); g.instanceCount = GN;
     const mat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR } }]),
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
       vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
-        attribute vec3 aOff; uniform vec2 uFocus; uniform float uR; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
+        attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
         varying vec3 vC; varying float vT; varying float vL;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
@@ -322,7 +353,7 @@ export async function buildVegetation(ctx) {
           vec3 w = base + local + vec3(0., t * hgt, 0.);
           vec2 lean = vec2(cos(ang * 1.3), sin(ang * 1.3)) * .18 * t * t * hgt;
           w.xz += lean;
-          w += windDisp(base + vec3(r * 43., 0., r * 19.), t * hgt, 1.5, 0.) * 2.3 + windDisp(base * 2.3, t * hgt, .9, .22) * .45;
+          w += (windDisp(base + vec3(r * 43., 0., r * 19.), t * hgt, 1.5, 0.) * 2.3 + windDisp(base * 2.3, t * hgt, .9, .22) * .45) * uWK;
           w += interDisp(w, t * hgt, 1.9);
           float n = vnoise(wp * .08) * .6 + vnoise(wp * .5) * .4;
           ${FIRE ? 'vec3 c0 = mix(vec3(.07,.045,.02), vec3(.1,.06,.03), n), c1 = mix(vec3(.28,.17,.06), vec3(.36,.24,.09), n);' : FOREST ? 'vec3 c0 = mix(vec3(.025,.09,.02), vec3(.05,.13,.03), n), c1 = mix(vec3(.09,.24,.05), vec3(.16,.3,.07), n);' : 'vec3 c0 = mix(vec3(.05,.12,.025), vec3(.09,.18,.035), n), c1 = mix(vec3(.16,.3,.06), vec3(.27,.34,.08), n);'}
@@ -340,12 +371,13 @@ export async function buildVegetation(ctx) {
     });
     Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
     const grass = new THREE.Mesh(g, mat); grass.frustumCulled = false; scene.add(grass);
-    ctx.grass = { mat };
+    ctx.grass = { mat, geo: g, base: GN };
   }
 
   /* ---------- v143 · flores 3D na GPU: haste + pétalas (não é imagem no chão), balançam com o vento e dobram quando alguém passa ---------- */
   {
-    const GRF = [15, 20, 26][Q], FN = [2600, 6000, 10500][Q], pos = [], part = [], idx = [];
+    const GRF0 = [15, 20, 26][Q], FN0 = [2600, 6000, 10500][Q], GRF = LT ? Math.min(GRF0, LT.grassR) : GRF0, FN = LT ? Math.max(1, Math.round(FN0 * (GRF / GRF0) ** 2)) : FN0, pos = [], part = [], idx = [];   // leve: mesmo raio da grama, mesma densidade
+    
     const addV = (x, y, z, pt) => { pos.push(x, y, z); part.push(pt); return pos.length / 3 - 1; };
     for (let k = 0; k < 4; k++) { const y0 = k / 4, y1 = (k + 1) / 4, w0 = 0.014 * (1 - y0 * 0.4), w1 = 0.014 * (1 - y1 * 0.4); const a = addV(-w0, y0, 0, 0), b = addV(w0, y0, 0, 0), c = addV(-w1, y1, 0, 0), d = addV(w1, y1, 0, 0); idx.push(a, b, c, b, d, c); }
     const cH = addV(0, 1.0, 0, 2), PET = 7;
@@ -359,9 +391,9 @@ export async function buildVegetation(ctx) {
     fg.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3)); fg.instanceCount = FN;
     const fmat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GRF } }]),
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GRF }, uWK: { value: 1 } }]),
       vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
-        attribute vec3 aOff; attribute float aPart; uniform vec2 uFocus; uniform float uR; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
+        attribute vec3 aOff; attribute float aPart; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
         varying vec3 vC; varying float vL;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
@@ -374,7 +406,7 @@ export async function buildVegetation(ctx) {
           vec3 base = vec3(wp.x, gh - .03, wp.y);
           vec3 w = base + lp + vec3(0., t * hgt, 0.);
           vec2 lean = vec2(cos(ang * 1.7), sin(ang * 1.7)) * .12 * tt * tt * hgt; w.xz += lean;
-          w += windDisp(base + vec3(r * 31., 0., r * 11.), tt * hgt, 1.6, 0.) * 2.0 + windDisp(base * 2.1, tt * hgt, .9, .2) * .4;
+          w += (windDisp(base + vec3(r * 31., 0., r * 11.), tt * hgt, 1.6, 0.) * 2.0 + windDisp(base * 2.1, tt * hgt, .9, .2) * .4) * uWK;
           w += interDisp(w, tt * hgt, 1.8);
           float pick = fract(r * 13.7); vec3 pc = pick < .2 ? vec3(.9,.62,.03) : pick < .38 ? vec3(.9,.25,.02) : pick < .6 ? vec3(.85,.82,.75) : pick < .78 ? vec3(.8,.2,.35) : pick < .92 ? vec3(.35,.15,.8) : vec3(.7,.04,.06);
           vec3 stem = mix(vec3(.05,.14,.03), vec3(.11,.24,.05), tt);
@@ -391,7 +423,7 @@ export async function buildVegetation(ctx) {
         }`
     });
     Object.assign(fmat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
-    const fl = new THREE.Mesh(fg, fmat); fl.frustumCulled = false; scene.add(fl); ctx.flowersGPU = { mat: fmat };
+    const fl = new THREE.Mesh(fg, fmat); fl.frustumCulled = false; scene.add(fl); ctx.flowersGPU = { mat: fmat, geo: fg, base: FN };
   }
 
   /* ---------- v143 · toras caídas e tocos (casca + corte do tronco reais) com física ---------- */
@@ -419,13 +451,13 @@ export async function buildVegetation(ctx) {
         ea.set(0, S1.ry, 0); qa.setFromEuler(ea); pa.set(S1.x, S1.y + S1.h / 2 - 0.05, S1.z); sa.set(S1.r, S1.h, S1.r); ma.compose(pa, qa, sa); im.setMatrixAt(a++, ma);
         ea.set(-Math.PI / 2, S1.ry, 0); qa.setFromEuler(ea); pa.set(S1.x, S1.y + S1.h - 0.04, S1.z); sa.set(S1.r, S1.r, S1.r); ma.compose(pa, qa, sa); ic.setMatrixAt(c++, ma);
       }
-      for (const m of [im, ic]) { m.castShadow = globalThis.__GPUCLASS !== 'low'; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
+      for (const m of [im, ic]) { m.castShadow = globalThis.__GPUCLASS !== 'low'; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); registerProp(m); }
     }
     ctx.logs = { logs: logs.length, stumps: stumps.length };
   }
 
   /* ---------- folhas caindo e voando com o vento (folhas 3D curvadas, não PNG) ---------- */
-  const LN = ULTRA ? 30 : [80, 160, 260][Q];
+  const LN = LT ? Math.min(LT.leaves, ULTRA ? 30 : [80, 160, 260][Q]) : ULTRA ? 30 : [80, 160, 260][Q];
   const leafGeo = (() => { const g = new THREE.BufferGeometry(); const v = [0, 0, 0, 0.05, 0.015, 0.06, 0, 0.0, 0.14, -0.05, 0.015, 0.06, 0, 0.012, 0.07]; g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex([0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]); g.computeVertexNormals(); g.scale(1.4, 1.4, 1.4); return g; })();
   const leafMesh = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.8 }), LN); leafMesh.frustumCulled = false; leafMesh.castShadow = false; scene.add(leafMesh);
   const leaves = Array.from({ length: LN }, (_, i) => ({ p: new THREE.Vector3(0, -999, 0), v: new THREE.Vector3(), rot: new THREE.Euler(), spin: new THREE.Vector3(), life: -Math.random() * 6, ground: 0, rest: 0 }));
@@ -441,6 +473,9 @@ export async function buildVegetation(ctx) {
   const veg = {
     trees, canopies, bushes,
     nearBush(x, z) { let b = 1e9; for (const o of bushes) { const d = (o.x - x) ** 2 + (o.z - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); },
+    cullProps,
+    setGrassWind(on) { for (const o of [ctx.grass, ctx.flowersGPU]) if (o && o.mat.uniforms.uWK) o.mat.uniforms.uWK.value = on ? 1 : 0; },   // Auto-FPS: só a grama/flores param de balançar (árvores continuam)
+    setGrassScale(k) { for (const o of [ctx.grass, ctx.flowersGPU]) if (o) o.geo.instanceCount = Math.max(0, Math.floor(o.base * k)); },
     burst(x, y, z, n = 8) { let k = 0; for (const l of leaves) { if (k >= n) break; if (l.life <= 0 || l.rest > 0) { spawnLeaf(l, x + (Math.random() - 0.5), y + Math.random(), z + (Math.random() - 0.5), true); k++; } } },
     update(dt, time, fx, fz, camera, wind) {
       ctx.grass.mat.uniforms.uFocus.value.set(fx, fz);

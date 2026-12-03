@@ -16,10 +16,15 @@ const TIERS = [
   { id: 'diamante', n: 'Diamante', c: '#4db8ff', min: 1400 }, { id: 'mestre', n: 'Mestre', c: '#c06bff', min: 2000 },
   { id: 'lenda', n: 'Cyber Lenda', c: '#ff5a7a', min: 2800 },
 ];
+export const RTIERS = [
+  { id: 'bronze', n: 'Bronze', c: '#cd7f32', min: 0 }, { id: 'prata', n: 'Prata', c: '#c7d0dc', min: 300 }, { id: 'ouro', n: 'Ouro', c: '#ffd34d', min: 700 },
+  { id: 'platina', n: 'Platina', c: '#52e0d0', min: 1200 }, { id: 'diamante', n: 'Diamante', c: '#4db8ff', min: 1800 }, { id: 'mestre', n: 'Mestre', c: '#c06bff', min: 2500 }, { id: 'lenda', n: 'Cyber Lenda', c: '#ff5a7a', min: 3300 },
+];
+export const RANKED_UNLOCK = 300;   // troféus na Batalha para liberar a fila ranqueada
 export const SOBERANO = { id: 'soberano', n: 'Cyber Soberano', c: '#ff2bd6', min: 2800 };   // top 100 da região (como o Grandmaster do Free Fire)
-export function tierOf(t, regionPos = null) {
-  let i = 0; TIERS.forEach((r, k) => { if (t >= r.min) i = k; });
-  const T = TIERS[i], nx = TIERS[i + 1], span = nx ? nx.min - T.min : 400;
+export function tierOf(t, regionPos = null, tbl = TIERS) {
+  let i = 0; tbl.forEach((r, k) => { if (t >= r.min) i = k; });
+  const T = tbl[i], nx = tbl[i + 1], span = nx ? nx.min - T.min : 400;
   const div = nx ? 3 - Math.min(2, Math.floor((t - T.min) / span * 3)) : 1;   // 3 = III (mais baixo) … 1 = I
   const sob = i === 6 && regionPos && regionPos <= 100;
   const base = sob ? SOBERANO : T;
@@ -32,6 +37,8 @@ export function seasonInfo(now = Date.now()) {
   const start = SEASON_EPOCH + (n - 1) * SEASON_MS;
   return { n, start, end: start + SEASON_MS, left: Math.max(0, start + SEASON_MS - now) };
 }
+export const rtierOf = (rp, regionPos = null) => tierOf(rp, regionPos, RTIERS);
+export const rSoftReset = r => (r <= 700 ? r : 700 + Math.floor((r - 700) * 0.4));
 export const softReset = t => (t <= 500 ? t : 500 + Math.floor((t - 500) * 0.4));   // acima de 500 perde 60% do excedente (queda de várias divisões)
 
 /* ---------- recompensas ---------- */
@@ -63,6 +70,23 @@ function tierRewards(tier, S) {
   if (tier >= 2) out.push(COSM('title', `s${S}_${T.id}`, `${T.n} · T${S}`, T.c, rar, S));
   if (tier >= 3) out.push(COSM('frame', `s${S}_${T.id}`, `Moldura ${T.n} T${S}`, T.c, rar, S));
   if (tier >= 5) out.push(COSM('banner', `s${S}_${T.id}`, `Banner ${T.n} T${S}`, `linear-gradient(120deg,#0b0f1c,${T.c})`, rar, S));
+  return out;
+}
+function rankedTierRewards(tier, S) {
+  const T = RTIERS[Math.min(tier, 6)], out = [], rar = ['comum', 'comum', 'raro', 'raro', 'epico', 'epico', 'lendario'][Math.min(tier, 6)];
+  out.push(ITEM('mastery_token', 2 + tier)); if (tier >= 1) out.push(ITEM('xp_boost', tier)); if (tier >= 2) out.push(ITEM('shield', tier - 1));
+  if (tier >= 2) out.push(COSM('title', `r${S}_${T.id}`, `Ranqueada ${T.n} · T${S}`, T.c, rar, S));
+  if (tier >= 3) out.push(COSM('frame', `r${S}_${T.id}`, `Moldura Ranqueada ${T.n} T${S}`, `conic-gradient(${T.c},#fff,${T.c})`, rar, S));
+  if (tier >= 5) out.push(COSM('banner', `r${S}_${T.id}`, `Banner Ranqueada ${T.n} T${S}`, `linear-gradient(120deg,#0b0f1c,${T.c})`, rar, S));
+  return out;
+}
+function rankedPositionRewards(gpos, rpos, S) {
+  const out = [];
+  if (gpos && gpos <= 1000) out.push(COSM('title', `r${S}_top1000`, `Top 1000 Ranqueado · T${S}`, '#ffd34d', 'epico', S));
+  if (rpos && rpos <= 100) out.push(COSM('frame', `r${S}_top100`, `Soberano Ranqueado T${S}`, 'conic-gradient(#ff2bd6,#ffd34d,#38f2ff,#ff2bd6)', 'lendario', S), ITEM('mastery_token', 6));
+  if (rpos && rpos <= 10) out.push(COSM('banner', `r${S}_top10`, `Elite Ranqueada T${S}`, 'linear-gradient(120deg,#ff2bd6,#ffd34d)', 'lendario', S));
+  if (gpos && gpos <= 3) out.push(COSM('title', `r${S}_top3`, `Pódio Ranqueado T${S}`, '#ff2bd6', 'lendario', S));
+  if (gpos === 1) out.push(COSM('color', `r${S}_campeao`, `Nome Campeão Ranqueado T${S}`, '#ffd34d', 'lendario', S));
   return out;
 }
 function positionRewards(gpos, rpos, S) {
@@ -120,7 +144,7 @@ const seeded = (seed, n) => { let s = seed >>> 0 || 1; const a = Array.from({ le
 const dayNo = t => Math.floor(t / DAY), weekNo = t => Math.floor((t - 4 * DAY) / (7 * DAY));   // semana começa na segunda (UTC)
 
 /* ======================================================================= */
-export function createRanking({ players, markDirty, rankOf, levelOf, now = () => Date.now() }) {
+export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive = () => false, now = () => Date.now() }) {
   const cache = new Map();   // board key -> { at, list }
   const sidMap = new Map();  // id curto -> perfil
   const sid = p => String(p.id).slice(0, 8);
@@ -131,7 +155,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
     p.region = p.region || ''; p.ct = p.ct || { cyber: 0, nexus: 0, atlas: 0 }; p.hist = p.hist || []; p.mas = p.mas || {}; p.cos = p.cos || []; p.eq = p.eq || {}; p.items = p.items || {};
     p.act = p.act || { xp: 0, tp: 0, shield: false }; p.streak = p.streak || 0; p.best_streak = p.best_streak || 0; p.peak_all = Math.max(p.peak_all || 0, p.trophies || 0); p.road = p.road || {}; p.mail = p.mail || []; p.slog = p.slog || [];
     p.season = p.season || seasonInfo(now()).n; p.peak_s = Math.max(p.peak_s || 0, p.trophies || 0); p.mis = p.mis || { d: 0, w: 0, s: 0, D: fresh(), W: fresh(), S: fresh(), claimed: {}, rr: {} };
-    p.rank_chg = p.rank_chg || 0; Object.defineProperty(p, '_rk', { value: true, enumerable: false }); return p;
+    p.rk = p.rk || { rp: 0, peak: 0, w: 0, m: 0, t3: 0, st: 0 }; p.rank_chg = p.rank_chg || 0; Object.defineProperty(p, '_rk', { value: true, enumerable: false }); return p;
   }
   const bumpAll = () => { cache.clear(); sidMap.clear(); };
 
@@ -143,6 +167,16 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
     const glob = [...eligible].sort((a, b) => b.trophies - a.trophies || b.xp - a.xp), gpos = new Map(glob.map((p, i) => [p.id, i + 1]));
     const byReg = {}; for (const p of eligible) (byReg[p.region || 'BR'] ||= []).push(p);
     const rpos = new Map(); for (const k in byReg) byReg[k].sort((a, b) => b.trophies - a.trophies || b.xp - a.xp).forEach((p, i) => rpos.set(p.id, i + 1));
+    const rel = eligible.filter(p => p.rk.m > 0), rglob = [...rel].sort((a, b) => b.rk.rp - a.rk.rp), rgpos = new Map(rglob.map((p, i) => [p.id, i + 1]));
+    const rbyReg = {}; for (const p of rel) (rbyReg[p.region || 'BR'] ||= []).push(p); const rrpos = new Map(); for (const k in rbyReg) rbyReg[k].sort((a, b) => b.rk.rp - a.rk.rp).forEach((p, i) => rrpos.set(p.id, i + 1));
+    for (const p of old) {
+      if (p.rk.m > 0) {
+        const ended = p.season, gp = rgpos.get(p.id) || null, rp = rrpos.get(p.id) || null, sob = rtierOf(p.rk.rp, rp).index === 7, tier = sob ? 6 : Math.min(6, rtierOf(p.rk.peak).index);
+        p.mail.unshift({ id: `rseason_${ended}`, ti: `Ranqueada · Temporada ${ended}`, d: `Maior rank: ${rtierOf(p.rk.peak, sob ? rp : null).label} (${p.rk.peak} RP)${gp && gp <= 1000 ? ` · Top ${gp} global` : ''}`, items: [...rankedTierRewards(tier, ended), ...rankedPositionRewards(gp, rp, ended)], t: now() });
+        p.slog.unshift({ s: ended, peak: p.rk.peak, tier: 'Ranqueada ' + rtierOf(p.rk.peak, sob ? rp : null).label, gpos: gp, rpos: rp, region: p.region, final: p.rk.rp }); p.slog.length = Math.min(p.slog.length, 24); p.mail.length = Math.min(p.mail.length, 30);
+      }
+      p.rk.rp = rSoftReset(p.rk.rp); p.rk.peak = p.rk.rp; p.rk.m = 0; p.rk.w = 0; p.rk.t3 = 0; p.rk.st = 0;
+    }
     for (const p of old) {
       const ended = p.season, active = p.mis.S.matches > 0;
       const peakIdx = tierOf(p.peak_s, null).index, gp = gpos.get(p.id) || null, rp = rpos.get(p.id) || null;
@@ -178,14 +212,14 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
   const eligible = p => p.matches > 0 && !(p.restored && p.matches < (p.restored_m || 0) + 10) && p.trophies >= 0 && !(p.mod && p.mod.excl > now());   // perfil restaurado do aparelho só entra nos rankings após 10 partidas novas
   function board(scope, key) {
     const ck = scope + ':' + key, c = cache.get(ck), t = now(); if (c && t - c.at < 20000) return c.list;
-    const val = scope === 'char' ? (p => p.ct?.[key] || 0) : (p => p.trophies);
-    let arr = [...players.values()].filter(p => { ensure(p); return eligible(p) && (scope !== 'region' || (p.region || 'BR') === key) && (scope !== 'char' || (p.ct?.[key] || 0) > 0 || p.char === key); });
+    const val = scope === 'char' ? (p => p.ct?.[key] || 0) : scope === 'ranked' ? (p => p.rk.rp) : (p => p.trophies);
+    let arr = [...players.values()].filter(p => { ensure(p); if (scope === 'ranked') return p.rk.m > 0 && !(p.mod && p.mod.excl > now()) && (key === 'all' || (p.region || 'BR') === key); return eligible(p) && (scope !== 'region' || (p.region || 'BR') === key) && (scope !== 'char' || (p.ct?.[key] || 0) > 0 || p.char === key); });
     arr.sort((a, b) => val(b) - val(a) || b.xp - a.xp || a.id.localeCompare(b.id));
     const list = arr.slice(0, BOARD_SIZE), total = arr.length, pos = new Map(arr.map((p, i) => [p.id, i + 1]));   // pos de TODOS (para mostrar "#1234")
     const out = { list, total, pos, val }; cache.set(ck, { at: t, list: out }); for (const p of list) sidMap.set(sid(p), p); return out;
   }
   const regPos = p => { const b = board('region', p.region || 'BR'); return b.pos.get(p.id) || null; };
-  const view = (p, i, scope, key, val) => { const T = tierOf(p.trophies, p.region && tierOf(p.trophies).index === 6 ? (board('region', p.region).pos.get(p.id) || null) : null);
+  const view = (p, i, scope, key, val) => { const T = scope === 'ranked' ? rtierOf(p.rk.rp, p.region && rtierOf(p.rk.rp).index === 6 ? (board('ranked', p.region).pos.get(p.id) || null) : null) : tierOf(p.trophies, p.region && tierOf(p.trophies).index === 6 ? (board('region', p.region).pos.get(p.id) || null) : null);
     return { pos: i, id: sid(p), name: p.name, trophies: val(p), tier: T.label, tc: T.color, ti: T.index, level: levelOf(p.xp).level, wins: p.wins, region: p.region || 'BR', char: p.char || 'nexus', title: eqOf(p, 'title'), frame: eqOf(p, 'frame'), color: eqOf(p, 'color'), rank: T.name }; };
   function eqOf(p, k) { const id = p.eq?.[k]; if (!id) return null; const c = p.cos.find(x => x.k === k && x.id === id); return c ? { n: c.n, c: c.c, r: c.r } : null; }
 
@@ -195,12 +229,12 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
       const val = q => q.trophies, entries = arr.slice(0, 100).map((q, i) => view(q, i + 1, 'friends', 'all', val)), mp = arr.findIndex(q => q.id === p.id) + 1;
       return { scope, key: 'all', entries, total: arr.length, size: 100, off: 0, me: { pos: mp || null, inTop: true, trophies: p.trophies, pct: null, total: arr.length }, season: seasonInfo(now()), updated: now() };
     }
-    scope = ['global', 'region', 'char'].includes(scope) ? scope : 'global';
-    if (scope === 'region') key = REGIONS[key] ? key : (p.region || 'BR'); else if (scope === 'char') key = CHARS.includes(key) ? key : (p.char && CHARS.includes(p.char) ? p.char : 'nexus'); else key = 'all';
+    scope = ['global', 'region', 'char', 'ranked'].includes(scope) ? scope : 'global';
+    if (scope === 'ranked') key = REGIONS[key] ? key : 'all'; else if (scope === 'region') key = REGIONS[key] ? key : (p.region || 'BR'); else if (scope === 'char') key = CHARS.includes(key) ? key : (p.char && CHARS.includes(p.char) ? p.char : 'nexus'); else key = 'all';
     const b = board(scope, key); off = Math.max(0, Math.min(BOARD_SIZE - 1, off | 0)); lim = Math.max(1, Math.min(100, lim | 0 || 50));
     const entries = b.list.slice(off, off + lim).map((q, i) => view(q, off + i + 1, scope, key, b.val));
     const mp = b.pos.get(p.id) || null, mine = { pos: mp, inTop: !!(mp && mp <= BOARD_SIZE), trophies: b.val(p), pct: mp && b.total ? Math.max(1, Math.ceil(mp / b.total * 100)) : null, total: b.total };
-    return { scope, key, entries, total: b.total, size: BOARD_SIZE, off, me: mine, season: seasonInfo(now()), updated: cache.get(scope + ':' + key).at };
+    return { scope, key, entries, total: b.total, size: BOARD_SIZE, off, me: mine, season: seasonInfo(now()), updated: cache.get(scope + ':' + key).at, unit: scope === 'ranked' ? 'RP' : '🏆' };
   }
 
   /* ---- missões ---- */
@@ -236,32 +270,42 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
   }
 
   /* ---- resultado de partida: chamado por finish() ---- */
-  function onMatch(p, { placement, kills, base, xpBase, humans, extra }) {
+  function onMatch(p, { placement, kills, base, xpBase, humans, extra, ranked }) {
     ensure(p); resetMissionScopes(p); const t = now(), S = seasonInfo(t).n, ch = CHARS.includes(p.char) ? p.char : 'nexus';
-    const before = p.trophies, tierBefore = tierOf(before).index, bonus = {};
+    const before = p.trophies, tierBefore = tierOf(before).index, bonus = {}, rkBefore = p.rk.rp, rtBefore = rtierOf(rkBefore).index;
+    let realDelta = 0, xp = xpBase, tierAfter = tierBefore, rkDelta = 0;
+    if (ranked) {   // RANQUEADA: só RP. Sem boost, escudo ou eventos (competição justa); a Batalha normal segue com troféus
+      const tbl = [0, 50, 40, 32, 25, 18, 12, 6, 2, -2, -6, -10, -14, -18, -22, -26, -30]; let d = tbl[placement] + kills * 3;
+      const hf = 0.5 + 0.5 * Math.min(1, Math.max(0, (humans - 1) / 5));   // quase só bots = menos RP (anti-farm)
+      if (d > 0) d = Math.max(1, Math.round(d * hf * (1 - 0.07 * rtBefore))); else if (d < 0) d = Math.round(d * (1 + 0.08 * rtBefore));
+      if (placement <= 3) { p.rk.st++; if (d > 0 && p.rk.st >= 3) { const sb = Math.min(6, (p.rk.st - 2) * 2); d += sb; bonus.streak = sb; } } else if (placement > 8) p.rk.st = 0;
+      p.rk.rp = Math.max(0, rkBefore + d); rkDelta = p.rk.rp - rkBefore; p.rk.peak = Math.max(p.rk.peak, p.rk.rp); p.rk.m++; if (placement === 1) p.rk.w++; if (placement <= 3) p.rk.t3++;
+    } else {
     let delta = base;
     if (delta > 0 && p.act.tp > 0) { const add = Math.ceil(delta * 0.25); delta += add; bonus.tpBoost = add; }
     if (delta < 0 && p.act.shield) { bonus.shield = -delta; delta = 0; p.act.shield = false; }
     const evs = activeEvents(t); if (evs.some(e => e.id === 'golden') && delta > 0 && placement <= 3) { const add = Math.ceil(delta * 0.2); delta += add; bonus.golden = add; }
     if (placement <= 3) { p.streak++; if (delta > 0 && p.streak >= 2) { const sb = Math.min(5, p.streak - 1); delta += sb; bonus.streak = sb; } } else if (placement > 8) p.streak = 0;
     p.best_streak = Math.max(p.best_streak, p.streak);
-    let xp = xpBase; if (evs.some(e => e.id === 'weekend')) { const add = Math.floor(xp * 0.5); xp += add; bonus.weekend = add; }
+    if (evs.some(e => e.id === 'weekend')) { const add = Math.floor(xp * 0.5); xp += add; bonus.weekend = add; }
     if (p.act.xp > 0) { const add = Math.floor(xp * 0.5); xp += add; bonus.xpBoost = add; }
     if (p.act.xp > 0) p.act.xp--; if (p.act.tp > 0) p.act.tp--;
-    p.trophies = Math.max(0, before + delta); const realDelta = p.trophies - before; p.ct[ch] = Math.max(0, (p.ct[ch] || 0) + realDelta);
+    p.trophies = Math.max(0, before + delta); realDelta = p.trophies - before; p.ct[ch] = Math.max(0, (p.ct[ch] || 0) + realDelta);
     p.peak_s = Math.max(p.peak_s || 0, p.trophies); p.peak_all = Math.max(p.peak_all || 0, p.trophies);
-    const tierAfter = tierOf(p.trophies).index;
+    tierAfter = tierOf(p.trophies).index;
+    }
     // maestria
     const M = p.mas[ch] ||= { xp: 0, m: 0, w: 0, k: 0 }, lvBefore = masteryLevel(M.xp).level; const mx = 20 + 4 * kills + (placement <= 3 ? 25 : 0) + (placement === 1 ? 25 : 0);
     M.xp += mx; M.m++; M.k += kills; if (placement === 1) M.w++; const lvAfter = masteryLevel(M.xp).level, unlocked = [];
     for (let l = lvBefore + 1; l <= lvAfter; l++) { const r = masteryRewards(ch, l); if (r) unlocked.push({ char: ch, level: l, got: grant(p, r) }); }
     // contadores de missão
-    for (const sc of [p.mis.D, p.mis.W, p.mis.S]) { sc.matches++; sc.kills += kills; if (placement === 1) { sc.wins++; sc.cw[ch] = (sc.cw[ch] || 0) + 1; } if (placement <= 3) sc.top3++; if (placement <= 5) sc.top5++; if (placement <= 8) sc.top8++; sc.killm = Math.max(sc.killm, kills); sc.streak = Math.max(sc.streak, p.streak); sc.tier = Math.max(sc.tier, tierAfter); }
+    for (const sc of [p.mis.D, p.mis.W, p.mis.S]) { sc.matches++; sc.kills += kills; if (placement === 1) { sc.wins++; sc.cw[ch] = (sc.cw[ch] || 0) + 1; } if (placement <= 3) sc.top3++; if (placement <= 5) sc.top5++; if (placement <= 8) sc.top8++; sc.killm = Math.max(sc.killm, kills); sc.streak = Math.max(sc.streak, p.streak); sc.tier = Math.max(sc.tier, tierAfter, ranked ? rtierOf(p.rk.rp).index : 0); }
     // histórico
-    const h = { t, s: S, pl: placement, k: kills, d: realDelta, xp, ch, h: humans, tr: p.trophies, st: p.streak, b: Object.keys(bonus).length ? bonus : undefined, ...(extra || {}) };
+    const h = { t, s: S, pl: placement, k: kills, d: ranked ? rkDelta : realDelta, xp, ch, h: humans, tr: ranked ? p.rk.rp : p.trophies, st: ranked ? p.rk.st : p.streak, ...(ranked ? { rk: 1 } : {}), b: Object.keys(bonus).length ? bonus : undefined, ...(extra || {}) };
     p.hist.unshift(h); if (p.hist.length > HIST_MAX) p.hist.length = HIST_MAX;
     bumpAll(); markDirty();
-    return { trophiesDelta: realDelta, xpGain: xp, bonus, streak: p.streak, tierUp: tierAfter > tierBefore ? { from: tierOf(before).label, to: tierOf(p.trophies).label, color: tierOf(p.trophies).color } : (tierAfter < tierBefore ? { down: true, from: tierOf(before).label, to: tierOf(p.trophies).label } : null),
+    const rtAfter = rtierOf(p.rk.rp);
+    return { trophiesDelta: realDelta, xpGain: xp, bonus, streak: ranked ? p.rk.st : p.streak, ranked: ranked ? { rpDelta: rkDelta, rp: p.rk.rp, tier: rtAfter.label, up: rtAfter.index > rtBefore ? rtAfter.label : null, down: rtAfter.index < rtBefore } : undefined, tierUp: ranked ? (rtAfter.index > rtBefore ? { from: rtierOf(rkBefore).label, to: rtAfter.label, color: rtAfter.color } : (rtAfter.index < rtBefore ? { down: true, from: rtierOf(rkBefore).label, to: rtAfter.label } : null)) : tierAfter > tierBefore ? { from: tierOf(before).label, to: tierOf(p.trophies).label, color: tierOf(p.trophies).color } : (tierAfter < tierBefore ? { down: true, from: tierOf(before).label, to: tierOf(p.trophies).label } : null),
       mastery: { char: ch, gained: mx, ...masteryLevel(M.xp), unlocked }, missionsReady: readyCount(p), entry: h };
   }
   const readyCount = p => { const l = missionList(p); return [...l.daily, ...l.weekly, ...l.season].filter(m => m.done && !m.claimed).length; };
@@ -282,11 +326,18 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
     const h = p.hist, n = h.length, avg = n ? h.reduce((a, x) => a + x.pl, 0) / n : 0, last10 = h.slice(0, 10);
     return { matches: p.matches, wins: p.wins, kills: p.kills, winRate: p.matches ? p.wins / p.matches : 0, top3: h.filter(x => x.pl <= 3).length, avgPlace: n ? +avg.toFixed(1) : null, kpm: p.matches ? +(p.kills / p.matches).toFixed(2) : 0, best: p.best_placement ?? null, form: last10.map(x => x.pl) };
   }
-  const history = (p, off = 0, lim = 20) => ({ matches: p.hist.slice(off, off + lim), total: p.hist.length, stats: stats(p) });
+  function rankedView(p) {
+    ensure(p); const S = seasonInfo(now()), g = board('ranked', 'all'), r = board('ranked', p.region || 'BR'), rp = r.pos.get(p.id) || null, rk = p.rk, T = rtierOf(rk.rp, rp), nx = T.next;
+    return { unlocked: p.trophies >= RANKED_UNLOCK, need: RANKED_UNLOCK, rp: rk.rp, peak: rk.peak, peakIndex: rtierOf(rk.peak).index, tier: { ...T, progress: nx ? (rk.rp - T.min) / (nx - T.min) : 1 }, matches: rk.m, wins: rk.w, top3: rk.t3, streak: rk.st,
+      pos: { global: rk.m ? g.pos.get(p.id) || null : null, region: rk.m ? rp : null }, season: { ...S, resetTo: rSoftReset(rk.rp) },
+      ladder: RTIERS.map((x, i) => ({ index: i, name: x.n, color: x.c, min: x.min, rewards: rankedTierRewards(i, S.n).map(describe) })),
+      recent: (p.hist || []).filter(x => x.rk).slice(0, 8).map(x => ({ t: x.t, pl: x.pl, k: x.k, d: x.d, rp: x.tr })) };
+  }
+  const history = (p, off = 0, lim = 20) => ({ matches: p.hist.slice(off, off + lim).map(x => ({ ...x, rep: x.rep && (x.rep.exp || 0) > now() && replayAlive(x.rep.id) ? x.rep.id : undefined, rm: undefined, w: undefined })), total: p.hist.length, stats: stats(p) });
   function publicProfile(id) {
     board('global', 'all'); const p = sidMap.get(String(id).slice(0, 8)) || [...players.values()].find(x => sid(x) === String(id).slice(0, 8)); if (!p) return null; ensure(p);
     const g = board('global', 'all'), r = board('region', p.region || 'BR'), rp = r.pos.get(p.id) || null, T = tierOf(p.trophies, rp);
-    return { id: sid(p), name: p.name, region: p.region || 'BR', regionName: REGIONS[p.region || 'BR'], char: p.char, trophies: p.trophies, peakAll: p.peak_all, tier: T, level: levelOf(p.xp).level, pos: { global: g.pos.get(p.id) || null, region: rp }, title: eqOf(p, 'title'), frame: eqOf(p, 'frame'), banner: eqOf(p, 'banner'), color: eqOf(p, 'color'),
+    return { id: sid(p), name: p.name, region: p.region || 'BR', regionName: REGIONS[p.region || 'BR'], char: p.char, trophies: p.trophies, peakAll: p.peak_all, tier: T, level: levelOf(p.xp).level, pos: { global: g.pos.get(p.id) || null, region: rp }, title: eqOf(p, 'title'), frame: eqOf(p, 'frame'), banner: eqOf(p, 'banner'), color: eqOf(p, 'color'), ranked: p.rk.m ? (() => { const R = rtierOf(p.rk.rp); return { rp: p.rk.rp, label: R.label, color: R.color }; })() : null, club: p.clubInfo || null,
       stats: stats(p), recent: p.hist.slice(0, 10).map(x => ({ t: x.t, pl: x.pl, k: x.k, d: x.d, ch: x.ch })), seasonsLog: p.slog.slice(0, 8), badges: p.cos.filter(c => c.ltd).slice(-12).map(c => ({ k: c.k, n: c.n, c: c.c, r: c.r })),
       mastery: CHARS.map(ch => ({ char: ch, level: masteryLevel((p.mas[ch] || { xp: 0 }).xp).level, trophies: p.ct[ch] || 0 })) };
   }
@@ -315,6 +366,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
   function handle(route, p, body) {
     switch (route) {
       case 'rank/me': return me(p);
+      case 'rank/ranked': return rankedView(p);
       case 'rank/board': return getBoard(p, body || {});
       case 'rank/missions': return missionList(p);
       case 'rank/history': return history(p, body?.off | 0, Math.min(50, body?.lim | 0 || 20));
@@ -326,5 +378,5 @@ export function createRanking({ players, markDirty, rankOf, levelOf, now = () =>
     }
     throw new Bad('Rota não encontrada', 404);
   }
-  return { touch, ensure, onMatch, handle, publicProfile, getBoard, me, seasonInfo, tierOf, rollover, readyCount, Bad, regionFromCountry, detectRegion, grant, ITEM, COSM, missionList, sid };
+  return { touch, ensure, onMatch, handle, publicProfile, getBoard, me, seasonInfo, tierOf, rtierOf, rankedView, rollover, readyCount, Bad, regionFromCountry, detectRegion, grant, ITEM, COSM, missionList, sid };
 }

@@ -220,7 +220,7 @@ export function createModeration({ players, markDirty, sid, persist, now = () =>
     text = { warn: `Aviso: ${CATS[o.cat]}. Novas infrações levam a punições maiores.`, mute: `Você está silenciado (chat) ${when}. Motivo: ${CATS[o.cat]}.`, rankban: `Suspensão do ranqueado ${when}: sem troféus e fora do ranking. Motivo: ${CATS[o.cat]}.${s.lost ? ' ' + s.lost + ' troféus ganhos de forma irregular foram removidos.' : ''}`, ban: `Conta suspensa ${when}. Motivo: ${CATS[o.cat]}.` }[kind] || 'Medida aplicada.';
     notice(p, 'sanction', text + (kind !== 'warn' ? ' Você pode apelar na tela da conta.' : '')); markDirty(); touchM(); return s;
   }
-  function rollbackTrophies(p) { let lost = 0; for (const x of p.hist || []) if (x.sus && x.d > 0 && !x.rb) { x.rb = 1; lost += x.d; const ch = x.ch; if (p.ct && ch in p.ct) p.ct[ch] = Math.max(0, p.ct[ch] - x.d); } if (lost) { p.trophies = Math.max(0, p.trophies - lost); } return lost; }
+  function rollbackTrophies(p) { let lost = 0; for (const x of p.hist || []) if (x.sus && x.d > 0 && !x.rb) { x.rb = 1; lost += x.d; if (x.rk) { if (p.rk) p.rk.rp = Math.max(0, p.rk.rp - x.d); continue; } const ch = x.ch; if (p.ct && ch in p.ct) p.ct[ch] = Math.max(0, p.ct[ch] - x.d); p.trophies = Math.max(0, p.trophies - x.d); } return lost; }
   function recompute(p) { const t = now(), m = M(p); let ex = 0, mu = 0; for (const s of m.sanctions) { if (s.status !== 'active') continue; const u = s.until || 8.64e15; if (u <= t) { s.status = 'expired'; continue; } if (s.kind === 'ban' || s.kind === 'rankban') ex = Math.max(ex, u); if (s.kind === 'mute' || s.kind === 'ban') mu = Math.max(mu, u); } m.excl = ex; m.mute = mu; }
   const banOf = (p, t = now()) => M(p).sanctions.find(s => s.status === 'active' && s.kind === 'ban' && (!s.until || s.until > t));
   const view = s => s && ({ id: s.id, kind: s.kind, cat: s.cat, catName: CATS[s.cat], until: s.until, reason: s.reason, canAppeal: !s.appealed && s.kind !== 'warn', t: s.t, lost: s.lost, pendingPerm: s.pendingPerm });
@@ -234,7 +234,7 @@ export function createModeration({ players, markDirty, sid, persist, now = () =>
     const c = [...S.cases.values()].find(x => x.sid === p.id && x.status === 'monitoring'); if (c) { snapshotChat(c, p); analyze(c); }
   }
   const GATE_BLOCK = new Set(['mm/queue', 'room/sync', 'match/finish', 'rank/claim', 'rank/equip', 'rank/use', 'rank/region']);
-  function gate(p, route) { const m = p.mod; if (!m || !m.excl) return null; const b = banOf(p); if (!b) return null; if (GATE_BLOCK.has(route) || route.startsWith('social/')) return { error: 'Conta suspensa', ban: view(b) }; return null; }
+  function gate(p, route) { const m = p.mod; if (!m || !m.excl) return null; const b = banOf(p); if (!b) return null; if (GATE_BLOCK.has(route) || route.startsWith('social/') || (route.startsWith('club/') && route !== 'club/me' && route !== 'club/leave')) return { error: 'Conta suspensa', ban: view(b) }; return null; }
   function touch(p) {   // chamado em toda requisição autenticada: nome, expiração e notificações
     const m = M(p), t = now(); if (m.nameChk !== p.name) { m.nameChk = p.name; const bad = nameProblem(p.name); if (bad) { applySanction(p, { kind: 'rename', cat: 'nome', step: 0, caseId: '-', auto: true, reason: `Nome impróprio (${bad})`, tag: '' }); audit('sentinela', 'nome_trocado', { alvo: sid(p), motivo: bad }); } }
     if ((m.excl && m.excl <= t) || (m.mute && m.mute <= t)) recompute(p); return p;

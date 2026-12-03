@@ -14,12 +14,12 @@ window.CyberArenaTest.resetFirstCodeForLocalTest = function(){
 };
 
 const $ = id => document.getElementById(id);
-const screens = ['lobby','shop','missions','pass','progress','profile','characters','codes','inbox'];
+const screens = ['lobby','shop','missions','pass','progress','profile','characters','codes','inbox','ranking','club'];
 const ACCOUNT_XP = 200;
 const PASS_XP = 100;
 const PREMIUM_PRICE = 100;   // v138: preço do Passe Premium (gemas)
 const PASS_LEVELS = 100;
-const PASS_DAYS = 20;
+const PASS_DAYS = 28;   // = temporada do servidor (ranking/ranqueada)
 const BOX_DAILY_LIMIT = 5;
 const OFFER_CYCLE_MS = 18000;
 let premiumUnlockVisual = true;
@@ -398,7 +398,9 @@ function updateLobbyMusic(){
     lobbyMusicActive=null; lobbyMusicFading=false;
   }
 }
-function openScreen(id){ if(!screens.includes(id) || !$((id))) return; screens.forEach(s=>$(s).classList.add('hidden')); $(id).classList.remove('hidden'); renderAll(); window.scrollTo?.(0,0); updateLobbyMusic(); }
+function openScreen(id){ if(!screens.includes(id) || !$((id))) return; screens.forEach(s=>$(s).classList.add('hidden')); $(id).classList.remove('hidden'); renderAll(); window.scrollTo?.(0,0); updateLobbyMusic();
+  if(id==='ranking') import('./ranking_ui.js').then(m=>m.openArena()).catch(e=>console.warn('arena',e));
+  if(id==='club') import('./club_ui.js').then(m=>m.openClub()).catch(e=>console.warn('clube',e)); }
 
 function addXP(amount){
   player.xp += amount; player.total_xp += amount;
@@ -408,6 +410,7 @@ function addXP(amount){
   saveGame(); renderAll();
 }
 function getSeasonStart(){
+ if(window.__rankSeasonStart)return window.__rankSeasonStart;
  if(cyberRemoteMode && cyberSeasonStartUTC)return new Date(cyberSeasonStartUTC).getTime();
  const key='cyberArenaSeasonStartUTC_v79'; const saved=Number(localStorage.getItem(key)||0); if(saved)return saved;
  const start=Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate(),0,0,0,0); localStorage.setItem(key,String(start)); localStorage.removeItem('cyberArenaSeasonStart'); return start;
@@ -1951,3 +1954,20 @@ window.addEventListener('keydown',e=>{if(!CA_ARENA_PREVIEW.active)return;const s
 
 caBindControls();caApplyControlLayout();
 })();
+
+
+/* ===== Cyber Pass × Temporada do servidor (v158) ===== */
+window.cyberAddPassXP = function(n){ n = Math.max(0, Math.floor(n)); if(!n) return; player.pass_xp += n; while(player.pass_xp >= PASS_XP && player.pass_level < PASS_LEVELS){ player.pass_xp -= PASS_XP; player.pass_level++; } saveGame(); renderAll(); };
+window.cyberSyncPassSeason = function(s){
+  try{
+    if(!s || !s.n || cyberRemoteMode) return;                       // modo remoto: quem manda é o servidor Postgres
+    window.__rankSeasonStart = s.start;
+    if(player.pass_season == null){ player.pass_season = s.n; saveGame(); renderAll(); return; }   // 1ª vez: adota a temporada sem apagar progresso
+    if(player.pass_season === s.n) { updateSeasonUI(); return; }
+    let auto = 0;                                                    // virada: resgata o que ficou pendente e zera o passe
+    for(let i = 1; i <= player.pass_level; i++){ if(!player.pass_claimed.includes(i)){ grantReward(passRewardFor(i)); auto++; } if(player.premium_pass && !player.premium_claimed.includes(i)){ grantReward(passPremiumRewardFor(i)); auto++; } }
+    player.pass_season = s.n; player.pass_xp = 0; player.pass_level = 1; player.pass_claimed = []; player.premium_pass = false; player.premium_claimed = [];
+    saveGame(); renderAll();
+    showModal('NOVA TEMPORADA', 'Cyber Pass · Temporada ' + s.n, 'Um novo Cyber Pass começou! ' + (auto ? auto + ' prêmio(s) que você não tinha coletado foram entregues automaticamente. ' : '') + 'O passe foi reiniciado.');
+  }catch(e){ console.warn('passe', e); }
+};

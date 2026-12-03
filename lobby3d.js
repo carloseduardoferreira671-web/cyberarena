@@ -11,7 +11,7 @@ const CHARS = [{ id: 'nexus', name: 'NEXUS', t: 'CONTROLE', d: 'Agente ciborgue 
 const $ = id => document.getElementById(id);
 const curChar = () => ['cyber', 'nexus', 'atlas'].includes(getIdentity().char) ? getIdentity().char : 'nexus';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const net = new Net(getIdentity());
+const net = new Net(getIdentity()); window.caNet = net;
 const S = { mode: localStorage.getItem('cyberarena.mode') || 'battle', code: sessionStorage.getItem('cyberarena.code') || '', profile: null, party: '' };
 const hooks = { afterMode: null, beforePlay: null };   // preenchidos por party.js
 
@@ -71,7 +71,7 @@ if (center) {
   center.appendChild(heroFrame('lobbyHero', 'hero3d lobby-hero'));
   const card = document.createElement('aside'); card.className = 'mode-card l2-modepanel'; card.id = 'modeCard';
   const IC = n => `<svg class="ic"><use href="#i-${n}"/></svg>`;
-  card.innerHTML = `<div class="mc-top"><span class="mc-rank" id="mcRank">0 · Bronze</span><button class="mc-mini" id="mcRankBtn">${IC('trophy')}RANKING</button></div>
+  card.innerHTML = `<div class="mc-top"><span class="mc-rank" id="mcRank">0 · Bronze</span><button class="mc-mini" id="mcRankBtn">${IC('trophy')}ARENA</button></div>
     <div class="mc-tabs l2-modes"><button class="l2-mode" data-m="battle"><span class="l2-mi">${IC('sword')}</span><span class="l2-mt"><b>BATALHA</b><small>16 JOGADORES</small></span><i class="l2-ck">${IC('check')}</i></button><button class="l2-mode" data-m="open"><span class="l2-mi">${IC('globe')}</span><span class="l2-mt"><b>MUNDO ABERTO</b><small>SOCIAL · CHAT</small></span><i class="l2-ck">${IC('check')}</i></button><button class="l2-mode" data-m="space"><span class="l2-mi">${IC('planet')}</span><span class="l2-mt"><b>TESTE DE PODERES</b><small>ONLINE · TREINO</small></span><i class="l2-ck">${IC('check')}</i></button></div>
     <p id="mcDesc"></p><div class="mc-bottom"><button class="mc-mini" id="mcFriends">${IC('key')}SALA POR CÓDIGO</button><span id="mcCode"></span></div><div id="mcOnline"></div>`;
   (document.querySelector('#lobby .screen-safe') || center).appendChild(card);
@@ -83,10 +83,10 @@ if (center) {
 }
 function renderMode() {
   document.querySelectorAll('.mc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
-  const d = $('mcDesc'); if (d) d.textContent = S.mode === 'space' ? 'Só você no mundo espacial com 4 bots que não atacam. Teste à vontade a habilidade, o super e os poderes novos: a energia recarrega rápido e não há recarga longa.' : S.mode === 'battle' ? 'Batalha até o último de pé (sem zona, 6 minutos): troféus e XP. Se faltar gente, bots inteligentes completam os 16.' : 'Explore o Vale Esmeralda com até 16 jogadores, converse no chat e use emotes. Sem combate, entre e saia quando quiser.';
+  const d = $('mcDesc'); if (d) d.textContent = S.mode === 'ranked' ? 'Partida ranqueada: só valem Pontos Ranqueados (RP), fila separada por nível e prêmios exclusivos de temporada.' : S.mode === 'space' ? 'Só você no mundo espacial com 4 bots que não atacam. Teste à vontade a habilidade, o super e os poderes novos: a energia recarrega rápido e não há recarga longa.' : S.mode === 'battle' ? 'Batalha até o último de pé (sem zona, 6 minutos): troféus e XP. Se faltar gente, bots inteligentes completam os 16.' : 'Explore o Vale Esmeralda com até 16 jogadores, converse no chat e use emotes. Sem combate, entre e saia quando quiser.';
   const c = $('mcCode'); if (c) c.innerHTML = S.code ? `Sala: <b>${esc(S.code)}</b> <button class="mc-x" id="mcLeave">✕</button>` : '<span style="opacity:.6">Partida pública</span>';
   if ($('mcLeave')) $('mcLeave').onclick = () => { S.code = ''; sessionStorage.removeItem('cyberarena.code'); renderMode(); };
-  const pb = document.querySelector('#lobby .play-button'); if (pb) (pb.querySelector('.l2-lab') || pb).textContent = S.mode === 'battle' ? 'JOGAR' : S.mode === 'space' ? 'TESTAR' : 'ENTRAR';
+  const pb = document.querySelector('#lobby .play-button'); if (pb) (pb.querySelector('.l2-lab') || pb).textContent = S.mode === 'battle' || S.mode === 'ranked' ? 'JOGAR' : S.mode === 'space' ? 'TESTAR' : 'ENTRAR';
   if (window.__modesRefresh) window.__modesRefresh();
   if (hooks.afterMode) hooks.afterMode();
 }
@@ -109,7 +109,17 @@ function openWorld(mode, extra = '', code = S.code) {
 }
 window.openWorldRaw = openWorld;
 window.openWorld3D = m => openWorld(m === 'solo' ? 'train' : m === 'bot' ? 'battle' : (m || 'battle'), m === 'bot' ? '&offline=1' : '');
-window.startGame = () => { if (hooks.beforePlay && hooks.beforePlay() === false) return; openWorld(S.mode); };
+window.startGame = () => {
+  if (hooks.beforePlay && hooks.beforePlay() === false) return;
+  if (S.mode === 'ranked') {   // ranqueada = Batalha com fila separada, só RP; solo (sem grupo/sala por código)
+    if (window.cyberOfflineMode) { toast('A Ranqueada precisa de internet.'); return; }
+    if (S.party) { toast('A Ranqueada é solo: saia do grupo para jogar.'); return; }
+    if (S.code) { toast('Salas por código não valem na Ranqueada. Toque no ✕ da sala.'); return; }
+    openWorld('battle', '&ranked=1', ''); return;
+  }
+  openWorld(S.mode);
+};
+window.startRanked = () => { S.mode = 'ranked'; localStorage.setItem('cyberarena.mode', 'ranked'); renderMode(); window.startGame(); };
 window.startTraining = m => openWorld(m === 'solo' ? 'train' : 'battle', m === 'solo' ? '' : '&offline=1');
 addEventListener('message', e => {
   if (!e.data) return;
@@ -139,7 +149,7 @@ function setCode(c) { S.code = c; sessionStorage.setItem('cyberarena.code', c); 
 /* ---------- ranking (Arena Competitiva: ranking_ui.js) ---------- */
 function openRanking() {
   if (window.cyberOfflineMode) { toast('Indisponível no modo offline. Conecte-se à internet para usar.'); return; }
-  import('./ranking_ui.js').then(m => m.openArena({ net, onClose: () => refreshProfile() })).catch(e => { console.error(e); toast('Não foi possível abrir a Arena'); });
+  window.openScreen('ranking');
 }
 window.openArena = openRanking;
 
@@ -164,12 +174,13 @@ function renderProfile() {
   const p = S.profile; if (!p) return; const r = p.rank || rankOf(p.trophies), tier = ['', 'I', 'II', 'III'][r.tier] || '';
   if ($('mcRank')) $('mcRank').textContent = `🏆 ${p.trophies} · ${r.name} ${tier} · Nv ${p.level}`;
   if ($('mcRankBtn')) $('mcRankBtn').dataset.n = p.missionsReady > 0 ? String(p.missionsReady) : '';
+  if ($('arenaBadge')) $('arenaBadge').textContent = p.missionsReady > 0 ? String(p.missionsReady) : '';
   const set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcT', p.trophies); set('lcR', r.name + ' ' + tier); set('lcL', p.level); set('lcW', p.wins); set('lcK', p.kills); set('lcM', p.matches);
   if ($('lcXp')) $('lcXp').style.width = (p.levelXp / p.levelNext * 100) + '%'; set('lcXpT', `${p.levelXp} / ${p.levelNext} XP para o nível ${p.level + 1}` + (p.offline ? ' · offline' : ''));
   if ($('lcNameIn') && !$('lcNameIn').value) $('lcNameIn').value = p.name || '';
 }
-async function refreshProfile() { S.profile = await net.profile(); renderProfile(); import('./moderation_ui.js').then(m => m.checkAccount(net, S.profile)).catch(() => { }); }
+async function refreshProfile() { S.profile = await net.profile(); renderProfile(); if (S.profile && S.profile.season && window.cyberSyncPassSeason) window.cyberSyncPassSeason(S.profile.season); import('./moderation_ui.js').then(m => m.checkAccount(net, S.profile)).catch(() => { }); }
 let toastT = 0; function toast(t) { let el = $('l3dToast'); if (!el) { el = document.createElement('div'); el.id = 'l3dToast'; document.body.appendChild(el); } el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3200); }
 
 try { if (getIdentity().skin !== 'cyber') saveIdentity({ skin: 'cyber' }); } catch (_) { }

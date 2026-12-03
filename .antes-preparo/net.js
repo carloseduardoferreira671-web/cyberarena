@@ -67,11 +67,12 @@ export class Net {
   post(path, body) { return this._post(path, body); }
   /* sistema competitivo (rank/*): null se estiver offline */
   async rk(path, body) { if (!this.online) return null; try { return await this._post('rank/' + path, body || {}); } catch (e) { if (!e.status) this.online = false; throw e; } }
+  async replay(id) { if (!this.online) return null; try { const r = await fetch(API + 'replay?id=' + encodeURIComponent(id)); if (!r.ok) { const j = await r.json().catch(() => ({})); return { error: j.error || 'Replay indisponível' }; } return await r.json(); } catch (_) { return { error: 'Sem conexão' }; } }
   async publicPlayer(id) { if (!this.online) return null; try { const r = await fetch(API + 'player?id=' + encodeURIComponent(id)); return r.ok ? await r.json() : null; } catch (_) { return null; } }   // chamadas avulsas (amigos/grupo do lobby)
-  async queue({ mode, code, party }) {
+  async queue({ mode, code, party, ranked }) {
     this.mode = mode;
     if (this.online) {
-      try { const r = await this._post('mm/queue', { mode, code: code || null, party: party || null }); this.room = r; this.since = 0; this.host = r.hostId === this.id.playerId; return r; }
+      try { const r = await this._post('mm/queue', { mode, code: code || null, party: party || null, ranked: ranked === true }); this.room = r; this.since = 0; this.host = r.hostId === this.id.playerId; return r; }
       catch (e) { if (!e.status) this.online = false; else throw e; }
     }
     const now = Date.now();

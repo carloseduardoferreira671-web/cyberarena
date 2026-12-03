@@ -34,6 +34,7 @@ const r2 = x => Math.round(x * 100) / 100;
 const embedded = window.parent && window.parent !== window;
 const params = new URLSearchParams(location.search);
 const MODE_RAW = params.get('mode') || '';
+const RANKED = params.get('ranked') === '1';   // fila ranqueada: só RP, sala separada
 const MODE = MODE_RAW.startsWith('soccer') ? 'soccer' : ['battle', 'open', 'train', 'space'].includes(MODE_RAW) ? MODE_RAW : 'battle';
 const VENUE = MODE_RAW === 'soccer_blue' ? 'blue' : 'gold';   // estádio do futebol: dourado (pôr do sol) ou azul (noite)
 const CODE = (params.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || null;
@@ -2508,7 +2509,7 @@ async function start() {
   setP(.97, MODE === 'battle' ? 'Procurando partida…' : MODE === 'open' ? 'Entrando no mundo aberto…' : MODE === 'soccer' ? 'Entrando no estádio…' : 'Preparando treino…');
   let room;
   const QM = MODE === 'open' ? 'open' : MODE === 'space' ? 'space' : MODE === 'train' ? 'train' : MODE === 'soccer' ? 'soccer_' + VENUE : 'battle';   // futebol: sala própria de cada estádio, aberta como o mundo aberto
-  try { room = await net.queue({ mode: QM, code: CODE, party: PARTY }); }
+  try { room = await net.queue({ mode: QM, code: CODE, party: PARTY, ranked: RANKED && QM === 'battle' }); }
   catch (e) { net.online = false; room = await net.queue({ mode: QM }); }
   // servidor antigo que não conhece o treino online devolve uma sala de partida: sai dela e treina offline
   if ((MODE === 'train' || MODE === 'soccer') && !net.offline && room.mode !== QM) { try { await net.leave(); } catch (_) { } net.online = false; room = await net.queue({ mode: QM }); }   // servidor antigo (não conhece este modo): joga offline

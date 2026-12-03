@@ -70,3 +70,28 @@ Hora Dourada (19h–21h BRT: +20% troféus em Top 3) e Fim de Semana de XP (+50%
 ## Privacidade (LGPD)
 Os chats ficam guardados por 14 dias só para moderação. Atualize sua Política de Privacidade para informar isso e o uso de análise automatizada com revisão humana/apelo. Ameaças graves e segurança de menores podem exigir acionar as autoridades: isso é decisão sua, não do bot.
 Edite as listas de palavras em `moderation.mjs` (const WORDS) conforme a comunidade.
+
+---
+# v158 · Telas cheias, Ranqueada, Clubes, Replays e Passe
+
+## Interface (paisagem, tela cheia como a Loja)
+- **ARENA** (`ranking_ui.js`): abas Ranking (global/região/personagem/amigos), Ranqueada, Missões, Estrada, Maestria, Histórico (com ▶ Replay) e Prêmios.
+- **CLUBE** (`club_ui.js`): Clube, Chat, Membros, Metas, Top, Buscar, Ajustes.
+- **REPLAY** (`replay_ui.js`): player de minimapa.
+- Lobby (`ui2/lobby_v3.css`): botão JOGAR menor, perfil/oferta compactos, trilho direito com ARENA, CLUBE, PASSE, MISSÕES e PROGRESSÃO. Personagem 3D ganha mais espaço.
+- `arena_kit.js` concentra helpers/moldura; `ranking_ui.css` os estilos.
+
+## Ranqueada (modo "RANQUEADA" no seletor de modos)
+Fila separada (Batalha com `ranked`), só **RP**. Libera com 300 🏆. Ranks Bronze→Cyber Lenda (0/300/700/1200/1800/2500/3300 RP) + Cyber Soberano (Top 100 da região). Ganho cai e perda sobe em ranks altos; menos RP quando há quase só bots (anti-farm); sem escudo/boost/eventos. Reset parcial e prêmios exclusivos por temporada (tier + posição). Top 1000 global/região de RP. Só solo (sem grupo/código).
+
+## Clubes
+Até 30 membros; cargos Presidente/Vice/Sênior/Membro; tipo aberto/convite/fechado; mínimo de troféus; pedidos de entrada; chat (moderado: silenciados não falam, texto vai para os sentinelas); emblema (24 ícones × 12 cores); #código; ranking global/regional de clubes; **Metas semanais cooperativas** (vitórias por membro, prêmios para quem jogou 2+ partidas); cooldown de 6 h após sair.
+
+## Replays
+O servidor grava a Batalha (posição/vida/abates de todos 1×/s + linha de mortes), comprime em gzip e guarda **7 dias** (máx. 400). O botão ▶ aparece ~30 s após o fim. Player: play/pause, 1x/2x/4x, barra de tempo, próximo abate, lista de vivos e feed de abates.
+
+## Passe de temporada
+O **Cyber Pass** (grátis + premium) já existia. Agora segue a temporada do servidor (28 dias): na virada resgata automaticamente o que sobrou e reinicia. Missões (+40/+150/+500 XP) e metas de clube (+120 XP) dão XP de passe, além das partidas.
+
+## Render / dados
+Arquivos criados em `DATA_DIR`: `moddata.json`, `clubs.json`, `replays/`. Com Redis ligado, clubes, moderação e replays são espelhados lá (sobrevivem a reinício). Sem Redis, o disco gratuito do Render é apagado a cada deploy.

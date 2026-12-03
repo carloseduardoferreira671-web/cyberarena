@@ -1,0 +1,29 @@
+/* CyberArena · lobby v3: botões menores e mais espaço para o personagem; ARENA, CLUBE e PASSE nos trilhos.
+   Unidade --u = 1px em 844×390 (paisagem). Carregado depois do ui2.css. */
+html body #lobby .l2-rail{top:calc(var(--u)*58)!important;gap:calc(var(--u)*5)!important;left:calc(var(--u)*10)!important}
+html body #lobby .l2-rail-r{left:auto!important;right:calc(var(--u)*10)!important}
+html body #lobby .l2-rail button{width:calc(var(--u)*44)!important;height:calc(var(--u)*44)!important;border-radius:calc(var(--u)*9)!important;gap:calc(var(--u)*1)!important}
+html body #lobby .l2-rail button .ic{width:calc(var(--u)*18)!important;height:calc(var(--u)*18)!important}
+html body #lobby .l2-rail button small{font-size:calc(var(--u)*7)!important;letter-spacing:.06em!important}
+html body #lobby .l2-rail button b:empty{display:none!important}
+html body #lobby .l2-rail button b{top:calc(var(--u)*-4)!important;right:calc(var(--u)*-4)!important;min-width:calc(var(--u)*15)!important;height:calc(var(--u)*15)!important;font-size:calc(var(--u)*9)!important}
+/* perfil e oferta mais compactos */
+html body #lobby .topbar.l2-top{top:calc(var(--u)*6)!important;height:calc(var(--u)*40)!important}
+html body #lobby .l2-profile{width:calc(var(--u)*196)!important;height:calc(var(--u)*40)!important}
+html body #lobby .l2-offer{left:calc(var(--u)*222)!important;width:calc(var(--u)*172)!important;height:calc(var(--u)*34)!important;top:calc(var(--u)*9)!important}
+html body #lobby .l2-offer-ic{width:calc(var(--u)*22)!important;height:calc(var(--u)*22)!important;font-size:calc(var(--u)*13)!important}
+html body #lobby .l2-offer-tx strong{font-size:calc(var(--u)*12)!important}
+html body #lobby .l2-offer-tx span{display:none!important}
+html body #lobby .l2-offer .l2-claim{height:calc(var(--u)*22)!important;font-size:calc(var(--u)*11)!important;padding:0 calc(var(--u)*8)!important}
+/* painel de modo (direita) e JOGAR menor */
+html body #lobby .l2-modepanel{right:calc(var(--u)*62)!important;top:calc(var(--u)*56)!important;width:calc(var(--u)*204)!important}
+html body #lobby .l2-actions{right:calc(var(--u)*62)!important;bottom:calc(var(--u)*10)!important;width:calc(var(--u)*204)!important}
+html body #lobby .l2-play{height:calc(var(--u)*42)!important;font-size:calc(var(--u)*24)!important;gap:calc(var(--u)*7)!important}
+html body #lobby .l2-play .ic{font-size:calc(var(--u)*19)!important}
+/* conta + personagens */
+html body #lobby .l2-acct{left:calc(var(--u)*62)!important;bottom:calc(var(--u)*10)!important;width:calc(var(--u)*300)!important;height:calc(var(--u)*42)!important}
+html body #lobby .l2-chars{width:calc(var(--u)*150)!important}
+/* telas Arena/Clube: ocupam a tela inteira sem o preenchimento padrão das telas simples */
+#ranking .screen-safe,#club .screen-safe{padding:0!important;overflow:hidden!important;inset:0!important}
+#arenaRoot,#clubRoot{position:absolute;inset:0}
+@media (max-height:340px){html body #lobby .l2-rail button{height:calc(var(--u)*40)!important}}

@@ -10,8 +10,10 @@ import zlib from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createSocial } from './social.mjs';
-import { createRanking } from './ranking.mjs';
+import { createRanking, RANKED_UNLOCK } from './ranking.mjs';
 import { createModeration } from './moderation.mjs';
+import { createClubs } from './clubs.mjs';
+import { createReplays, REPLAY_TTL } from './replays.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -84,7 +86,7 @@ function savePlayers() {
 }
 setInterval(savePlayers, remoteOn ? 10000 : 20000).unref();
 let leaving = false;
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (leaving) return; leaving = true; dirty = true; savePlayers(); try { await mod.save(); } catch {} if (remoteOn) await saveRemote(true); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (leaving) return; leaving = true; dirty = true; savePlayers(); try { await mod.save(); await clubs.save(); await replays.saveIdx(); } catch {} if (remoteOn) await saveRemote(true); process.exit(0); });
 
 /* Anti-sono: hospedagens grátis (Render) dormem sem tráfego. O servidor chama o próprio endereço público a cada 10 min.
    Usa KEEPALIVE_URL, ou RENDER_EXTERNAL_URL (Render cria sozinho), ou RAILWAY_PUBLIC_DOMAIN. */
@@ -116,7 +118,8 @@ const activeCount = (r, ms) => { let n = 0; for (const m of r.members.values()) 
 /* amigos + grupo + chat + voz do lobby (online-server/social.mjs) */
 const chatGuard = (p, text) => { const u = mod.isMuted(p); if (u) throw new HttpError(403, 'Você está silenciado até ' + new Date(u).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (BRT)'); mod.logChat(p, text, 'grupo'); };
 const social = createSocial({ players, rooms, live, rankOf, levelOf, markDirty: () => { dirty = true; }, HttpError, cleanText, cleanCode, chatGuard });
-const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf });
+let replaysRef = null;
+const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf, replayAlive: id => !!(replaysRef && replaysRef.has(id)) });
 /* moderação: casos/auditoria/apelos ficam em moddata.json (e no Redis, se ligado). Painel: /admin com ADMIN_TOKEN (24+ caracteres) no ambiente. */
 const MFILE = path.join(DATA_DIR, 'moddata.json'), MKEY = (process.env.REDIS_KEY || 'cyberarena:players') + ':mod';
 const mod = createModeration({ players, markDirty: () => { dirty = true; }, sid: p => String(p.id).slice(0, 8), adminToken: process.env.ADMIN_TOKEN || '',
@@ -125,10 +128,19 @@ const mod = createModeration({ players, markDirty: () => { dirty = true; }, sid:
     async write(str) { try { fs.writeFileSync(MFILE + '.tmp', str); fs.renameSync(MFILE + '.tmp', MFILE); } catch (e) { console.error('moderação: salvar arquivo', e.message); } if (remoteOn) await redisCmd(['SET', MKEY, str], 8000); },
   } });
 await mod.start();
+const CFILE = path.join(DATA_DIR, 'clubs.json'), CKEY = (process.env.REDIS_KEY || 'cyberarena:players') + ':clubs';
+const clubs = createClubs({ players, markDirty: () => { dirty = true; }, ranking, mod, sid: p => String(p.id).slice(0, 8), HttpError, cleanText,
+  persist: {
+    async read() { if (remoteOn) { try { const r = await redisCmd(['GET', CKEY], 8000); if (r) return r; } catch (e) { console.error('clubes: Redis indisponível, usando arquivo:', e.message); } } try { return fs.readFileSync(CFILE, 'utf8'); } catch { return null; } },
+    async write(str) { try { fs.writeFileSync(CFILE + '.tmp', str); fs.renameSync(CFILE + '.tmp', CFILE); } catch (e) { console.error('clubes: salvar arquivo', e.message); } if (remoteOn) await redisCmd(['SET', CKEY, str], 8000); },
+  } });
+await clubs.start();
+const replays = createReplays({ dir: path.join(DATA_DIR, 'replays'), redis: { on: () => remoteOn, cmd: redisCmd } }); replaysRef = replays; await replays.load();
+const nameOfPid = pid => (players.get(pid) || {}).name || '';
 if (!mod.adminOn()) console.log('AVISO: painel /admin DESATIVADO. Defina ADMIN_TOKEN (24+ caracteres) nas variáveis de ambiente do Render.'); else console.log('painel de moderação ligado em /admin');
 function membersOf(r) { return [...r.members.values()].filter(m => live(m, 10000)).sort((a, b) => a.joined_at - b.joined_at).map(m => { const p = players.get(m.pid); return { id: m.pid, name: p.name, skin: p.skin, trophies: p.trophies, plat: m.plat || 'web', s: m.state, alive: m.alive, age: nowMs() - m.last_seen }; }); }
 function hostOf(r) { const h = [...r.members.values()].filter(m => live(m, 4000)).sort((a, b) => a.joined_at - b.joined_at)[0]; return h ? h.pid : null; }
-function roomInfo(r, hostId, pl) { return { roomId: r.id, mode: r.mode, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: nowMs(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) }; }
+function roomInfo(r, hostId, pl) { return { roomId: r.id, mode: r.mode, ranked: !!r.ranked, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: nowMs(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) }; }
 function pushEvent(r, from, type, data) { r.events.push({ id: ++eventSeq, from, type, data, t: nowMs() }); if (r.events.length > 600) r.events.splice(0, r.events.length - 600); }
 
 let lastClean = 0;
@@ -136,31 +148,33 @@ function cleanup() {
   const t = nowMs(); if (t - lastClean < 15000) return; lastClean = t;
   for (const [id, r] of rooms) {
     r.events = r.events.filter(e => t - e.t < 120000);
+    if (r.mode === 'battle' && !r.replayDone && ((r.ended_at && t - r.ended_at > 25000) || t - r.start_at > 1150000)) replays.finalize(r);
     const anySeen = [...r.members.values()].some(m => t - m.last_seen < 600000);
     if ((r.ended_at && t - r.ended_at > 600000) || (r.mode !== 'battle' && !anySeen) || (r.mode === 'battle' && t - r.start_at > 1200000)) rooms.delete(id);
   }
 }
 
 function queue(p, body) {
-  const mode = ['open', 'space', 'train', 'soccer_gold', 'soccer_blue'].includes(body.mode) ? body.mode : 'battle', code = cleanCode(body.code);   // soccer_* = estádios (um por mapa): quem entra cai na sala que já tem gente e ainda não está cheia, igual ao mundo aberto;   // 'open' = mundo aberto, 'space' = teste de poderes online, 'train' = treino online (sala livre, separada do mundo aberto)
+  const mode = ['open', 'space', 'train', 'soccer_gold', 'soccer_blue'].includes(body.mode) ? body.mode : 'battle', ranked = mode === 'battle' && body.ranked === true, code = ranked ? '' : cleanCode(body.code);
+  if (ranked) { ranking.ensure(p); if (p.trophies < RANKED_UNLOCK) throw new HttpError(403, `A Ranqueada libera com ${RANKED_UNLOCK} troféus na Batalha`); }   // soccer_* = estádios (um por mapa): quem entra cai na sala que já tem gente e ainda não está cheia, igual ao mundo aberto;   // 'open' = mundo aberto, 'space' = teste de poderes online, 'train' = treino online (sala livre, separada do mundo aberto)
   cleanup();
   for (const r of rooms.values()) { const m = r.members.get(p.id); if (m && !m.left) m.left = true; }
   let room = null, best = -1;
   const t = nowMs();
   /* grupo: quem entra depois cai na MESMA sala do primeiro membro (se ainda der: não começou e não está cheia) */
-  const partyId = typeof body.party === 'string' && /^[A-Z0-9]{8}$/.test(body.party) ? body.party : null;
+  const partyId = !ranked && typeof body.party === 'string' && /^[A-Z0-9]{8}$/.test(body.party) ? body.party : null;
   const pr = social.roomFor(p.id, partyId, mode, code);
   const prOk = pr && (mode !== 'battle' ? activeCount(pr, 10000) < MAX_PLAYERS : pr.start_at > t + 1000 && activeCount(pr, 8000) < MAX_PLAYERS);
   if (prOk) room = pr;
   if (room) { /* sala do grupo */ }
   else if (mode === 'battle') {
     for (const r of rooms.values()) {
-      if (r.mode !== 'battle' || r.ended_at || r.start_at <= t + 2000 || r.code !== code) continue;
+      if (r.mode !== 'battle' || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked) continue;
       const n = activeCount(r, 8000); if (n >= MAX_PLAYERS) continue;
       if (!code && !bracketOk(r, p, t)) continue;   // matchmaking por habilidade (só em partidas públicas)
       if (n > best || (n === best && room && r.start_at < room.start_at)) { best = n; room = r; }
     }
-    if (!room) room = makeRoom('battle', code, t + (code ? 30000 : 25000));
+    if (!room) { room = makeRoom('battle', code, t + (code ? 30000 : 25000)); room.ranked = ranked; }
   } else {
     for (const r of rooms.values()) {
       if (r.mode !== mode || r.ended_at || r.code !== code) continue;
@@ -179,11 +193,12 @@ function queue(p, body) {
 /* Matchmaking por faixa: o jogador entra numa sala pública se a diferença de rank (Bronze…Cyber Lenda)
    para a média da sala for pequena. A tolerância cresce conforme a sala se aproxima do início (sala quase
    vazia aceita qualquer um, para ninguém ficar esperando sozinho). */
-function roomAvgRank(r, t) { let sum = 0, n = 0; for (const m of r.members.values()) if (live(m, 8000)) { sum += rankOf(players.get(m.pid).trophies).index; n++; } return n ? sum / n : null; }
+const skillIdx = (p, ranked) => ranked ? ranking.rtierOf((p.rk && p.rk.rp) || 0).index : rankOf(p.trophies).index;
+function roomAvgRank(r, t) { let sum = 0, n = 0; for (const m of r.members.values()) if (live(m, 8000)) { sum += skillIdx(players.get(m.pid), r.ranked); n++; } return n ? sum / n : null; }
 function bracketOk(r, p, t) {
   const avg = roomAvgRank(r, t); if (avg === null) return true;
   const waited = Math.max(0, t - r.created_at), tol = 1 + Math.floor(waited / 8000);   // 1 faixa, +1 a cada 8s da sala
-  return Math.abs(rankOf(p.trophies).index - avg) <= tol;
+  return Math.abs(skillIdx(p, r.ranked) - avg) <= tol;
 }
 function makeRoom(mode, code, startAt) {
   const r = { id: randomUUID(), mode, code, seed: Math.floor(Math.random() * 2147483647), start_at: startAt, ended_at: null, bots: [], scores: {}, deaths: 0, created_at: nowMs(), members: new Map(), events: [] };
@@ -198,6 +213,7 @@ function sync(p, body) {
   const host = hostOf(r), t = nowMs();
   const isBattle = r.mode === 'battle', running = isBattle && t >= r.start_at && !r.ended_at;
   if (host === p.id && Array.isArray(body.bots)) { const bots = body.bots.slice(0, MAX_PLAYERS); if (JSON.stringify(bots).length < 16000) r.bots = bots; }
+  replays.sample(r, t, nameOfPid);   // grava o quadro do replay (1 por segundo, só em partida rodando)
   const evs = Array.isArray(body.events) ? body.events.slice(0, 30) : [];
   for (const e of evs) {
     const type = typeof e?.type === 'string' ? e.type : '', d = e?.data && typeof e.data === 'object' ? e.data : {};
@@ -219,6 +235,7 @@ function sync(p, body) {
       if (killer && killer !== victim) r.scores[killer] = { ...(r.scores[killer] || { k: 0 }), k: (r.scores[killer]?.k || 0) + 1 };
       r.deaths++;
       if (victim === p.id) { m.alive = false; m.placement = alive; }
+      replays.death(r, t, victim, killer, alive, String(d.name ?? '').slice(0, 16), String(d.kname ?? '').slice(0, 16), nameOfPid);
       pushEvent(r, p.id, 'death', { victim, killer, placement: alive, name: String(d.name ?? '').slice(0, 16), kname: String(d.kname ?? '').slice(0, 16) });
     } else if (type === 'fx') {
       const s = JSON.stringify(d); if (s.length < 400) pushEvent(r, p.id, 'fx', d);
@@ -250,11 +267,13 @@ function finish(p, body) {
   ranking.ensure(p);
   const others = [...r.members.values()].filter(o => o.pid !== p.id).map(o => String(o.pid).slice(0, 8)).slice(0, 4);   // outros humanos da partida (sentinela de conluio)
   const base = TROPHY_TABLE[placement] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - placement);
-  const x = ranking.onMatch(p, { placement, kills, base, xpBase, humans: Math.max(1, activeCount(r, 20000)), extra: { dur: Math.max(0, Math.round((nowMs() - r.start_at) / 1000)), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) } });   // streak, boosts, escudo, maestria, missões e histórico
+  const x = ranking.onMatch(p, { ranked: !!r.ranked, placement, kills, base, xpBase, humans: Math.max(1, activeCount(r, 20000)), extra: { dur: Math.max(0, Math.round((nowMs() - r.start_at) / 1000)), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) } });   // streak, boosts, escudo, maestria, missões e histórico
+  clubs.onMatch(p, { placement, kills });
+  if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: nowMs() + REPLAY_TTL };   // replay disponível ~30 s após o fim da partida
   const trophiesDelta = x.trophiesDelta, xpGain = x.xpGain;
   p.xp += xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
   p.best_placement = Math.min(p.best_placement ?? 99, placement); dirty = true;
-  const result = { placement, kills, trophiesDelta, xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady };
+  const result = { placement, kills, trophiesDelta, xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady, ...(r.ranked ? { ranked: x.ranked } : {}) };
   m.rewarded = true; m.result = result; m.left = true;
   return { ...result, profile: profileOut(p) };
 }
@@ -277,6 +296,11 @@ async function api(req, res, route) {
       const u = new URL(req.url, 'http://x'), b = ranking.getBoard({ id: '', trophies: 0, ct: {} }, { scope: u.searchParams.get('scope') || 'global', key: u.searchParams.get('key') || '', off: +u.searchParams.get('off') || 0, lim: +u.searchParams.get('lim') || 50 });
       return send(res, 200, { players: b.entries, total: b.total, size: b.size, season: b.season });
     }
+    if (route === 'replay' && req.method === 'GET') {
+      const id = new URL(req.url, 'http://x').searchParams.get('id') || ''; if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw new HttpError(400, 'Replay inválido');
+      const buf = await replays.get(id); if (!buf) throw new HttpError(404, 'Replay não encontrado ou expirado (guardamos por 7 dias)');
+      res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cache-control': 'public, max-age=600', ...CORS }); return res.end(buf);
+    }
     if (route === 'player' && req.method === 'GET') {
       const r = ranking.publicProfile(new URL(req.url, 'http://x').searchParams.get('id') || ''); if (!r) throw new HttpError(404, 'Jogador não encontrado'); return send(res, 200, r);
     }
@@ -298,9 +322,10 @@ async function api(req, res, route) {
     ranking.touch(p, body, req.headers); mod.touch(p);
     const blocked = mod.gate(p, route); if (blocked) return send(res, 403, blocked);
     if (route.startsWith('mod/')) return send(res, 200, mod.publicHandle(route, p, body));
+    if (route.startsWith('club/')) return send(res, 200, clubs.handle(route, p, body));
     if (route.startsWith('rank/')) return send(res, 200, ranking.handle(route, p, body));
     switch (route) {
-      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p), mod: mod.summary(p) });
+      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p), mod: mod.summary(p), club: clubs.summary(p), season: ranking.seasonInfo() });
       case 'mm/queue': return send(res, 200, queue(p, body));
       case 'room/sync': return send(res, 200, sync(p, body));
       case 'room/leave': { const r = isId(body.roomId) ? rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return send(res, 200, { ok: true }); }

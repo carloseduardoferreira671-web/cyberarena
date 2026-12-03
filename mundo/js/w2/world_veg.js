@@ -6,6 +6,7 @@ import { NOISE_GLSL, WIND_GLSL, patchWorldVertex } from './world_shaders.js';
 
 export async function buildVegetation(ctx) {
   const { THREE, scene, CW, S, U, phys, heightAt, tex, Q, DOM, heightTex, maskTex, uDomain, WATER_Y, inPlatform, yieldUI } = ctx;
+  const LT = ctx.lite || null;   // v157: Mundo Aberto em perfil leve (opt-in; null = comportamento de sempre). Declarado aqui no topo: registerProp() usa antes da seção da grama
   const TH = ctx.TH || 'classic', FIRE = TH === 'fire', FOREST = TH === 'forest', ULTRA = !!ctx.ultra; let KIND = '';
   /* cores por tema: Vale em Chamas = madeira carbonizada e mato seco; Floresta Ancestral = verde profundo com musgo */
   const themed = (p, leaf) => {
@@ -326,7 +327,6 @@ export async function buildVegetation(ctx) {
   await yieldUI();
 
   /* ---------- grama na GPU: lâminas que acompanham o jogador, dobram com vento e com quem passa ---------- */
-  const LT = ctx.lite || null;   // v157: Mundo Aberto em perfil leve (opt-in; null = comportamento de sempre)
   const GR0 = [15, 20, 26][Q], GN0 = [9000, 20000, 36000][Q], GR = LT ? Math.min(GR0, LT.grassR) : GR0, GN = LT ? Math.min(GN0, LT.grass) : GN0;
   {
     const blade = new THREE.PlaneGeometry(0.09, 1, 1, 4); blade.translate(0, 0.5, 0);

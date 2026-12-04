@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8"><script src="../i18n.js"></script>
+<meta charset="utf-8"><script src="../ads.js"></script><script src="../i18n.js"></script><script src="../i18n-en.js"></script><script src="../i18n-es.js"></script><script src="../i18n-fr.js"></script><script src="../i18n-de.js"></script><script src="../i18n-ru.js"></script><script src="../i18n-ar.js"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#0b1220">
 <title>CyberArena · Vale Esmeralda</title>
@@ -316,7 +316,9 @@ html.cy-web #btns{bottom:calc(84px + var(--sa-b))}html.cy-web #emotes{bottom:cal
 <div id="ovRes" class="ov hidden"><div class="card panel"><div class="k">RESULTADO DA PARTIDA</div><h2 id="rTitle">#1</h2><div class="res"><div><small>COLOCAÇÃO</small><b id="rPl">#1</b></div><div><small>ABATES</small><b id="rK">0</b></div><div><small>TROFÉUS</small><b id="rT">+0</b></div></div>
   <div class="res"><div><small>XP GANHO</small><b id="rX">+0</b></div><div><small>NÍVEL</small><b id="rL">1</b></div><div><small>RANK</small><b id="rR" style="font-size:15px">Bronze</b></div></div>
   <div class="xpb"><i id="rXb"></i></div><small id="rNote" style="display:block;margin-top:8px;opacity:.7"></small>
+  <div id="rDbl" class="hidden" style="margin:8px 0;font-weight:800;color:#7cffb0"></div><button id="bDouble" class="hidden" style="width:100%;margin:8px 0;padding:11px;border-radius:12px;border:1px solid #ffd24a;background:linear-gradient(90deg,#7a4a00,#c98a00);color:#fff;font-weight:800;animation:adpulse 1.4s infinite">🎬 DOBRAR TROFÉUS E RECOMPENSAS (ANÚNCIO)</button><style>@keyframes adpulse{50%{box-shadow:0 0 18px #ffc83a}}</style>
   <div class="row"><button id="bLobby" class="prim">VOLTAR AO LOBBY</button></div></div></div>
+<div id="ovRevive" class="ov hidden" style="z-index:40;background:rgba(4,8,18,.72)"><div class="card panel"><div class="k">VOCÊ CAIU</div><h2>Reviver agora?</h2><p style="opacity:.8;margin:2px 0 10px">Você está protegido. Assista a um anúncio para voltar à luta.</p><div style="height:8px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;margin:6px 0 4px"><i id="rvBar" style="display:block;height:100%;width:100%;background:linear-gradient(90deg,#ff5a4a,#ffd24a)"></i></div><div style="font-weight:800;font-size:22px;margin-bottom:10px"><span id="rvT">7</span> s</div><div class="row"><button id="bReviveNo">DESISTIR</button><button id="bRevive" class="prim">▶ REVIVER (ASSISTIR ANÚNCIO)</button></div></div></div>
 <div id="ovExit" class="ov hidden"><div class="card panel"><div class="k">SAIR</div><h2 id="exT">Sair da partida?</h2><p id="exP" style="opacity:.8">Você será eliminado e receberá o resultado atual.</p><div class="row"><button id="bExNo">CONTINUAR</button><button id="bExYes" class="prim">SAIR</button></div></div></div>
 <div id="settings" class="ov hidden"><div class="card panel"><div class="stk"><div><div class="k">CONFIGURAÇÕES</div><h2>Gráficos e controles</h2></div><button id="bSetX" class="prim" aria-label="Fechar">✕</button></div>
   <label>Idioma<button type="button" id="sLang" data-lang-label translate="no" onclick="I18N.openPicker()" style="min-width:150px;padding:8px 12px"></button></label>

@@ -28,6 +28,7 @@ export const LIMITS = {
   mid:     { pr: 1.25,     mpx: 0.75,     shadowMap: 1024, cine: 1, aa: false, tex: '1k' },
   high:    { pr: 1.5,      mpx: 1.1,      shadowMap: 2048, cine: 1, aa: false, tex: '1k' },
   desktop: { pr: Infinity, mpx: Infinity, shadowMap: 4096, cine: 4, aa: true,  tex: '4k' },
+  proven:  { pr: 2.5,      mpx: 2.6,      shadowMap: 4096, cine: 4, aa: true,  tex: '2k' },   // celular que PROVOU ficar liso no teste do tutorial: gráficos e efeitos no máximo (a qualidade adaptativa ainda protege)
 };
 
 /* classifica a GPU pelo nome (WEBGL_debug_renderer_info). 0 = fraca · 1 = média/desconhecida · 2 = forte */
@@ -61,7 +62,7 @@ export function classify({ touch, gpu, mem, cores }) {
   return PROFILES[Math.min(gpuClass(gpu), memT, coreT)];                         // o pior sinal manda: um gargalo basta para travar
 }
 
-let cache = null;
+let cache = null; export const DEVINFO = { hopeless: false };
 export function detectDevice() {
   if (cache) return cache;
   const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || location.hostname === 'appassets.androidplatform.net';
@@ -69,6 +70,12 @@ export function detectDevice() {
   let profile = classify({ touch, gpu: gl.gpu, mem, cores });
   const force = URLQ.get('perf');
   if (force && (PROFILES.includes(force) || force === 'desktop')) profile = force;
+  else {   // teste de fluidez do tutorial (probe=1) e resultado guardado (gfxproof=max)
+    let proof = ''; try { proof = localStorage.getItem('cyberarena.gfxproof') || ''; } catch (e) { }
+    const hopeless = gpuClass(gl.gpu) === 0 && (/swiftshader|llvmpipe|software/i.test(gl.gpu) || (mem > 0 && mem <= 2));
+    if (touch && !hopeless && (proof === 'max' || URLQ.get('probe') === '1')) profile = 'proven';
+    DEVINFO.hopeless = hopeless;
+  }
   cache = { touch, gpu: gl.gpu, maxTex: gl.maxTex, mem, cores, profile, limits: LIMITS[profile], forced: !!force };
   try { console.info('[perf] perfil:', profile, '| GPU:', gl.gpu || '?', '| RAM:', mem || '?', '| núcleos:', cores || '?', '| textura máx.:', gl.maxTex); } catch (e) { }
   return cache;
@@ -120,6 +127,7 @@ export function texMaxTier(quality, dev = detectDevice()) {
   const order = ['1k', '2k', '4k'], cap = order.indexOf(dev.limits.tex);
   let want = 0;
   if (dev.profile === 'desktop' && quality !== 'low') { const mem = navigator.deviceMemory || 4; want = mem >= 8 ? 2 : mem >= 6 ? 1 : 0; }
+  if (dev.profile === 'proven' && quality !== 'low' && quality !== 'ultra') want = 1;
   if (dev.maxTex < 4096) want = Math.min(want, 1);
   return order[Math.min(want, cap)];
 }

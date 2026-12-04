@@ -116,7 +116,7 @@ function ready() {
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let bar = null, sheet = null, packs = [], busy = false, cur = null, errMsg = '', note = '';
 const prog = {};                                   // id -> 0..1 enquanto baixa
-const curChar = () => { try { return (window.__curChar && window.__curChar()) || 'nexus'; } catch (_) { return 'nexus'; } };
+const curChar = () => { try { return (window.__curChar && window.__curChar()) || 'cyber'; } catch (_) { return 'cyber'; } };
 const needIds = () => ['cyber', curChar()].filter((v, i, a) => a.indexOf(v) === i);
 const missing = () => packs.filter(p => !p.installed);
 const missingNeeded = () => packs.filter(p => !p.installed && needIds().includes(p.id));

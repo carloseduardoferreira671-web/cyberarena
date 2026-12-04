@@ -4,7 +4,7 @@
 import { armOffline, offToast } from './offguard.js';
 import { PACKS_ON, status } from '../mundo/js/packs.js';
 const $ = id => document.getElementById(id);
-const curChar = () => { try { return (window.__curChar && window.__curChar()) || 'nexus'; } catch (_) { return 'nexus'; } };
+const curChar = () => { try { return (window.__curChar && window.__curChar()) || 'cyber'; } catch (_) { return 'cyber'; } };
 async function resReady() {
   try { if (!PACKS_ON) return true; const l = await status(); return ['cyber', curChar()].every(id => (l.find(p => p.id === id) || {}).installed); } catch (_) { return false; }
 }

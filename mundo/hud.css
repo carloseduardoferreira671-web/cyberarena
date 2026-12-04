@@ -229,3 +229,6 @@ body.tut-on.tut-hide-box #tutBox{display:none}
 body.cinematic-mode .touch-controls,body.cinematic-mode .action-buttons,body.cinematic-mode #joy,body.cinematic-mode #btns{opacity:.08 !important;transition:opacity .25s ease-out}
 body.cinematic-mode .hud-secondary,body.cinematic-mode #top,body.cinematic-mode #feed,body.cinematic-mode #mmWrap,body.cinematic-mode #chatPanel,body.cinematic-mode #chatLog{opacity:.08 !important;pointer-events:none;transition:opacity .25s ease-out}
 #joy,#btns,#top,#feed,#mmWrap,#chatPanel,#chatLog{transition:opacity .25s ease-out}
+
+/* v212: poderes bloqueados por nível */
+.ab.locked{display:none!important}   /* poder ainda não liberado neste nível: o botão nem aparece */

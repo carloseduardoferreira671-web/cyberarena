@@ -281,6 +281,7 @@
         else if (m.type === 'characterData') { const v = m.target.nodeValue; if (v && LET.test(v)) enqueue(m.target); }
         else if (m.type === 'attributes') enqueue({ __attr: m.attributeName, el: m.target, nodeType: 0, isConnected: true });
       }
+      clearTimeout(qT); drain();      // síncrono (antes da pintura): sem piscar em português
     });
     mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   }

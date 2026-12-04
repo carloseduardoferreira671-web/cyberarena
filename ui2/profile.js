@@ -9,7 +9,7 @@ const DAY=864e5,CD=15*DAY;
 const remote=()=>typeof cyberRemoteMode!=='undefined'&&cyberRemoteMode;
 const uid=()=>{let u=localStorage.getItem('cyberarena.uid');if(!/^\d{9}$/.test(u||'')){u=String(100000000+Math.floor(Math.random()*899999999));try{localStorage.setItem('cyberarena.uid',u)}catch(_){}}return u};
 const fmtId=u=>u.replace(/(\d{3})(?=\d)/g,'$1 ');
-const curChar=()=>{const c=(jget('cyberarena.identity',{})||{}).char;return CHN[c]?c:'nexus'};
+const curChar=()=>{const c=(jget('cyberarena.identity',{})||{}).char;return CHN[c]?c:'cyber'};
 const nameCost=()=>{const n=player.name_changes||0;return n===0?0:n===1?10:25};
 const nextAt=()=>{const n=player.name_changes||0;const t=player.name_changed_at||jget('cyberarena.namechg',{}).t||0;return n===0?0:t+CD};
 function toast(t){let e=$('pfToast');if(!e){e=document.createElement('div');e.id='pfToast';document.body.appendChild(e)}e.textContent=t;e.classList.remove('on');void e.offsetWidth;e.classList.add('on');}

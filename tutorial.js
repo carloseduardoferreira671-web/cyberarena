@@ -160,16 +160,15 @@ async function part1() {
   await tap('#modesScreen .mm-card[data-id="battle"] .mm-go', 'BATALHA · 16 JOGADORES', 'Esse é o modo principal: 16 jogadores, só um fica de pé. Toque em ESCOLHER.', { step: '3 · MAPAS' });
   await sleep(500);
   // 4 · gráficos
-  await tap('.lobby-settings', 'CONFIGURAÇÕES', 'Vamos ajustar os gráficos para o jogo rodar liso. Toque na engrenagem.', { step: '4 · GRÁFICOS' });
+  await tap('.lobby-settings', 'CONFIGURAÇÕES', 'Vamos ver como estão os gráficos. Toque na engrenagem.', { step: '4 · GRÁFICOS' });
   await waitFor(() => vis($('gfxQuality')));
-  try { window.setGraphicsQuality('ultra'); window.syncGraphicsUI && window.syncGraphicsUI(); } catch (_) { }
-  await point('#gfxQuality', 'GRÁFICOS: ULTRA LEVE', 'Deixei no ULTRA LEVE para rodar liso em qualquer aparelho. Se o seu aparelho for bom, você poderá aumentar os gráficos depois.', 'ENTENDI', { step: '4 · GRÁFICOS' });
+  await point('#gfxQuality', 'GRÁFICOS: ANALISADOS', 'O jogo já analisou o seu celular. Na partida guiada ele testa se roda liso: se rodar, liga os gráficos e os efeitos cinematográficos no MÁXIMO sozinho. Só reduz se o aparelho for bem fraco mesmo.', 'ENTENDI', { step: '4 · GRÁFICOS' });
   await tap('.settings-done', 'PRONTO', 'Toque em PRONTO para fechar.', { step: '4 · GRÁFICOS' });
   await sleep(500);
   await playStep();
 }
 async function playStep() {
-  const goTut = () => { st.stage = 'inmatch'; st.matched = false; save(st); try { window.openWorldRaw('battle', '&tut=1&offline=1&perf=low', ''); } catch (e) { console.warn(e); } };
+  const goTut = () => { st.stage = 'inmatch'; st.matched = false; save(st); try { window.openWorldRaw('battle', '&tut=1&offline=1&probe=1', ''); } catch (e) { console.warn(e); } };
   const orig = window.startGame; window.startGame = () => { window.startGame = orig; goTut(); };
   const ok = await tap('.l2-play', 'SUA PRIMEIRA PARTIDA', 'Essa partida é guiada: eu vou te ensinar a lutar. Toque em JOGAR!', { step: '5 · JOGAR' });
   if (!ok) window.startGame = orig;

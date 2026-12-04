@@ -9,7 +9,7 @@ const CHARS = [{ id: 'nexus', name: 'NEXUS', t: 'CONTROLE', d: 'Agente ciborgue 
   { id: 'cyber', name: 'CYBER', t: 'EQUILIBRADO', d: 'O original. A menor vida e o maior dano dos três, com feixe devastador de longo alcance e um super letal.' },
   { id: 'atlas', name: 'ATLAS', t: 'TANQUE', d: 'Combatente de força extrema semi-humano: o mais rápido dos três e o segundo em vida. Reflete dano e leva a luta ao abismo.' }];
 const $ = id => document.getElementById(id);
-const curChar = () => ['cyber', 'nexus', 'atlas'].includes(getIdentity().char) ? getIdentity().char : 'nexus';
+const curChar = () => ['cyber', 'nexus', 'atlas'].includes(getIdentity().char) ? getIdentity().char : 'cyber';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const net = new Net(getIdentity()); window.caNet = net;
 const S = { mode: localStorage.getItem('cyberarena.mode') || 'battle', code: sessionStorage.getItem('cyberarena.code') || '', profile: null, party: '' };
@@ -59,7 +59,7 @@ function portraitOpts(f, char) {
 }
 function heroFrame(id, cls) { const el = document.createElement('div'); el.id = id; el.className = cls; el.innerHTML = '<span class="hero3d-ld">CARREGANDO…</span>'; mountHero(el); return el; }
 function sendSkin(id) { for (const el of document.querySelectorAll('.hero3d')) if (!el._mate) try { el._p && el._p.setSkin(id); } catch (_) { } }
-function setChar(c) { saveIdentity({ char: c }); for (const el of document.querySelectorAll('.hero3d')) { if (el._mate) continue; if (el._need) { el._need = false; el.innerHTML = '<span class="hero3d-ld">CARREGANDO…</span>'; mountHero(el); continue; } if (el._p && el._char !== c) { try { el._p.dispose(); } catch (_) { } el._p = null; el.innerHTML = '<span class="hero3d-ld">CARREGANDO…</span>'; mountHero(el); } } renderChars(); }
+function setChar(c) { if (window.CharOwn && !CharOwn.has(c)) { CharOwn.offer(c); return; } saveIdentity({ char: c }); for (const el of document.querySelectorAll('.hero3d')) { if (el._mate) continue; if (el._need) { el._need = false; el.innerHTML = '<span class="hero3d-ld">CARREGANDO…</span>'; mountHero(el); continue; } if (el._p && el._char !== c) { try { el._p.dispose(); } catch (_) { } el._p = null; el.innerHTML = '<span class="hero3d-ld">CARREGANDO…</span>'; mountHero(el); } } renderChars(); }
 function playHero(id, name) { try { $(id)._p.play(name); } catch (_) { } }
 window.cyberPreview = n => playHero('charHero', n);   // botão ▶ dos ataques na tela de personagens
 function pauseHeroes(p) { for (const el of document.querySelectorAll('.hero3d')) { el._paused = p; if (p) { if (el._p) { try { el._p.dispose(); } catch (_) { } el._p = null; el.innerHTML = ''; } } else mountHero(el); } }
@@ -159,17 +159,16 @@ function buildCharacters() {
   page.className = 'character-page l3d-char';
   page.innerHTML = `<div class="lc-view panel"></div><div class="lc-side panel"><small class="l3d-k" id="lcKind">PERSONAGEM</small><h2 id="lcName">NEXUS</h2>
     <div class="lc-chars">${CHARS.map(c => `<button data-char="${c.id}">${c.name}<small>${c.t}</small></button>`).join('')}</div>
-    <p class="lc-desc" id="lcDesc"></p>
-    <div class="lc-name"><input id="lcNameIn" maxlength="16" placeholder="Seu nome"><button id="lcNameOk">SALVAR NOME</button></div></div>`;
+    <p class="lc-desc" id="lcDesc"></p></div>`;
   page.querySelector('.lc-view').appendChild(heroFrame('charHero', 'hero3d char-hero'));
   page.querySelectorAll('.lc-chars button').forEach(b => b.onclick = () => setChar(b.dataset.char));
-  $('lcNameOk').onclick = async () => { if (window.cyberOfflineMode) { toast('Indisponível no modo offline. Conecte-se à internet para usar.'); return; } const n = $('lcNameIn').value.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 16); if (n.length < 2) { toast('Nome muito curto'); return; } saveIdentity({ name: n }); const p = await net.profile({ name: n }); S.profile = p; renderProfile(); toast('Nome salvo!'); };
 }
 function renderChars() {
   const c = curChar(), d = CHARS.find(x => x.id === c) || CHARS[0], set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcName', d.name); set('lcKind', d.t); set('lcDesc', d.d);
-  document.querySelectorAll('.lc-chars button').forEach(b => b.classList.toggle('on', b.dataset.char === c));
+  document.querySelectorAll('.lc-chars button').forEach(b => { b.classList.toggle('on', b.dataset.char === c); const lk = window.CharOwn && !CharOwn.has(b.dataset.char); b.classList.toggle('lockedc', !!lk); const sm = b.querySelector('small'); if (sm) sm.textContent = lk ? '🔒 ' + CharOwn.REQ[b.dataset.char].gems + ' 💎' : (CHARS.find(x => x.id === b.dataset.char) || {}).t; });
 }
+window.cyberRenderChars = renderChars; window.cyberSetChar = setChar;
 function renderProfile() {
   const p = S.profile; if (!p) return; const r = p.rank || rankOf(p.trophies), tier = ['', 'I', 'II', 'III'][r.tier] || '';
   if ($('mcRank')) $('mcRank').textContent = `🏆 ${p.trophies} · ${r.name} ${tier} · Nv ${p.level}`;
@@ -178,11 +177,14 @@ function renderProfile() {
   const set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcT', p.trophies); set('lcR', r.name + ' ' + tier); set('lcL', p.level); set('lcW', p.wins); set('lcK', p.kills); set('lcM', p.matches);
   if ($('lcXp')) $('lcXp').style.width = (p.levelXp / p.levelNext * 100) + '%'; set('lcXpT', `${p.levelXp} / ${p.levelNext} XP para o nível ${p.level + 1}` + (p.offline ? ' · offline' : ''));
-  if ($('lcNameIn') && !$('lcNameIn').value) $('lcNameIn').value = p.name || '';
 }
 async function refreshProfile() { S.profile = await net.profile(); renderProfile(); if (S.profile && S.profile.season && window.cyberSyncPassSeason) window.cyberSyncPassSeason(S.profile.season); import('./moderation_ui.js').then(m => m.checkAccount(net, S.profile)).catch(() => { }); }
 let toastT = 0; function toast(t) { let el = $('l3dToast'); if (!el) { el = document.createElement('div'); el.id = 'l3dToast'; document.body.appendChild(el); } el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3200); }
 
 try { if (getIdentity().skin !== 'cyber') saveIdentity({ skin: 'cyber' }); } catch (_) { }
+/* O nome do PERFIL é o único nome do jogo: partida, ranking, amigos, tudo usa ele. */
+let _nm = '';
+function syncName() { try { const n = (typeof player !== 'undefined' && player && player.player_name || '').trim().slice(0, 16); if (!n || n === _nm) return; _nm = n; if (getIdentity().name !== n) { saveIdentity({ name: n }); net.profile({ name: n }).then(p => { S.profile = p; try { renderProfile(); } catch (_) { } }).catch(() => { }); } } catch (_) { } }
+setInterval(syncName, 700); setTimeout(syncName, 300);
 buildCharacters(); renderMode(); renderChars(); refreshProfile();
 initParty({ net, S, hooks, $, esc, toast, getIdentity, saveIdentity, SKINS, mountHero, openWorld, renderMode, refreshProfile });

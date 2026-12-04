@@ -11,7 +11,7 @@ const E={MAXLV:20,DAY:{coins:600,fichas:35},SOFT:.2,GEM_COIN:25,GEM_FICHA:5,XCH_
 /* progresso por CONTA: níveis/XP dos personagens, garantias das caixas e limite de troca são guardados por conta.
    As chaves 'cyberarena.chars.v1' etc. sempre guardam a conta ativa (game.js lê direto); ao trocar de conta, a anterior é guardada e a nova é carregada.
    Conta nova começa do zero; no primeiro uso depois desta atualização, o que já existia continua com quem está logado agora. */
-const SLOT_KEYS=['cyberarena.chars.v1','cyberarena.pity.v1','cyberarena.xch.v1','cyberarena.econseen'];
+const SLOT_KEYS=['cyberarena.own.v1','cyberarena.chars.v1','cyberarena.pity.v1','cyberarena.xch.v1','cyberarena.econseen'];
 function ensureSlot(){
   try{
     const id=typeof activeCyberAccountId!=='undefined'?(activeCyberAccountId||''):'',owner=localStorage.getItem('cyberarena.slot');
@@ -32,7 +32,7 @@ const jget=(k,d)=>{if(SLOT_KEYS.includes(k))ensureSlot();try{return JSON.parse(l
 const jset=(k,v)=>{if(SLOT_KEYS.includes(k))ensureSlot();try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const CH={nexus:'NEXUS',cyber:'CYBER',atlas:'ATLAS'};
-const curChar=()=>{const c=(jget('cyberarena.identity',{})||{}).char;return CH[c]?c:'nexus'};
+const curChar=()=>{const c=(jget('cyberarena.identity',{})||{}).char;return CH[c]?c:'cyber'};
 const remote=()=>typeof cyberRemoteMode!=='undefined'&&cyberRemoteMode;
 /* ---- personagens ---- */
 const chars=()=>{const c=jget('cyberarena.chars.v1',{});for(const k in CH)c[k]=Object.assign({lvl:1,xp:0,ms:[]},c[k]);return c};
@@ -54,6 +54,7 @@ function applyMatch(r){
   if(remote())return; const id=String(r.matchId||'')+'|'+r.placement+'|'+r.kills; if(seen.has(id))return; seen.add(id);jset('cyberarena.econseen',[...seen].slice(-30));
   const raw=matchReward(r), e=econ(), f=(have,cap,n)=>{const room=Math.max(0,cap-have),full=Math.min(n,room);return full+Math.max(0,Math.round((n-full)*E.SOFT))};
   const coins=f(e.coins,E.DAY.coins,raw.coins), fichas=Math.max(1,f(e.fichas,E.DAY.fichas,raw.fichas));
+  try{const b=JSON.parse(localStorage.getItem('cyberarena.adboost')||'{}');if(b.xp>0){raw.xp*=2;raw.acc*=2;b.xp--;localStorage.setItem('cyberarena.adboost',JSON.stringify(b));window.__adUsed&&window.__adUsed('xp')}}catch(_){}   // v211: dobro de XP da roleta
   e.coins+=raw.coins;e.fichas+=raw.fichas;jset('cyberarena.econ.v1',e);
   const ch=CH[r.char]?r.char:curChar(); addCharXp(ch,raw.xp);
   player.coins+=coins;player.cyber_fichas+=fichas;addXP(raw.acc);saveGame();renderAll();
@@ -61,6 +62,13 @@ function applyMatch(r){
   setTimeout(()=>{try{startGenericRewardSequence([{kind:'coins',amount:coins},{kind:'tokens',amount:fichas},{kind:'xp',amount:raw.xp}],'PARTIDA · '+(r.placement===1?'VITÓRIA':'#'+r.placement)+(capped?' · LIMITE DIÁRIO (ganho reduzido)':''))}catch(_){}},1200);
 }
 addEventListener('message',ev=>{const d=ev.data;if(d&&d.type==='cyberarena:match-result'&&d.result&&!d.result.noprog&&!window.cyberOfflineMode)applyMatch(d.result)});
+/* v211: "dobrar recompensas" do fim da partida (anúncio): entrega mais uma vez o ganho da partida */
+function applyBonus(r){
+  if(remote())return; const raw=matchReward(r),ch=CH[r.char]?r.char:curChar();
+  addCharXp(ch,raw.xp);player.coins+=raw.coins;player.cyber_fichas+=raw.fichas;addXP(raw.acc);saveGame();renderAll();
+  setTimeout(()=>{try{startGenericRewardSequence([{kind:'coins',amount:raw.coins},{kind:'tokens',amount:raw.fichas},{kind:'xp',amount:raw.xp}],'DOBRO · ANÚNCIO')}catch(_){}},200);
+}
+addEventListener('message',ev=>{const d=ev.data;if(d&&d.type==='cyberarena:match-double'&&d.result&&!window.cyberOfflineMode)applyBonus(d.result)});
 /* ---- evolução de personagem ---- */
 function levelUp(id,useGems){
   if(remote()){showModal('EVOLUÇÃO','Indisponível','A evolução funciona no modo local por enquanto.');return}
@@ -85,16 +93,18 @@ function celebrate(id,a,b,rw){
 }
 window.econLevelUp=levelUp;
 function hitRows(h,hn){return h.map((x,i)=>{const num=typeof x.v==='number';return `<div class="cs-h"><span>${esc(x.n)}</span><b>${num?nf(x.v):esc(x.v)}</b>${num&&hn&&hn[i].v>x.v?`<s>➜ ${nf(hn[i].v)}</s>`:''}</div>`}).join('')}
+let LK=null;
 function atkCard(tag,d,dn,slot,prev,note){
+  const need=LK&&window.CYBER_STATS&&slot!=='combo'?window.CYBER_STATS.unlockLv(slot):1,lockTag=LK&&need>LK.L?`<em class="cs-lock">🔒 NÍVEL ${need}</em>`:(need>1?`<em class="cs-lock ok">✔ NV ${need}</em>`:'');
   const pv=prev?`<button class="cs-pv" onclick="cyberPreview('${prev}')" aria-label="Ver animação">▶</button>`:'';
-  return `<div class="cs-atk"><div class="cs-ah"><i>${tag}</i><b>${esc(d.name)}</b>${d.cd?`<em>recarga ${d.cd} s</em>`:''}${pv}</div>${d.info?`<p>${esc(d.info)}</p>`:''}${hitRows(d.hits,dn&&dn.hits)}${note?`<div class="cs-note">${note}</div>`:''}</div>`;
+  return `<div class="cs-atk"><div class="cs-ah"><i>${tag}</i><b>${esc(d.name)}</b>${lockTag}${d.cd?`<em>recarga ${d.cd} s</em>`:''}${pv}</div>${d.info?`<p>${esc(d.info)}</p>`:''}${hitRows(d.hits,dn&&dn.hits)}${note?`<div class="cs-note">${note}</div>`:''}</div>`;
 }
 function renderEvo(){
   const page=document.querySelector('#characters .lc-side');if(!page)return;
   let b=$('evoBox');if(!b){b=document.createElement('div');b.id='evoBox';const ref=page.querySelector('.lc-chars');if(ref)ref.insertAdjacentElement('afterend',b);else page.appendChild(b);}
   const id=curChar(),c=chars()[id],L=c.lvl;
   const sig=[id,L,c.xp,player.coins,player.cyber_fichas,player.gems].join('|');if(b.dataset.sig===sig)return;b.dataset.sig=sig;
-  const s=statsOf(id,L),max=L>=E.MAXLV,n=max?s:statsOf(id,L+1);
+  LK={id,L};const s=statsOf(id,L),max=L>=E.MAXLV,n=max?s:statsOf(id,L+1);
   const st=(t,v,nv,u,sub)=>`<div><em>${t}</em><b>${nf(v)}${u||''}</b>${nv>v?`<s>➜ ${nf(nv)}</s>`:''}${sub?`<small>${sub}</small>`:''}</div>`;
   const stats=`<div class="ev-stats cs-stats">${st('VIDA',s.hp,n.hp)}${st('VELOCIDADE',s.spd,n.spd)}${st('DANO DO COMBO',s.comboTotal,n.comboTotal,'','3 socos')}${st('REGENERAÇÃO',s.regen,n.regen,'/s','após 6 s sem dano')}${st('CURA DO KIT',s.kit,n.kit)}${st('PODER POR COMBO',s.comboPower,s.comboPower,'','de 100 · '+Math.ceil(100/s.comboPower)+' combos = super')}</div>`;
   const combo={name:'COMBO',info:'3 golpes seguidos. Cada golpe que acerta gera poder para o super.',hits:s.combo.map(x=>({n:x.n+' · +'+x.pw+' poder',v:x.v}))};
@@ -128,7 +138,8 @@ async function newOpenBox(type,afterComplete=null,options={}){
   else{ if(used>=BOX_DAILY_LIMIT){showModal(B.name,'Limite diário','Você já abriu '+BOX_DAILY_LIMIT+' caixas deste tipo hoje. Volte amanhã!');return}
        if(B.cost&&player.cyber_fichas<B.cost){showModal(B.name,'Fichas insuficientes','Custa '+B.cost+' Cyber Fichas. Você tem '+player.cyber_fichas+'.');return}
        if(B.cost)player.cyber_fichas-=B.cost; dayBox()[type]=used+1; }
-  const r=roll(type),gc=R(...B.coin),gf=R(...B.fich);player.coins+=gc;player.cyber_fichas+=gf;
+  const r=roll(type),gc=R(...B.coin),gf=R(...B.fich);
+  let drop=null;{const un=window.CharOwn?CharOwn.locked():[],P=[0,.6,2.5,12][r];if(un.length&&Math.random()*100<P)drop=un[Math.floor(Math.random()*un.length)]}   // v212: personagem novo em caixa (raro; lendária tem mais chance)player.coins+=gc;player.cyber_fichas+=gf;
   let extraLabel='',extraType='',charXp=0;
   if(r===0){const v=Math.round(gc*.6);player.coins+=v;extraLabel='+'+v+' moedas';extraType='MOEDAS'}
   else if(r===1){const v=Math.round(gf*1.5)+B.bonus;player.cyber_fichas+=v;extraLabel='+'+v+' Cyber fichas';extraType='CYBER FICHAS';charXp=40}
@@ -136,6 +147,7 @@ async function newOpenBox(type,afterComplete=null,options={}){
   else{const v=R(5,10);player.gems+=v;extraLabel='+'+v+' gemas';extraType='GEMAS';charXp=300}
   if(charXp)addCharXp(curChar(),charXp);
   addXP(10);saveGame();renderAll();
+  if(drop){CharOwn.grant(drop);const _ac=afterComplete;afterComplete=()=>{try{_ac&&_ac()}catch(_){}setTimeout(()=>CharOwn.announce(drop),300)}}
   showChestOpening(type,{fromInventory:fromInv,guaranteedCoins:gc,guaranteedTokens:gf,extraLabel,extraType,extraChance:[60,30,10,2][r],charXp,rarity:r,sourceTitle:B.name+' · '+RAR[r]},afterComplete);
   const ov=$('chestOpening');ov.dataset.rarity=r;ov.dataset.go='0';let tag=$('chestRarity');if(!tag){tag=document.createElement('div');tag.id='chestRarity';ov.appendChild(tag)}tag.textContent=RAR[r];
   const ph=$('chestPhase');if(ph)ph.textContent='TOQUE NA CAIXA PARA ABRIR';
@@ -179,5 +191,5 @@ setInterval(()=>{if(document.querySelector('#characters:not(.hidden)'))try{rende
 document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('.lc-chars button')){const b=$('evoBox');if(b)b.dataset.sig='';setTimeout(renderEvo,60)}},true);
 /* e-mail de boas-vindas (uma vez) */
 setTimeout(()=>{try{if(remote()||localStorage.getItem('cyberarena.welcome.v1'))return;if(typeof player==='undefined'||!player)return;player.inbox=player.inbox||[];player.inbox.push({id:'welcome-'+Date.now(),type:'welcome',title:'BEM-VINDO À CYBER ARENA',createdAt:Date.now(),rewards:[{kind:'coins',amount:150},{kind:'tokens',amount:10}]});localStorage.setItem('cyberarena.welcome.v1','1');saveGame();renderAll();}catch(_){}},4000);
-window.ECON=E;window.__econ={BOX,RAR,chars,costOf,statsOf,matchReward,applyMatch,roll,levelUp,curChar};
+window.ECON=E;window.__econ={BOX,RAR,chars,costOf,statsOf,matchReward,applyMatch,applyBonus,addCharXp,roll,levelUp,curChar};
 })();

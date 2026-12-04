@@ -73,7 +73,7 @@ export function initParty(C) {
   async function poll() {
     clearTimeout(P.timer); if (P.busy) { P.timer = setTimeout(poll, 200); return; }
     P.busy = true; const id = getIdentity(), out = P.out.splice(0, 40), lead = P.party && P.party.leader === id.playerId;
-    const body = { since: P.cursor, sigSince: P.sigCursor, name: id.name, skin: id.skin, char: ['cyber', 'nexus', 'atlas'].includes(id.char) ? id.char : 'nexus', out };
+    const body = { since: P.cursor, sigSince: P.sigCursor, name: id.name, skin: id.skin, char: ['cyber', 'nexus', 'atlas'].includes(id.char) ? id.char : 'cyber', out };
     if (lead) { body.mode = S.mode; body.code = S.code || null; }
     try { const r = await net.post('social/sync', body); P.fails = 0; P.offline = false; P.unsupported = false; apply(r); }
     catch (e) {
@@ -249,7 +249,6 @@ export function initParty(C) {
         <div id="pfNote" class="pf-note hidden"></div>
         <div class="pf-me">
           <div class="pf-code"><small>SEU CÓDIGO DE AMIGO</small><b id="pfCode">------</b><span><button id="pfCopy">COPIAR</button><button id="pfShare">ENVIAR</button></span></div>
-          <div class="pf-name"><small>SEU NOME NO ONLINE</small><span><input id="pfName" maxlength="16" autocomplete="off"><button id="pfNameOk">SALVAR</button></span></div>
         </div>
         <div class="pf-add"><input id="pfAdd" maxlength="6" placeholder="CÓDIGO DO AMIGO" autocomplete="off"><button id="pfAddBtn" class="l3d-prim">ADICIONAR</button></div>
         <div id="pfLists"></div></div>`;
@@ -258,10 +257,6 @@ export function initParty(C) {
       $('pfClose').onclick = closePanel;
       $('pfCopy').onclick = () => { if (!P.fcode) return; navigator.clipboard?.writeText(P.fcode); toast('Código copiado!'); };
       $('pfShare').onclick = () => { const t = `Me adiciona no CyberArena! Meu código de amigo: ${P.fcode}`; if (navigator.share) navigator.share({ title: 'CyberArena', text: t }).catch(() => { }); else { navigator.clipboard?.writeText(t); toast('Mensagem copiada!'); } };
-      $('pfNameOk').onclick = async () => {
-        const n = $('pfName').value.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 16); if (n.length < 2) { toast('Nome muito curto'); return; }
-        saveIdentity({ name: n }); await net.profile({ name: n }); refreshProfile(); poke(); toast('Nome salvo!');
-      };
       const add = async () => {
         const c = $('pfAdd').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length < 6) { toast('O código tem 6 letras/números'); return; }
         const r = await act('friend/add', { code: c }); if (!r) return; $('pfAdd').value = '';
@@ -270,7 +265,7 @@ export function initParty(C) {
       $('pfAddBtn').onclick = add; $('pfAdd').addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
       $('pfLists').addEventListener('click', onListClick);
     }
-    P.panel = true; m.classList.remove('hidden'); $('pfName').value = getIdentity().name || ''; renderPanel(); poke();
+    P.panel = true; m.classList.remove('hidden'); renderPanel(); poke();
   }
   function closePanel() { P.panel = false; const m = $('pfPanel'); if (m) m.classList.add('hidden'); }
   let armed = '', armT = 0;

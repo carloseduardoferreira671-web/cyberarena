@@ -278,6 +278,30 @@ function finish(p, body) {
   return { ...result, profile: profileOut(p) };
 }
 
+const TR_CACHE = new Map();
+async function translateRoute(req, res) {
+  const u = new URL(req.url, 'http://x'), sl = u.searchParams.get('sl') || 'auto', tl = u.searchParams.get('tl') || '', q = (u.searchParams.get('q') || '').slice(0, 3500);
+  if (!/^[A-Za-z-]{2,8}$/.test(tl) || !/^[A-Za-z-]{2,8}$/.test(sl) || !q) return send(res, 400, { error: 'parâmetros' });
+  const key = sl + '|' + tl + '|' + q, hit = TR_CACHE.get(key); if (hit) return send(res, 200, { text: hit, cached: true });
+  const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl + '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(8000) });
+  if (!r.ok) return send(res, 502, { error: 'tradutor ' + r.status });
+  const j = await r.json(), text = j[0].map(s => s[0]).join('');
+  if (TR_CACHE.size > 30000) TR_CACHE.delete(TR_CACHE.keys().next().value); TR_CACHE.set(key, text);
+  return send(res, 200, { text });
+}
+
+/* v211: bônus de anúncio no fim da partida — repete UMA vez o ganho de troféus/XP da partida (só se foi positivo) */
+function adBonus(p, body) {
+  const roomId = body.roomId; if (!isId(roomId)) throw new HttpError(400, 'Sala inválida');
+  const r = rooms.get(roomId); const m = r?.members.get(p.id);
+  if (!m || !m.rewarded || !m.result) throw new HttpError(409, 'Partida ainda sem resultado');
+  if (m.bonus) return { ...m.bonus, profile: profileOut(p) };
+  const d = Math.max(0, Number(m.result.trophiesDelta) || 0), xp = Math.max(0, Number(m.result.xpGain) || 0);
+  if (m.result.frozen) return { trophiesDelta: 0, xpGain: 0, profile: profileOut(p) };
+  p.trophies = (p.trophies || 0) + d; p.xp += xp; dirty = true; m.bonus = { trophiesDelta: d, xpGain: xp };
+  return { ...m.bonus, profile: profileOut(p) };
+}
+
 /* ---------------- HTTP ---------------- */
 const send = (res, status, data) => { /*gz-api*/ const b = JSON.stringify(data), h = { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS }; if (b.length > 300 && /\bgzip\b/.test(res._ae || '')) { const z = zlib.gzipSync(b, { level: 4 }); h['content-encoding'] = 'gzip'; h.vary = 'accept-encoding'; res.writeHead(status, h); return res.end(z); } res.writeHead(status, h); res.end(b); };
 
@@ -289,6 +313,7 @@ async function adminApi(req, res, route) {
   return send(res, 200, mod.adminHandle(route, body, q, actor));
 }
 async function api(req, res, route) {
+  if (route === 'translate' && req.method === 'GET') return await translateRoute(req, res);
   try {
     if (route.startsWith('admin/')) return await adminApi(req, res, route.slice(6));
     if (route === 'health') return send(res, 200, { ok: true, gameApi: true, social: true, rooms: rooms.size, players: players.size, ...social.stats() });
@@ -330,6 +355,7 @@ async function api(req, res, route) {
       case 'room/sync': return send(res, 200, sync(p, body));
       case 'room/leave': { const r = isId(body.roomId) ? rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return send(res, 200, { ok: true }); }
       case 'match/finish': return send(res, 200, finish(p, body));
+      case 'match/bonus': return send(res, 200, adBonus(p, body));
     }
     if (route.startsWith('social/')) return send(res, 200, social.handle(route, p, body));
     throw new HttpError(404, 'Rota não encontrada');

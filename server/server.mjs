@@ -102,7 +102,13 @@ function defaultState(name = 'CYBER') {
     offer_seed: 0,
     missions: { character_created: false, first_match: false, character_claimed: false, first_match_claimed: false, tutorial_v2: false },
     inbox: [],
-    redeemed_codes: []
+    redeemed_codes: [],
+    ad: { day: '', spins: 0, pass: 0 },
+    own: [],
+    titles: [],
+    title: '',
+    boost: { xp: 0, tp: 0 },
+    premium_until: 0
   };
 }
 function normalizeState(input, fallbackName = 'CYBER') {
@@ -126,11 +132,18 @@ function normalizeState(input, fallbackName = 'CYBER') {
   n.free_offer_claimed = !!n.free_offer_claimed;
   n.gem_offer_claimed = !!n.gem_offer_claimed;
   n.premium_pass = !!n.premium_pass;
+  n.ad = { day: String(d.ad?.day || ''), spins: Math.max(0, Math.min(99, Math.floor(Number(d.ad?.spins) || 0))), pass: Math.max(0, Math.min(99, Math.floor(Number(d.ad?.pass) || 0))) };
+  n.own = Array.isArray(d.own) ? [...new Set(d.own.filter(x => CHAR_REQ[x]))] : [];
+  n.titles = Array.isArray(d.titles) ? [...new Set(d.titles.filter(x => typeof x === 'string' && (T_COMMON.includes(x) || T_RARE.includes(x))))] : [];
+  n.title = n.titles.includes(d.title) ? d.title : '';
+  n.boost = { xp: Math.max(0, Math.min(99, Math.floor(Number(d.boost?.xp) || 0))), tp: Math.max(0, Math.min(99, Math.floor(Number(d.boost?.tp) || 0))) };
+  n.premium_until = Number.isFinite(Number(d.premium_until)) ? Math.max(0, Math.floor(Number(d.premium_until))) : 0;
   return n;
 }
 function ensureDaily(state, now = new Date()) {
   const key = utcDayKey(now);
   if (!state.box_daily || state.box_daily.date !== key) state.box_daily = { date: key, mini: 0, cyber: 0, mecha: 0 };
+  expirePremium(state);
   return state;
 }
 function addXP(state, amount) {
@@ -241,6 +254,82 @@ async function idempotencyFinish(client, accountId, keyHash, status, body) {
   if (!keyHash) return;
   await client.query('UPDATE idempotency_keys SET response_status=$1,response_body=$2 WHERE account_id=$3 AND key_hash=$4', [status,body,accountId,keyHash]);
 }
+/* ===== v213 · anúncios, roleta, personagens e títulos (tudo decidido AQUI no servidor) ===== */
+const AD_SPINS = 5, AD_PASS = 3, AD_MIN_WATCH_MS = Math.max(0, Number(process.env.ADS_MIN_WATCH_MS ?? 4000)), AD_NONCE_TTL_MS = 10 * 60 * 1000;
+const ADS_SSV_REQUIRED = process.env.ADS_SSV_REQUIRED === 'true';   // true = só aceita prêmio se o Google (AdMob SSV) confirmou o vídeo
+const CHAR_REQ = { nexus: { gems: 120, lvl: 6 }, atlas: { gems: 250, lvl: 12 } };
+const T_COMMON = ['Novato Elétrico','Faísca da Arena','Corredor do Vale','Sombra Veloz','Punho de Aço','Caçador de Bots','Estrela Cadente'];
+const T_RARE = ['Lenda do Domo','Imparável','Rei da Arena','Fantasma de Neon','Titã do Abismo','Supernova','Mestre Cyber'];
+const adDayNum = () => Math.floor((Date.now() - 3 * 36e5) / 864e5);
+const adDayKey = () => new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10);
+const todayCommon = () => T_COMMON[adDayNum() % T_COMMON.length];
+const todayRare = () => T_RARE[(adDayNum() * 3 + 1) % T_RARE.length];
+const SPIN_PRIZES = [
+  { id:'c200', w:16 }, { id:'c500', w:8 }, { id:'g5', w:9 }, { id:'g15', w:2.5 }, { id:'mini3', w:12 }, { id:'cyber', w:8 }, { id:'mecha', w:3 },
+  { id:'f30', w:9 }, { id:'cx300', w:8 }, { id:'chr', w:1.5 }, { id:'xp2', w:6 }, { id:'tp2', w:5 }, { id:'tc', w:6 }, { id:'tr', w:2 }, { id:'prem', w:.5 }
+];
+function pickSpinPrize() {
+  const tot = SPIN_PRIZES.reduce((a, p) => a + p.w, 0) * 100; let x = crypto.randomInt(0, Math.round(tot));
+  for (const p of SPIN_PRIZES) { x -= p.w * 100; if (x < 0) return p.id; } return SPIN_PRIZES[0].id;
+}
+function adState(state) {
+  const key = adDayKey();
+  if (!state.ad || state.ad.day !== key) state.ad = { day: key, spins: 0, pass: 0 };
+  return state.ad;
+}
+function ownsChar(state, id) { return id === 'cyber' || (CHAR_REQ[id] && (state.own.includes(id) || state.level >= CHAR_REQ[id].lvl)); }
+function lockedChars(state) { return Object.keys(CHAR_REQ).filter(id => !ownsChar(state, id)); }
+function expirePremium(state) { if (state.premium_until && Date.now() > state.premium_until) { state.premium_pass = false; state.premium_until = 0; } }
+
+/* Código único por anúncio: o app pede um antes de abrir o vídeo; o comando só vale com um código válido, de uso único,
+   da própria conta, e "assistido" por tempo mínimo (ou confirmado pelo Google quando ADS_SSV_REQUIRED=true). */
+const adNonces = new Map();
+setInterval(() => { const t = Date.now(); for (const [k, v] of adNonces) if (v.exp < t) adNonces.delete(k); }, 60 * 1000).unref();
+function consumeAdNonce(accountId, nonce, placement) {
+  const n = adNonces.get(String(nonce || ''));
+  if (!n || n.acct !== accountId || n.placement !== placement || n.exp < Date.now()) throw commandError(403, 'ad_invalid');
+  if (n.used) throw commandError(409, 'ad_already_used');
+  if (ADS_SSV_REQUIRED ? !n.verified : (Date.now() - n.iat < AD_MIN_WATCH_MS && !n.verified)) throw commandError(403, 'ad_not_verified');
+  n.used = true; return n;
+}
+let admobKeysCache = { at: 0, keys: {} };
+async function admobKeys() {
+  if (Date.now() - admobKeysCache.at < 24 * 3600 * 1000 && Object.keys(admobKeysCache.keys).length) return admobKeysCache.keys;
+  const r = await fetch('https://www.gstatic.com/admob/reward/verifier-keys.json'); if (!r.ok) throw new Error('keys_unavailable');
+  const j = await r.json(); const keys = {}; for (const k of j.keys || []) keys[String(k.keyId)] = k.pem; admobKeysCache = { at: Date.now(), keys }; return keys;
+}
+const ssvSeen = new Set();
+function grantSpinPrize(state, id, result) {
+  const give = (k, n) => { state[k] += n; };
+  switch (id) {
+    case 'c200': give('coins', 200); break;
+    case 'c500': give('coins', 500); break;
+    case 'g5': give('gems', 5); break;
+    case 'g15': give('gems', 15); break;
+    case 'mini3': state.inventory.mini += 3; break;
+    case 'cyber': state.inventory.cyber += 1; break;
+    case 'mecha': state.inventory.mecha += 1; break;
+    case 'f30': give('cyber_fichas', 30); break;
+    case 'cx300': result.charXp = 300; break;
+    case 'chr': {
+      const un = lockedChars(state);
+      if (!un.length) { result.charXp = 800; result.converted = true; }
+      else { const c = un[crypto.randomInt(0, un.length)]; state.own.push(c); result.character = c; }
+      break;
+    }
+    case 'xp2': state.boost.xp = (state.boost.xp || 0) + 1; result.boost = 'xp'; break;
+    case 'tp2': state.boost.tp = (state.boost.tp || 0) + 1; result.boost = 'tp'; break;
+    case 'tc': case 'tr': {
+      const t = id === 'tc' ? todayCommon() : todayRare(); result.title = t;
+      if (state.titles.includes(t)) { state.coins += 150; result.duplicate = true; } else { state.titles.push(t); if (!state.title) state.title = t; }
+      break;
+    }
+    case 'prem':
+      if (state.premium_pass && !state.premium_until) { state.gems += 10; result.converted = true; }
+      else { state.premium_pass = true; state.premium_until = Math.max(Date.now(), state.premium_until || 0) + 3 * 864e5; }
+      break;
+  }
+}
 async function auth(req,res,next) {
   try {
     const raw=req.cookies[SESSION_COOKIE_NAME]; if(!raw)return res.status(401).json({error:'auth_required'});
@@ -282,7 +371,7 @@ function commandError(status, error, extra = {}) { const e = new Error(error); e
 async function runCommand(req,res,next) {
   const operation = String(req.body?.operation || '').trim();
   const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {};
-  const allowed = new Set(['claim_free_offer','claim_gem_offer','buy_offer','buy_gem_bundle','open_box','buy_premium','claim_pass_reward','claim_premium_reward','claim_account_reward','claim_mission','change_name','claim_inbox_reward','mark_character_created','mark_first_match','mark_tutorial_done']);
+  const allowed = new Set(['claim_free_offer','claim_gem_offer','buy_offer','buy_gem_bundle','open_box','buy_premium','claim_pass_reward','claim_premium_reward','claim_account_reward','claim_mission','change_name','claim_inbox_reward','mark_character_created','mark_first_match','mark_tutorial_done','ad_spin','ad_pass','unlock_character','set_title','use_boost']);
   if (!allowed.has(operation)) return res.status(400).json({error:'unknown_operation'});
   const client = await pool.connect();
   try {
@@ -295,7 +384,7 @@ async function runCommand(req,res,next) {
     const idem = await idempotencyStart(client,account.id,req.get('Idempotency-Key') || '',operation,requestFingerprint(req,operation));
     if (idem.replay) { await client.query('ROLLBACK'); return res.status(idem.status).json(idem.body); }
     const before = structuredClone(state);
-    let result = {};
+    let result = {}, consumedNonce = null;
 
     if (operation === 'claim_free_offer') {
       if (state.free_offer_claimed) throw commandError(409,'already_claimed');
@@ -330,10 +419,13 @@ async function runCommand(req,res,next) {
       const roll = randomInt(1,100); let cumulative = 0, lucky = null;
       for (const [chance,kind,min,max] of d.lucky) { cumulative += chance; if (roll <= cumulative) { const amount = randomInt(min,max); if(kind==='coins')state.coins+=amount; if(kind==='tokens')state.cyber_fichas+=amount; if(kind==='gems')state.gems+=amount; lucky={kind,amount,chance}; break; } }
       addXP(state,10); result = {type:'box',boxType:type,fromInventory,guaranteedCoins,guaranteedTokens,lucky};
+      { const un = lockedChars(state); const big = lucky && lucky.kind === 'gems' && lucky.amount >= 5;
+        const chance = big ? 12 : ({mini:0,cyber:.6,mecha:2.5}[type] || 0);   // raro; a sorte lendária tem mais chance
+        if (un.length && chance > 0 && crypto.randomInt(0,100000) < chance * 1000) { const c = un[crypto.randomInt(0,un.length)]; state.own.push(c); result.character = c; } }
     } else if (operation === 'buy_premium') {
       if (state.premium_pass) throw commandError(409,'already_premium');
       if (state.gems < PREMIUM_PRICE) throw commandError(409,'insufficient_gems');
-      state.gems -= PREMIUM_PRICE; state.premium_pass = true; result = {type:'premium',price:PREMIUM_PRICE};
+      state.gems -= PREMIUM_PRICE; state.premium_pass = true; state.premium_until = 0; result = {type:'premium',price:PREMIUM_PRICE};
     } else if (operation === 'claim_pass_reward') {
       const level = Math.floor(Number(payload.level) || 0);
       if (level < 1 || level > PASS_LEVELS) throw commandError(400,'invalid_level');
@@ -381,6 +473,31 @@ async function runCommand(req,res,next) {
       else if (reward.kind === 'tokens') state.cyber_fichas += Math.max(0,Math.floor(Number(reward.amount)||0));
       else { const key = reward.boxType === 'mini' ? 'mini' : reward.boxType === 'cyber' ? 'cyber' : 'mecha'; state.inventory[key] += 1; }
       msg.rewards.splice(rewardIndex,1); if (msg.rewards.length === 0) state.inbox = state.inbox.filter(m => m.id !== messageId); result = {type:'inbox_reward',reward};
+    } else if (operation === 'ad_spin') {
+      const ad = adState(state);
+      if (ad.spins >= AD_SPINS) throw commandError(409,'daily_limit');
+      consumedNonce = consumeAdNonce(account.id, payload.nonce, 'spin');
+      ad.spins += 1; const prize = pickSpinPrize(); result = {type:'ad_spin',prize,left:AD_SPINS-ad.spins}; grantSpinPrize(state, prize, result);
+    } else if (operation === 'ad_pass') {
+      const ad = adState(state);
+      if (ad.pass >= AD_PASS) throw commandError(409,'daily_limit');
+      if (state.pass_level >= PASS_LEVELS) throw commandError(409,'pass_max');
+      consumedNonce = consumeAdNonce(account.id, payload.nonce, 'pass');
+      ad.pass += 1; state.pass_xp = 0; state.pass_level += 1; result = {type:'ad_pass',level:state.pass_level,left:AD_PASS-ad.pass};
+    } else if (operation === 'unlock_character') {
+      const id = String(payload.id || ''), r = CHAR_REQ[id];
+      if (!r) throw commandError(400,'invalid_character');
+      if (state.own.includes(id)) throw commandError(409,'already_claimed');
+      if (state.level >= r.lvl) { state.own.push(id); result = {type:'unlock_character',id,by:'level'}; }
+      else { if (state.gems < r.gems) throw commandError(409,'insufficient_gems'); state.gems -= r.gems; state.own.push(id); result = {type:'unlock_character',id,by:'gems',price:r.gems}; }
+    } else if (operation === 'set_title') {
+      const t = String(payload.title || '');
+      if (t && !state.titles.includes(t)) throw commandError(400,'title_not_owned');
+      state.title = t; result = {type:'set_title',title:t};
+    } else if (operation === 'use_boost') {
+      const k = payload.kind === 'tp' ? 'tp' : 'xp';
+      if (!(state.boost[k] > 0)) throw commandError(409,'no_boost');
+      state.boost[k] -= 1; result = {type:'use_boost',kind:k};
     } else if (operation === 'mark_character_created') {
       state.missions.character_created = true; result = {type:'mission_progress',id:'character'};
     } else if (operation === 'mark_first_match') {
@@ -399,12 +516,38 @@ async function runCommand(req,res,next) {
     await client.query('COMMIT'); res.json(body);
   } catch(e) {
     await client.query('ROLLBACK').catch(()=>{});
+    if (consumedNonce) consumedNonce.used = false;
     if (e.code === 'IDEMPOTENCY_REQUIRED') return res.status(400).json({error:'idempotency_required'});
     if (e.code === 'IDEMPOTENCY_CONFLICT') return res.status(409).json({error:'idempotency_conflict'});
     if (e.httpStatus) return res.status(e.httpStatus).json(e.body);
     next(e);
   } finally { client.release(); }
 }
+const adsLimiter = rateLimit({ windowMs:60*1000, limit:40, standardHeaders:true, legacyHeaders:false });
+app.post('/api/ads/nonce',adsLimiter,auth,(req,res)=>{
+  const placement = ['spin','pass'].includes(req.body?.placement) ? req.body.placement : null;
+  if (!placement) return res.status(400).json({error:'invalid_placement'});
+  let mine = 0; for (const v of adNonces.values()) if (v.acct === req.account.id && !v.used && v.exp > Date.now()) mine++;
+  if (mine > 20) return res.status(429).json({error:'too_many_ads'});
+  const nonce = b64(crypto.randomBytes(18));
+  adNonces.set(nonce,{acct:req.account.id,placement,iat:Date.now(),exp:Date.now()+AD_NONCE_TTL_MS,used:false,verified:false});
+  res.json({nonce,userId:req.account.cyber_id,ssvRequired:ADS_SSV_REQUIRED});
+});
+// Callback do AdMob (Server-Side Verification). Configure no painel do AdMob: https://SEU-SERVIDOR/api/ads/ssv
+app.get('/api/ads/ssv',async(req,res)=>{
+  try {
+    const qs = req.originalUrl.split('?')[1] || ''; const i = qs.indexOf('&signature=');
+    if (i < 0) return res.sendStatus(400);
+    const msg = qs.slice(0,i); const q = new URLSearchParams(qs); const sig = q.get('signature'), keyId = q.get('key_id'), tx = q.get('transaction_id');
+    const keys = await admobKeys(); const pem = keys[String(keyId)]; if (!pem) return res.sendStatus(403);
+    const ok = crypto.createVerify('SHA256').update(msg).verify(pem, Buffer.from(sig || '', 'base64url'));
+    if (!ok) return res.sendStatus(403);
+    if (tx) { if (ssvSeen.has(tx)) return res.sendStatus(200); ssvSeen.add(tx); if (ssvSeen.size > 5000) ssvSeen.delete(ssvSeen.values().next().value); }
+    const n = adNonces.get(String(q.get('custom_data') || ''));
+    if (n && String(q.get('user_id') || '') === (await pool.query('SELECT cyber_id FROM accounts WHERE id=$1',[n.acct])).rows[0]?.cyber_id) n.verified = true;
+    res.sendStatus(200);
+  } catch { res.sendStatus(400); }
+});
 app.post('/api/game/command',auth,runCommand);
 
 app.post('/api/codes/redeem',auth,async(req,res,next)=>{

@@ -24,7 +24,7 @@ import { Audio } from './audio.js';
 import { NOPROG, Net, getIdentity, saveIdentity } from './net.js';
 import { initCtl } from './ctledit.js';
 import { initTutMatch } from './tutmatch.js';
-import { detectDevice, clampPreset, capCine, PERF_POLICY, shouldUseLiteMaterials, OPEN_LITE, isOpenLite, clampOpenPreset } from './perf.js';   // orçamento + política adaptativa
+import { detectDevice, DEVINFO, clampPreset, capCine, PERF_POLICY, shouldUseLiteMaterials, OPEN_LITE, isOpenLite, clampOpenPreset } from './perf.js';   // orçamento + política adaptativa
 
 const $ = id => document.getElementById(id);
 const PI = Math.PI, TAU = PI * 2, CW = CWm, WD = CW.W;
@@ -41,6 +41,7 @@ const CODE = (params.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').
 const PARTY = /^[A-Z0-9]{8}$/.test(params.get('party') || '') ? params.get('party') : null;   // grupo do lobby: todos caem na mesma sala
 const FORCE_OFFLINE = params.get('offline') === '1' || NOPROG;   // Teste de Poderes (space) e treino (train) agora são online (caem para offline sozinhos se o servidor não responder)
 const TRAINLIKE = MODE === 'train' || MODE === 'space';
+const ALLPOW = TRAINLIKE || MODE === 'soccer' || (params.get('tut') === '1');   // tutorial e treino: todos os poderes; na partida valem os níveis
 const TUT = params.get('tut') === '1' && MODE === 'battle'; let tut = null;   // primeira partida roteirizada (tutorial)
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 if (!isTouch) document.body.classList.add('desktop');
@@ -62,6 +63,8 @@ const IS_APK = location.hostname === 'appassets.androidplatform.net';
 { const m = { auto: 'low', mid: 'medium', ultra4k: 'high', apk: 'low' }; if (m[SET.quality]) SET.quality = m[SET.quality]; if (!PRESETS[SET.quality]) SET.quality = 'low';
   /* padrões de TODOS (novos e já instalados), aplicados uma única vez: gráficos LEVE (quem escolheu Ultra leve continua) e efeitos cinematográficos no MÁXIMO; depois a escolha de cada um vale */
   if (!localStorage.getItem('cyberarena.defaults.v2')) { if (SET.quality !== 'ultra') SET.quality = 'low'; SET.cine = 'auto'; try { localStorage.setItem('cyberarena.defaults.v2', '1'); saveSet(); } catch (_) { } } }
+const PROBE = params.get('probe') === '1' && MODE === 'battle';   // partida do tutorial = teste de fluidez do celular
+if (PROBE) { const d0 = detectDevice(); if (d0.profile === 'proven') { SET.quality = 'max'; SET.cine = 'auto'; } else if (DEVINFO.hopeless) { SET.quality = 'ultra'; try { saveSet(); } catch (_) { } } }   // teste roda no MÁXIMO; só aparelho sem chance já parte do ultra leve
 globalThis.__GPUCLASS = detectDevice().profile;   // v204: a vegetação (muitos triângulos) usa isso: celular fraco = sem sombra nas árvores e detalhe alto só bem perto
 const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), OPEN_LITE_ON = MODE === 'open' && isOpenLite(qName, DEV), Q = clampOpenPreset(clampPreset(PRESETS[qName], DEV), qName, DEV, MODE), ULTRA = qName === 'ultra';   // v157: OPEN_LITE_ON = Mundo Aberto em perfil leve (única condição das 4 otimizações)
 const LOW_END = shouldUseLiteMaterials(qName, DEV);
@@ -431,6 +434,7 @@ function act(name) {
   if (name === 'crouch') { if (me.sitting) { toggleSit(me); return; } if (!me.crouch && me.grounded && me.spd > 4.6 && !me.climb && !me.down) { doSlide(me); return; } setCrouch(me, !me.crouch); return; }
   if (name === 'dodge') { doDodge(me); return; }
   if (!canFight()) { if (name === 'punch' || name === 'kick' || name === 'laser' || name === 'super' || name === 'extra' || name === 'solar') banner(MODE === 'open' ? 'Mundo aberto: sem combate' : 'Aguarde o início da partida', 1200); return; }
+  if (!ALLPOW && (name === 'laser' || name === 'extra' || name === 'solar' || name === 'super') && !CS.unlocked(me.char, me.lvl, name)) { banner('🔒 Poder bloqueado · libera no nível ' + CS.unlockLv(name) + ' do personagem', 1500); return; }   // v212
   if (TUT && tut && !tut.allow(name)) return;   // tutorial: só o botão da vez funciona
   if (name === 'punch') doPunch(me); else if (name === 'kick') doPunch(me, null, 'kick'); else if (name === 'laser') doSkill(me); else if (name === 'super') doSuper(me); else if (name === 'extra') doExtra(me); else if (name === 'solar') doSolar(me);
   if (TUT && tut) tut.afterAct(name);
@@ -1688,6 +1692,7 @@ function applyDamage(t, dmg, byId, kind, kb) {
   if (t.hp <= 0) kill(t, byId);
 }
 function kill(t, byId, remote) {
+  if (t === me && !remote && offerRevive(byId)) return;   // v211: chance de reviver (anúncio) antes de a eliminação valer
   if (!t.alive) return; if (t.solarSequence && t.solarSequence.finish) t.solarSequence.finish(true); if (t.atlasSequence) finishAtlasFist(t, t.atlasSequence, true); if (t.atlasVictim) { const owner = actors.get(t.atlasVictim); if (owner && owner.atlasSequence) finishAtlasFist(owner, owner.atlasSequence, true); } if (t.velocityDuel) finishVelocityDuel(t, t.velocityDuel); if (t.velocityDuelBy) { const owner = actors.get(t.velocityDuelBy); if (owner && owner.velocityDuel) finishVelocityDuel(owner, owner.velocityDuel); } t.alive = false; t.hp = 0; t.solarVictim = null; t.solarOwner = null; t.solarSequence = null; t.dash = null; t.play('death'); sfx('death', t); G.deadSet.add(t.id); t.vault = null; t.climb = null;
   const k = actors.get(byId); if (k && k !== t && !remote) { k.kills++; if (k === me) { sfx('kill', null); banner('ELIMINOU ' + t.name.toUpperCase(), 1500); } }
   if (k === me || t === me) { try { const c = t.chest(new THREE.Vector3()), mine = k === me; G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + (mine ? 520 : 380)); cineKick(mine ? 9 : 6, 0); G.shake = Math.max(G.shake, mine ? 1.2 : .9); if (post) post.kick(.05);
@@ -1950,6 +1955,7 @@ function skillButtons0() { if (!me || uiChar === me.char) return; uiChar = me.ch
   $('bLasI').innerHTML = ICONS[u.s[0]]; $('bLasT').textContent = u.s[1]; $('bSupI').innerHTML = ICONS[u.u[0]]; $('bSupT').textContent = u.u[1]; $('bAtkI').innerHTML = ICONS.punch; $('bJmpI').innerHTML = ICONS.jump; $('bVelI').innerHTML = ICONS[u.x[0]]; $('bVelT').textContent = u.x[1]; $('bSwapI').innerHTML = ICONS.swap; $('bSolar').classList.toggle('hidden', me.char !== 'cyber'); }
 function updateHud(dt) {
   hudT -= dt; const f = G.spec || me; if (!me) return; skillButtons();
+  { const L = me.lvl || 1; for (const [id, nm] of [['bLas', 'laser'], ['bVel', 'extra'], ['bSup', 'super'], ['bSolar', 'solar']]) { const el = $(id), lk = !ALLPOW && !CS.unlocked(me.char, L, nm); if (el) { el.classList.toggle('locked', lk); if (lk) el.dataset.lock = '🔒 NV ' + CS.unlockLv(nm); } } }
   $('bLasN').textContent = me.cd.laser > 0 ? Math.ceil(me.cd.laser) : '';
   const vMax = me.char === 'cyber' ? SKILL_CD.velC : SKILL_CD.vel; $('bVelN').textContent = me.cd.vel > 0 ? Math.ceil(me.cd.vel) : ''; $('bVel').firstChild.style.setProperty('--p', clamp(me.cd.vel / vMax, 0, 1) * 100 + '%'); $('bVel').classList.toggle('ready', me.cd.vel <= 0);
   $('bSolarN').textContent = me.cd.solar > 0 ? Math.ceil(me.cd.solar) : ''; $('bSolar').firstChild.style.setProperty('--p', clamp(me.cd.solar / SKILL_CD.solar, 0, 1) * 100 + '%'); $('bSolar').classList.toggle('ready', me.cd.solar <= 0 && me.char === 'cyber');
@@ -2082,6 +2088,45 @@ function beginBattle(players) {
   camS.yaw = Math.atan2(-me.x, -me.z); camS.pitch = .35;
   if (TUT) { tut = initTutMatch({ banner, sfx, getMe: () => me, actors, getCam: () => camS, placeAt, enemiesOf }); tut.begin(); }
 }
+
+/* ===================================================== v211: reviver (anúncio com recompensa) =====================================================
+   Ao ser eliminado (1 vez por partida, não no tutorial) o jogador fica CAÍDO e PROTEGIDO por 7 s: não recebe dano e a morte ainda não foi
+   registrada (nem no servidor nem para os outros). Se assistir ao anúncio até o fim, revive com 60% de vida; se desistir, acabar o tempo ou
+   fechar o anúncio antes da hora, a eliminação vale normalmente. O tempo é congelado enquanto o anúncio está aberto. */
+const REVIVE_MS = 7000; let down = null;
+function offerRevive(byId) {
+  if (!me || me.downed) return !!(me && me.downed);   // já caído: engole mortes repetidas (queda, zona…)
+  if (MODE !== 'battle' || TUT || G.phase !== 'live' || G.reviveUsed || !me.alive) return false;
+  const AM = window.AdManager; if (!AM || !AM.available('revive')) return false;
+  G.reviveUsed = true; me.downed = true; me.escUntil = 1e9; me.hp = 1; G.phase = 'down'; G.downBy = byId;
+  try { me.play('death'); } catch (_) { }
+  down = { rem: REVIVE_MS, last: performance.now(), iv: 0 };
+  const ov = $('ovRevive'); ov.classList.remove('hidden'); reviveUi();
+  down.iv = setInterval(() => {
+    const n = performance.now(), d = n - down.last; down.last = n;
+    if (window.AdManager && AdManager.isBusy()) return;           // anúncio aberto: o tempo não corre
+    down.rem -= d; reviveUi(); if (down.rem <= 0) endDown(false);
+  }, 100);
+  return true;
+}
+function reviveUi() { if (!down) return; const s = Math.max(0, down.rem / 1000); $('rvT').textContent = Math.ceil(s); $('rvBar').style.width = (s / (REVIVE_MS / 1000) * 100) + '%'; }
+function endDown(revived) {
+  if (!down) return; clearInterval(down.iv); down = null; $('ovRevive').classList.add('hidden');
+  me.downed = false;
+  if (revived) {
+    me.alive = true; me.hp = Math.round(me.maxHp * .6); me.escUntil = world.time + 4; G.phase = 'live';
+    try { me.play('revive'); } catch (_) { } banner('VOCÊ REVIVEU!', 1800); try { powers.screenFlash('rgba(90,255,200,.5)', .4, .9); fx.ring(me.x, me.y + 1, me.z, 0x6affd0, 8, .7, .25); } catch (_) { }
+  } else { me.escUntil = 0; me.hp = 0; G.phase = 'live'; kill(me, G.downBy); }   // eliminação definitiva (G.reviveUsed impede nova oferta)
+}
+$('bRevive').onclick = () => {
+  if (!down || (window.AdManager && AdManager.isBusy())) return;
+  $('ovRevive').classList.add('hidden');
+  AdManager.show('revive', {
+    onRewarded: () => endDown(true),
+    onClosed: rewarded => { if (rewarded || !down) return; if (down.rem > 400) { down.last = performance.now(); $('ovRevive').classList.remove('hidden'); } else endDown(false); }
+  });
+};
+$('bReviveNo').onclick = () => { if (down && !(window.AdManager && AdManager.isBusy())) endDown(false); };
 function onMyDeath(k) { G.placement = aliveCount() + 0; G.killer = k; G.phase = 'dead'; $('dPlace').textContent = '#' + (G.placement); $('dBy').textContent = k && k !== me ? 'Eliminado por ' + k.name : 'Você foi eliminado'; setTimeout(() => { if (G.phase === 'dead') $('ovDeath').classList.remove('hidden'); }, 1800); }
 function checkEnd() {
   if (MODE !== 'battle' || !G.started || G.ended) return; const al = aliveCount();
@@ -2105,8 +2150,38 @@ function rankExtras(res) {
   } catch (e) { }
   if (tags.length) { const t = add('tg', ''); tags.forEach(x => { const i = document.createElement('i'); i.textContent = x; t.appendChild(i); }); }
 }
+
+/* v211: no fim da partida — "dobrar recompensas" (anúncio) e bônus de roleta (dobro de troféus) */
+function adResultBonus(res, roomId) {
+  if (NOPROG || !res || res.noprog || res.offline) return;
+  const btn = $('bDouble'), note = $('rDbl'); if (!btn) return;
+  const tag = txt => { note.textContent = txt; note.classList.remove('hidden'); };
+  const bonusTp = async () => {   // troféus (servidor): o mesmo ganho de novo, uma vez por partida
+    if (!roomId || !(res.trophiesDelta > 0)) return 0;
+    try { const r = await net.post('match/bonus', { roomId }); if (r && r.trophiesDelta > 0) { $('rT').textContent = '+' + (res.trophiesDelta + r.trophiesDelta) + ' 🏆'; if (r.profile) $('rL').textContent = r.profile.level || $('rL').textContent; return r.trophiesDelta; } } catch (e) { console.warn('bonus', e); }
+    return 0;
+  };
+  try {   // boost vindo da roleta: dobro de troféus da próxima partida
+    const b = JSON.parse(localStorage.getItem('cyberarena.adboost') || '{}');
+    if (b.tp > 0) { b.tp--; localStorage.setItem('cyberarena.adboost', JSON.stringify(b)); try { parent.__adUsed && parent.__adUsed('tp'); } catch (_) { } bonusTp().then(v => { if (v) tag('🏆 DOBRO DE TROFÉUS DA ROLETA: +' + v); }); }
+  } catch (_) { }
+  const dPl = res.trophiesDelta > 0 ? 'double' : 'doubleXp';   // com troféus a dobrar usa o bloco de Troféus; senão o de XP
+  if (!window.AdManager || !AdManager.available(dPl)) return;
+  btn.classList.remove('hidden'); btn.disabled = false; if (dPl === 'doubleXp') btn.textContent = '🎬 DOBRAR XP E RECOMPENSAS (ANÚNCIO)';
+  btn.onclick = () => {
+    if (btn.disabled) return; btn.disabled = true;
+    AdManager.show(dPl, {
+      onRewarded: async () => {
+        const v = await bonusTp();
+        if (embedded) parent.postMessage({ type: 'cyberarena:match-double', result: { placement: res.placement, kills: res.kills, char: me.char, matchId: G.seed || Date.now() } }, '*');
+        btn.classList.add('hidden'); tag('✔ RECOMPENSAS DOBRADAS' + (v ? ' · +' + v + ' 🏆' : ''));
+      },
+      onFailed: () => { btn.disabled = false; }
+    });
+  };
+}
 async function showResults() {
-  if (G.result) return; G.result = 'pending'; ['ovDeath', 'ovWin'].forEach(i => $(i).classList.add('hidden'));
+  if (G.result) return; G.result = 'pending'; const roomId = net.room && !net.offline ? net.room.roomId : null; ['ovDeath', 'ovWin'].forEach(i => $(i).classList.add('hidden'));
   const placement = G.placement || aliveCount(); $('rTitle').textContent = placement === 1 ? 'VITÓRIA!' : 'Colocação #' + placement; $('rPl').textContent = '#' + placement; $('rK').textContent = me.kills; $('ovRes').classList.remove('hidden'); $('rNote').textContent = 'Calculando recompensas…';
   const res = await net.finish({ placement, kills: me.kills }); G.result = res;
   $('rPl').textContent = '#' + res.placement; $('rK').textContent = res.kills; $('rT').textContent = (res.trophiesDelta >= 0 ? '+' : '') + res.trophiesDelta + ' 🏆'; $('rT').style.color = res.trophiesDelta >= 0 ? '#7cff9a' : '#ff8a8a'; $('rX').textContent = '+' + res.xpGain;
@@ -2114,6 +2189,7 @@ async function showResults() {
   if (NOPROG) { $('rT').textContent = '—'; $('rT').style.color = '#9bb4dc'; $('rX').textContent = '—'; }
   $('rNote').textContent = NOPROG ? 'Modo offline: sem troféus, XP ou recompensas. Nada é salvo na conta.' : res.offline ? 'Modo offline: progresso não é salvo.' : `Total: ${p.trophies} troféus · ${p.wins} vitórias`;
   try { rankExtras(res); } catch (e) { console.warn('rankExtras', e); }
+  try { adResultBonus(res, roomId); } catch (e) { console.warn('adResultBonus', e); }
   if (embedded && !NOPROG) parent.postMessage({ type: 'cyberarena:match-result', result: Object.assign({}, res, { char: me.char, matchId: G.seed || Date.now(), lvl: ME_BUFF.lvl }) }, '*');
   net.leave();
 }
@@ -2237,6 +2313,25 @@ function monitorAutoFps(t) {
     }
   } else autoShadowHealthy = 0;
 }
+const probe = { done: false, t0: 0, ms: [], maxAq: 0 };
+function probeFrame(ms, t) {   // 5 s de aquecimento + 12 s medidos com a partida rodando
+  if (G.phase !== 'live' || CAL.on || document.hidden) { probe.t0 = 0; probe.ms.length = 0; return; }
+  if (!probe.t0) { probe.t0 = t; return; }
+  probe.maxAq = Math.max(probe.maxAq, aqIdx);
+  const el = t - probe.t0; if (el < 5000) return;
+  if (ms < 1000) probe.ms.push(ms);   // trava isolada >1 s (realocação) não conta
+  if (el < 17000) return;
+  if (probe.ms.length < 8) probe.ms.push(1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000);   // quase nenhum quadro em 12 s: aparelho muito fraco
+  probe.done = true;
+  const a = probe.ms.slice().sort((x, y) => x - y), avg = 1000 * a.length / a.reduce((x, y) => x + y, 0), p95 = a[Math.floor(a.length * .95)], tf = targetFps();
+  const smooth = avg >= Math.min(50, tf * .83) && p95 <= 1000 / tf * 1.8 && probe.maxAq === 0, weak = avg < 24 || (avg < 30 && probe.maxAq >= Math.max(2, LADDER.length - 2));
+  let q, msg;
+  if (smooth) { q = 'max'; msg = '⚡ SEU CELULAR RODA LISO! GRÁFICOS E EFEITOS NO MÁXIMO'; }
+  else if (weak) { q = 'ultra'; msg = 'CELULAR MODESTO: ULTRA LEVE ATIVADO PARA RODAR LISO'; }
+  else { q = avg >= 40 ? 'medium' : 'low'; msg = 'GRÁFICOS AJUSTADOS AO SEU CELULAR'; }
+  try { SET.quality = q; SET.cine = 'auto'; saveSet(); if (smooth) localStorage.setItem('cyberarena.gfxproof', 'max'); else localStorage.removeItem('cyberarena.gfxproof'); localStorage.setItem('cyberarena.gfxtest', JSON.stringify({ avg: Math.round(avg), p95: Math.round(p95), q, ts: Date.now() })); } catch (_) { }
+  try { banner(msg, 4200); } catch (_) { }
+}
 function aqFrame(ms, t) {
   if (G.phase === 'loading' || document.hidden) { aq.n = aq.sum = aq.miss = aq.slow = aq.fast = 0; aq.win = t; aq.warm = t + 2500; return; }
   if (CAL.on) { calFrame(ms, t); return; }
@@ -2287,6 +2382,7 @@ function frameInner(t) {
   aqFrame(el, t);
   if (G.phase === 'loading') return;
   monitorAutoFps(t);
+  if (PROBE && !probe.done) probeFrame(el, t);
   if (hitstopTimer > 0) {   // tempo congelado: nada de física/animação; mantém o tremor e continua renderizando
     hitstopTimer -= raw; _savedCameraPos.copy(camera.position); camera.position.add(_cH.set((Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .25, (Math.random() - .5) * .35 * .1));
     if (post) post.render(scene, camera, dtS); else renderer.render(scene, camera); camera.position.copy(_savedCameraPos); return;
@@ -2314,7 +2410,7 @@ function tick(dt) {
     else if (me.velocityDuel) updateVelocityDuel(me, dt);
     else if (!me.solarVictim && !me.atlasVictim && !me.velocityDuelBy) {
       if (awayBrain && me.alive && G.phase === 'live') { awayBrain.update(dt); const b = awayBrain; stepActor(me, fdt(me, dt), b.mx, b.mz, Math.hypot(b.mx, b.mz), b.jump); }
-      else { const [mx, mz, mag] = me.alive && G.phase !== 'over' ? readMove() : [0, 0, 0]; stepActor(me, fdt(me, dt), mx, mz, mag, input.jump && me.alive); } }
+      else { const [mx, mz, mag] = me.alive && !me.downed && G.phase !== 'over' ? readMove() : [0, 0, 0]; stepActor(me, fdt(me, dt), mx, mz, mag, input.jump && me.alive); } }
     input.jump = false;
     if (me && me.hero.atlasRig && buildEmotes.char !== me.char) buildEmotes();
   }
@@ -2514,7 +2610,7 @@ async function start() {
   // servidor antigo que não conhece o treino online devolve uma sala de partida: sai dela e treina offline
   if ((MODE === 'train' || MODE === 'soccer') && !net.offline && room.mode !== QM) { try { await net.leave(); } catch (_) { } net.online = false; room = await net.queue({ mode: QM }); }   // servidor antigo (não conhece este modo): joga offline
   G.room = room; G.seed = room.seed || 1; G.startAt = room.startAt;
-  me = addActor(myId, ident.name, ident.skin, 'me', ident.char); me.simulated = true; me.lvl = ME_BUFF.lvl; me.maxHp = CS.hpAt(me.char, me.lvl); me.hp = me.maxHp; $('meName').textContent = ident.name.toUpperCase(); $('meAv').textContent = ident.name.slice(0, 2).toUpperCase(); $('meCh').textContent = ident.char === 'nexus' ? 'NEXUS' : ident.char === 'atlas' ? 'ATLAS' : 'CYBER';
+  me = addActor(myId, ident.name, ident.skin, 'me', ['cyber', 'nexus', 'atlas'].includes(ident.char) ? ident.char : 'cyber'); me.simulated = true; me.lvl = ME_BUFF.lvl; me.maxHp = CS.hpAt(me.char, me.lvl); me.hp = me.maxHp; $('meName').textContent = ident.name.toUpperCase(); $('meAv').textContent = ident.name.slice(0, 2).toUpperCase(); $('meCh').textContent = ident.char === 'nexus' ? 'NEXUS' : ident.char === 'atlas' ? 'ATLAS' : 'CYBER';
   const sp = plazaSpot((Math.random() * 12) | 0); placeAt(me, sp); me.yaw = PI; camS.yaw = PI; camS.mode = SET.cam; camS.dist = camS.mode === 'tps' ? 5.6 : 22; camS.pitch = camS.mode === 'tps' ? .2 : .95;
   if (MODE === 'open') { G.phase = 'open'; $('btns').querySelectorAll('#bAtk,#bLas,#bSup,#bVel,#bKick').forEach(b => b.classList.add('hidden')); $('emotes').classList.add('hidden'); $('players').classList.remove('hidden'); $('enBar').classList.add('hidden'); $('pKills').classList.add('hidden'); $('pAlive').querySelector('small').textContent = 'ONLINE'; chatLine('', net.offline ? 'Sem conexão: mundo aberto local.' : 'Bem-vindo ao mundo aberto! Converse, explore e divirta-se.', true); }
   else if (MODE === 'space') { G.phase = 'train'; G.started = true; $('pAlive').classList.add('hidden'); $('mmWrap').classList.add('hidden');

@@ -51,7 +51,7 @@
   /* Regras gerais (valem para todos, escalam com a vida máxima) */
   const RULES = { regenPct: .04, kitPct: .45, kitSecs: 1.6, regenDelay: 6, orbPower: 40 };
 
-  const idOf = c => (CHARS[c] ? c : 'nexus');
+  const idOf = c => (CHARS[c] ? c : 'cyber');
   const round10 = n => Math.round(n / 10) * 10;
   const hpAt = (c, L) => round10(CHARS[idOf(c)].hp0 * (1 + GROW.hp * cum(L)));
   const spdAt = (c, L) => Math.round(CHARS[idOf(c)].spd0 * (1 + GROW.spd * cum(L)));
@@ -77,5 +77,9 @@
   /* tabela completa (para conferir o quanto cada nível sobe) */
   function table(c) { const out = []; for (let L = 1; L <= MAXLV; L++) { const s = at(c, L); out.push({ lvl: L, hp: s.hp, spd: s.spd, soco3: s.combo[2].v, combo: s.comboTotal }); } return out; }
 
-  root.CYBER_STATS = { MAXLV, NORM, GROW, CHARS, RULES, at, table, hpAt, spdAt, mulAt, dmgOf, powerOf, idOf, clampL };
+  /* poderes liberados por nível (v212): ataque/soco/chute/esquiva desde o 1; o SUPER só no 20 (completo) */
+  const UNLOCK = { laser: 1, extra: 8, solar: 14, super: 20 };
+  const unlockLv = n => UNLOCK[n === 'skill' ? 'laser' : n] || 1;
+  const unlocked = (c, L, n) => clampL(L) >= unlockLv(n);
+  root.CYBER_STATS = { UNLOCK, unlockLv, unlocked, MAXLV, NORM, GROW, CHARS, RULES, at, table, hpAt, spdAt, mulAt, dmgOf, powerOf, idOf, clampL };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -143,13 +143,6 @@ export class CyberArenaHub extends DurableObject {
     let p = this.players.get(id);
     if (!p) {
       p = { id, secret_hash: h, name: name || 'Cyber' + Math.floor(1000 + Math.random() * 9000), skin: skin || 'cyber', char: char || 'nexus', trophies: 0, xp: 0, wins: 0, kills: 0, matches: 0, best_placement: null, last_chat_at: 0 };
-      const b = body.backup;
-      if (b && typeof b === 'object') {
-        const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0));
-        p.trophies = n(b.trophies, 6000); p.xp = n(b.xp, 2000000); p.wins = n(b.wins, 100000); p.kills = n(b.kills, 1000000); p.matches = n(b.matches, 100000);
-        p.best_placement = b.best >= 1 && b.best <= 16 ? Math.floor(b.best) : null;
-        p.restored = p.trophies > 0; p.restored_m = p.matches;
-      }
       this.players.set(id, p); this.dirty = true;
     } else if (p.secret_hash !== h) {
       throw new HttpError(403, 'Identidade não confere');

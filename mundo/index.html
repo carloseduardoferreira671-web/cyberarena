@@ -32,8 +32,9 @@ button:active{transform:scale(.96)}
 #load .bar i{display:block;height:100%;width:0;transition:width .25s}
 /* v217 · mesma identidade da tela de entrada: logo CYBER ARENA, nome do modo com contorno grosso, barra amarela grossa */
 #load .vg{background:linear-gradient(180deg,rgba(5,8,32,.62) 0,rgba(5,8,32,0) 26%,rgba(5,8,32,0) 52%,rgba(5,8,32,.86) 100%)}
-#load .brand{position:absolute;top:max(10px,2.6vh);left:50%;transform:translateX(-50%);display:block;font-weight:900;letter-spacing:.04em;font-size:clamp(20px,8vh,46px);line-height:.9;white-space:nowrap;color:#fff;text-shadow:0 0 22px rgba(27,229,255,.55),0 4px 0 #0a93d4,0 0 60px rgba(182,91,255,.45)}
-#load .brand b{color:#ff3b5c;text-shadow:0 0 22px rgba(255,59,92,.6),0 4px 0 #b81634}
+#load .brand{position:absolute;top:max(6px,1.6vh);left:50%;transform:translateX(-50%);display:block;font-weight:900;font-style:italic;letter-spacing:.05em;font-size:clamp(20px,8vh,46px);line-height:.9;white-space:nowrap;color:#fff;text-shadow:0 3px 0 #07112e}
+#load .brand b{color:#ff3b5c}
+#load .brand svg{display:block;height:clamp(30px,12vh,56px);width:auto;max-width:56vw;overflow:visible}
 #load .pl{top:max(12px,3vh);right:max(14px,2.4vw);padding:5px 11px;border:2.5px solid var(--ol);border-radius:999px;background:rgba(7,17,46,.8);font-size:clamp(9px,1.3vw,12px);letter-spacing:.14em;font-weight:900}
 #load .info{left:0;right:0;bottom:auto;top:42%;transform:translateY(-50%);text-align:center}
 #load .tg{transform:none;border:2.5px solid var(--ol);border-radius:999px;padding:4px 14px;font-size:clamp(9px,1.5vh + .4vw,13px);margin-bottom:1vh;letter-spacing:.18em}
@@ -290,7 +291,7 @@ html.cy-web #btns{bottom:calc(84px + var(--sa-b))}html.cy-web #emotes{bottom:cal
 <div id="fps" class="hidden"></div>
 
 <div id="load"><div id="ldSl"></div><div class="vg"></div><div class="cut"></div>
-<div class="brand">CYBER <b>ARENA</b></div><div class="pl" id="ldPl"></div>
+<div class="brand" id="ldBrand">CYBER <b>ARENA</b></div><script>import("../ui2/logo.js").then(function(m){var b=document.getElementById("ldBrand");if(b)b.innerHTML=m.cyberLogo("ld")}).catch(function(){})</script><div class="pl" id="ldPl"></div>
 <div class="info"><div class="tg" id="ldTag"></div><h1 id="ldName"></h1><div class="cap" id="ldCap"></div></div>
 <div class="dots" id="ldDots"></div>
 <div class="foot"><div class="st"><span id="loadTip">Preparando…</span><span class="tip" id="loadHint"></span></div><div class="pc"><span id="ldPc">0</span><em>%</em></div></div>

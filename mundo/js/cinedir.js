@@ -72,8 +72,8 @@ export function pickShot(list, t) { for (const s of list) if (t >= s.t0 && t < s
 export function makeCore(scene, color = 0xffa044) {
   const g = new THREE.Group(), geos = [], mats = [];
   const mk = (r, c, op, add) => { const geo = new THREE.SphereGeometry(r, 24, 16), mat = new THREE.MeshBasicMaterial({ color: c, transparent: op < 1, opacity: op, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, fog: false }); geos.push(geo); mats.push(mat); const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; g.add(m); return m; };
-  const core = mk(.2, 0xfff3d6, .35, false), h1 = mk(1.3, color, .22, true), h2 = mk(2.1, color, .12, true), h3 = mk(3.4, 0xff6a1c, .08, true);   // v201: raio -60%, opacidade .35 — o personagem fica nítido dentro da aura laranja/dourada
-  const shellW = mk(.9, 0xff2200, .3, true), shellS = mk(.95, 0xff2200, .1, true); shellW.material.wireframe = true;   // esfera externa distorcida/wireframe laranja-avermelhada
+  const core = mk(.5, 0xffffff, 1, false), h1 = mk(.85, 0xfff0c0, .42, true), h2 = mk(1.25, color, .18, true), h3 = mk(1.9, 0xff8a2a, .07, true);   // v217: bola de luz do tamanho de um personagem (~1,8 m): núcleo branco, halos dourados suaves
+  const shellW = mk(1.0, 0xffe6a0, .2, true), shellS = mk(1.05, 0xffffff, .08, true);   // v217: casca de luz lisa (sem o wireframe vermelho)
   g.visible = false; scene.add(g);
   return { group: g, show(v) { g.visible = v; }, setPos(p) { g.position.copy(p); }, setScale(k) { g.scale.setScalar(k); },
     pulse(t) { const k = 1 + Math.sin(t * 41) * .06 + Math.sin(t * 17) * .05; shellW.scale.set(1 + Math.sin(t * 13) * .13, 1 + Math.sin(t * 17 + 1) * .15, 1 + Math.sin(t * 11 + 2) * .12); shellW.rotation.y = t * 1.7; shellW.rotation.x = t * .9; shellS.scale.set(1 + Math.sin(t * 9 + 3) * .08, 1 + Math.sin(t * 15) * .1, 1 + Math.sin(t * 12 + 1) * .08); h1.scale.setScalar(k); h2.scale.setScalar(k * 1.08); h3.scale.setScalar(k * 1.2); core.scale.setScalar(1 + Math.sin(t * 29) * .03); },

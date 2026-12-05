@@ -70,13 +70,13 @@ function resources(){
   const keep=r&&$('gemBundleAmount')?+$('gemBundleAmount').value:1;
   if(!r){[...p.children].forEach(c=>c.style.display='none');r=document.createElement('div');r.className='rs2';p.appendChild(r)}
   r.dataset.sig=sig;
-  const T=(cls,ic,nm,val,use)=>`<div class="rs-t ${cls}"><img src="assests/ui/${ic}" alt=""><div><small>${nm}</small><b>${val}</b><em>${use}</em></div></div>`;
-  r.innerHTML=`<div class="rs-l"><h2>RECURSOS</h2>
-    ${T('c','coin_logo.svg','MOEDAS',player.coins,'Evoluir personagens e Passe')}
-    ${T('f','token_logo.svg','CYBER FICHAS',player.cyber_fichas,'Abrir caixas e evoluir')}
-    ${T('g','gem_logo.svg','GEMAS',player.gems,'Passe Premium, nome e câmbio')}
-    <p>Para crescer mais rápido, <b>jogue partidas</b>: elas dão moedas, fichas e XP.</p></div>
-  <div class="rs-r"><div class="rs-h"><div><h2>CÂMBIO DE GEMAS</h2><small>1 gema = ${e.GEM_COIN} moedas + ${e.GEM_FICHA} fichas</small></div><span class="rs-lim ${rest?'':'no'}">HOJE: <b>${rest}</b>/${e.XCH_DAY}</span></div>
+  const T=(cls,ic,nm,val,tag)=>`<div class="rs-t ${cls}"><div class="rs-ic"><img src="assests/ui/${ic}" alt=""></div><div class="rs-tx"><small>${nm}</small><b>${val}</b></div><span class="rs-tag">${tag}</span></div>`;
+  r.innerHTML=`<div class="rs-l">
+    ${T('c','coin_logo.svg','MOEDAS',player.coins,'EVOLUIR')}
+    ${T('f','token_logo.svg','FICHAS',player.cyber_fichas,'CAIXAS')}
+    ${T('g','gem_logo.svg','GEMAS',player.gems,'PASSE')}
+    <button type="button" class="rs-play" onclick="typeof openScreen==='function'&&openScreen('lobby')">JOGAR</button></div>
+  <div class="rs-r"><div class="rs-h"><div><h2>CÂMBIO DE GEMAS</h2><div class="rs-rate"><img src="assests/ui/gem_logo.svg" alt=""><b>1</b><i>=</i><img src="assests/ui/coin_logo.svg" alt=""><b>${e.GEM_COIN}</b><i>+</i><img src="assests/ui/token_logo.svg" alt=""><b>${e.GEM_FICHA}</b></div></div><span class="rs-lim ${rest?'':'no'}">HOJE: <b>${rest}</b>/${e.XCH_DAY}</span></div>
     <div class="rs-chips">${[1,5,10,20].map(n=>`<button onclick="rsSet(${n})">${n}</button>`).join('')}<button onclick="rsSet(${Math.max(1,Math.min(rest,player.gems))})">MÁX</button></div>
     <div class="range-row rs-sl"><input id="gemBundleAmount" type="range" min="1" max="${e.XCH_DAY}" value="${Math.min(e.XCH_DAY,Math.max(1,keep))}" oninput="updateGemBundle()"><b><span id="gemBundleGems">1</span> <img src="assests/ui/gem_logo.svg" alt=""></b></div>
     <div class="rs-flow"><div class="rs-g"><img src="assests/ui/gem_logo.svg" alt=""><b id="rsG">1</b></div><i>➜</i><div class="rs-o"><span><img src="assests/ui/coin_logo.svg" alt=""><b id="rsC">25</b></span><span><img src="assests/ui/token_logo.svg" alt=""><b id="rsF">5</b></span></div></div>

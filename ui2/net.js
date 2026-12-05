@@ -15,7 +15,7 @@ const guard = () => window.cyberInGame === true && !window.cyberOfflineMode && !
 function ui() {
   if (box) return box;
   box = document.createElement('div'); box.id = 'netLost'; box.className = 'nl hidden'; box.setAttribute('role', 'alertdialog');
-  box.innerHTML = '<div class="nl-card"><h2>Conexão perdida</h2><p>Tente conectar-se de novo.</p><button type="button" class="nl-b">Tentar de novo</button></div>';
+  box.innerHTML = '<div class="nl-card"><h2>SEM CONEXÃO</h2><p>Verifique sua internet e tente novamente.</p><button type="button" class="nl-b">TENTAR NOVAMENTE</button></div>';
   box.querySelector('.nl-b').onclick = () => { try { window.cyberReboot ? window.cyberReboot() : location.reload(); } catch (_) { } };
   ['touchstart', 'touchmove', 'pointerdown', 'click', 'keydown', 'wheel'].forEach(t => box.addEventListener(t, e => { if (!e.target.classList.contains('nl-b')) { e.stopPropagation(); e.preventDefault(); } }, { passive: false }));
   document.body.appendChild(box); return box;
@@ -37,6 +37,7 @@ function showBack() {
   <div class="sg2-c"><div class="sg2-logo"><small>BEM-VINDO À</small><h1>CYBER <b>ARENA</b></h1></div>
     <div class="sg2-panel"><div class="sg2-st">CONEXÃO RESTABELECIDA</div><div class="sg2-sub">A internet voltou. Reconecte para jogar online com progresso ou continue no modo offline.</div>
       <div class="sg2-ch"><button type="button" class="sg2-b on" data-a="on">MODO ONLINE<small>Reconectar agora</small></button><button type="button" class="sg2-b off" data-a="off">MODO OFFLINE<small>Continuar sem progresso</small></button></div></div></div>`;
+  import('./logo.js').then(m => { const h = back && back.querySelector('.sg2-logo h1'); if (h) h.innerHTML = m.cyberLogo('nb'); }).catch(() => { });
   back.querySelector('[data-a="on"]').onclick = () => { try { location.reload(); } catch (_) { } };   // recarrega: o progresso de antes do offline segue intacto
   back.querySelector('[data-a="off"]').onclick = () => { backDismissed = true; hideBack(); };
   ['touchstart', 'touchmove', 'wheel'].forEach(t => back.addEventListener(t, e => e.preventDefault(), { passive: false }));

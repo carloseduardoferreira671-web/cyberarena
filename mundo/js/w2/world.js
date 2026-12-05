@@ -810,6 +810,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     leafBurst(x, y, z, n = 8) { veg.burst(x, y, z, n); },
     /* v157 · Mundo Aberto leve (só chamados quando ext.lite está ligado) */
     cullProps(cam) { veg.cullProps && veg.cullProps(cam); },
+    destroyAlong(ax, az, bx, bz, R) { return veg.destroyAlong ? veg.destroyAlong(ax, az, bx, bz, R) : []; },
     setGrassWind(on) { veg.setGrassWind && veg.setGrassWind(on); },
     setGrassScale(k) { veg.setGrassScale && veg.setGrassScale(k); },
     update(dt, time, camera) {

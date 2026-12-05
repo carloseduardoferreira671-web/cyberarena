@@ -948,6 +948,7 @@ export class Hero {
     if (!this.prevP) this.prevP = op.clone();
     const wv = _v3.subVectors(op, this.prevP).divideScalar(Math.max(dt, 1e-3)); if (wv.lengthSq() > 900) wv.set(0, 0, 0); this.prevP.copy(op);
     const ac = _v4.subVectors(wv, this.prevV).divideScalar(Math.max(dt, 1e-3)); this.prevV.copy(wv);
+    if (s.still) { ac.set(0, 0, 0); wv.set(0, 0, 0); this.prevV.set(0, 0, 0); this.lastYaw = this.object.rotation.y; this.prevSpeed = 0; }   // v217: cena roteirizada — sem inclinação por aceleração/giro, fica em pose normal respirando
     this.lv = s.localVel || null; this.water = s.inWater || 0;
     if (this.atlasRig) stepRigged(this, dt, ac);
     const aF = clamp(ac.x * fX + ac.z * fZ, -60, 60), aS = clamp(ac.x * fZ - ac.z * fX, -60, 60), aY = grounded ? clamp(ac.y, -80, 80) : 0;

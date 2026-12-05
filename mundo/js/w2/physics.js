@@ -26,7 +26,7 @@ export class Physics {
     out.length = 0; const C = this.cell, mark = ++this._m || (this._m = 1);
     for (let ix = Math.floor((x - r) / C); ix <= Math.floor((x + r) / C); ix++) for (let iz = Math.floor((z - r) / C); iz <= Math.floor((z + r) / C); iz++) {
       const l = this.grid.get(this.key(ix, iz)); if (!l) continue;
-      for (const s of l) if (s._m !== mark) { s._m = mark; if (x + r >= s.bb[0] && x - r <= s.bb[2] && z + r >= s.bb[1] && z - r <= s.bb[3]) out.push(s); }
+      for (const s of l) if (s._m !== mark) { s._m = mark; if (s.dead) continue; if (x + r >= s.bb[0] && x - r <= s.bb[2] && z + r >= s.bb[1] && z - r <= s.bb[3]) out.push(s); }
     }
     return out;
   }

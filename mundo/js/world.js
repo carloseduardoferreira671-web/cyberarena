@@ -90,7 +90,7 @@ export class World {
     if (Math.abs(x) > WD.HX - 4 || Math.abs(z) > WD.HZ - 4) return false; const h = this.w.heightAt(x, z); if (h < WATER_Y + .1) return false;
     return !this.phys.resolve({ x, y: h, z }, r, 1.8).hit;
   }
-  destroyAlong() { return []; }
+  destroyAlong(ax, az, bx, bz, R) { return this.w && this.w.destroyAlong ? this.w.destroyAlong(ax, az, bx, bz, R) : []; }   // v217: árvores e pedras grandes caem
   /* Auto-FPS: escada de qualidade (só no Mundo Aberto leve; nos outros modos continua sem efeito, como antes) */
   setGrassScale(k) { if (this.lite && this.w && this.w.setGrassScale) this.w.setGrassScale(k); }
   setWindFrozen(b) { this._windFrozen = !!b; if (this.lite && this.w && this.w.setGrassWind) this.w.setGrassWind(!b); }

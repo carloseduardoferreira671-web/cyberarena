@@ -39,6 +39,7 @@ export function loadRigged(id = 'atlas') {
   }).catch(e => { delete loads[id]; throw e; }));
 }
 
+const TONE = { cyber: { rmin: .7, mmul: .28, env: .38, dark: .85 } };   // rmin: piso de aspereza (menos brilho espelhado) · mmul: metal · env: reflexo do ambiente · dark: escurece a armadura (menos as veias)
 export function buildRigged(h, id = h.charId || 'atlas') {
   const cache = caches[id], { geo, maps, json } = cache, skin = json.skins[0];
   const tree = buildTree(json), { root, bones, meshObj } = tree;
@@ -52,6 +53,20 @@ export function buildRigged(h, id = h.charId || 'atlas') {
   if (!geo.attributes.aLoose) geo.setAttribute('aLoose', new THREE.BufferAttribute(new Float32Array(n), 1));
   if (!geo.attributes.aHair) geo.setAttribute('aHair', new THREE.BufferAttribute(new Float32Array(n), 1));
   addSoftShader(mat, U);
+  const T = TONE[id];   // acabamento de cada personagem: o Cyber é de armadura preta FOSCA (sem espelho), com as veias roxas acesas
+  if (T) {
+    mat.envMapIntensity = T.env;
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = sh => {
+      prev(sh); sh.uniforms.uTone = { value: new THREE.Vector4(T.rmin, T.mmul, T.dark, 0) };
+      sh.fragmentShader = 'uniform vec4 uTone;\n' + sh.fragmentShader
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(uTone.x, 1.0, roughnessFactor);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor *= uTone.y;')
+        .replace('#include <lights_physical_fragment>', ' float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114)); diffuseColor.rgb = mix(vec3(lum) * vec3(.6, .5, 1.0) * uTone.z, diffuseColor.rgb, pm);\n#include <lights_physical_fragment>');
+    };
+    mat.customProgramCacheKey = () => 'atlas-soft-v3-' + id;
+    mat.needsUpdate = true;
+  }
   const mesh = new THREE.SkinnedMesh(geo, mat); mesh.name = id + '-rig'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
   meshObj.add(mesh);
   const wrap = new THREE.Group(); wrap.add(root); h.object.add(wrap); wrap.updateMatrixWorld(true);

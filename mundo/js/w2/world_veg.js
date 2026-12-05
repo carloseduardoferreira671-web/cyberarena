@@ -113,12 +113,12 @@ export async function buildVegetation(ctx) {
       const x = o.x * S, z = o.z * S; if (inPlatform(x, z, 6)) continue; const y = heightAt(x, z);
       if (o.t === 'pine' || o.t === 'oak') {
         const s = o.s * (o.t === 'pine' ? 1.05 : 1.0), r = (o.t === 'pine' ? 0.32 : 0.42) * s, ry = (o.seed % 628) / 100;
-        (o.t === 'pine' ? pines : oaks).push({ x, y: y - 0.1, z, s, ry });
+        const tit = { x, y: y - 0.1, z, s, ry, kind: 'tree' }; (o.t === 'pine' ? pines : oaks).push(tit);
         trees.push({ x, z, r: (o.t === 'pine' ? 2.6 : 3) * s });
         canopies.push({ x, y: y + (o.t === 'pine' ? 6 : 5.8) * s, z, r: (o.t === 'pine' ? 2 : 2.8) * s, oak: o.t === 'oak' });
-        phys.add({ type: 'circle', x, z, r, y0: y - 1, y1: y + 9 * s });
+        tit.sol = phys.add({ type: 'circle', x, z, r, y0: y - 1, y1: y + 9 * s });
       } else if (o.t === 'bush') { if ((o.seed % 100) / 100 < bush3) bushes.push({ x, y: y - 0.05, z, s: o.s * 1.15, ry: (o.seed % 628) / 100 }); }
-      else if (o.t === 'rock') { const s = o.s * 0.9 * S; rocks.push({ x, y: y - 0.25 * s, z, s, ry: (o.seed % 628) / 100, sy: 0.8 + (o.seed % 50) / 100 }); const top = y + s * 0.6; phys.add({ type: 'circle', x, z, r: s * 0.85, y0: y - 1, y1: top, vault: top - y < 1.3, floor: true }); }
+      else if (o.t === 'rock') { const s = o.s * 0.9 * S; const rit = { x, y: y - 0.25 * s, z, s, ry: (o.seed % 628) / 100, sy: 0.8 + (o.seed % 50) / 100, kind: 'rock' }; rocks.push(rit); const top = y + s * 0.6; rit.sol = phys.add({ type: 'circle', x, z, r: s * 0.85, y0: y - 1, y1: top, vault: top - y < 1.3, floor: true }); }
       else if (o.t === 'flowers') { const r = CW.mulberry32(o.seed); const pal = [[0.9, 0.2, 0.25], [0.95, 0.85, 0.2], [0.85, 0.85, 0.95], [0.6, 0.3, 0.9], [1, 0.5, 0.15]], col = pal[(r() * pal.length) | 0];
         for (let i = 0; i < o.n; i++) { const fx = x + (r() - 0.5) * 3, fz = z + (r() - 0.5) * 3; flowers.push({ x: fx, y: heightAt(fx, fz) - 0.02, z: fz, s: 0.8 + r() * 0.6, ry: r() * 6.28, col }); } }
     }
@@ -158,6 +158,9 @@ export async function buildVegetation(ctx) {
       p.m.count = j;
     }
   }
+  /* v217 · cenário destrutível: árvores e pedras grandes caem quando um poder passa por cima.
+     REG liga cada item às suas instâncias (todas as faixas de LOD); ao destruir, a matriz vira escala 0, o colisor some e o item entra em "caídos". */
+  const REG = new Map(), ZERO = new Float32Array(16), DEAD = new Set();
   const CH = 72, lodGroups = [];
   if (globalThis.__DBGLOD !== undefined) globalThis.__lod = lodGroups;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -168,7 +171,7 @@ export async function buildVegetation(ctx) {
     for (const it of items) { const k = Math.floor(it.x / ch) + ',' + Math.floor(it.z / ch); let b = buckets.get(k); if (!b) buckets.set(k, b = []); b.push(it); }
     for (const list of buckets.values()) {
       const m = new THREE.InstancedMesh(geoHi, mat, list.length); m.castShadow = shadow; m.receiveShadow = true;
-      list.forEach((it, i) => { _e.set(0, it.ry || 0, 0); _q.setFromEuler(_e); _p.set(it.x, it.y, it.z); _s.set(it.s, it.s * (it.sy || 1), it.s); _m.compose(_p, _q, _s); m.setMatrixAt(i, _m); if (color) m.setColorAt(i, new THREE.Color(...it.col)); });
+      list.forEach((it, i) => { if (it.kind) { let r = REG.get(it); if (!r) REG.set(it, r = []); r.push({ m, i }); } _e.set(0, it.ry || 0, 0); _q.setFromEuler(_e); _p.set(it.x, it.y, it.z); _s.set(it.s, it.s * (it.sy || 1), it.s); _m.compose(_p, _q, _s); m.setMatrixAt(i, _m); if (color) m.setColorAt(i, new THREE.Color(...it.col)); });
       m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); scene.add(m);
       if (prop) registerProp(m);
       m.userData.callId = callNo;
@@ -474,6 +477,22 @@ export async function buildVegetation(ctx) {
     trees, canopies, bushes,
     nearBush(x, z) { let b = 1e9; for (const o of bushes) { const d = (o.x - x) ** 2 + (o.z - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); },
     cullProps,
+    destroyAlong(ax, az, bx, bz, R) {
+      const gone = [], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-6;
+      for (const it of REG.keys()) {
+        if (it.dead) continue; const rr = R + (it.kind === 'tree' ? 1.2 * it.s : 0.6 * it.s);
+        let t = ((it.x - ax) * dx + (it.z - az) * dz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = ax + dx * t - it.x, ez = az + dz * t - it.z;
+        if (ex * ex + ez * ez > rr * rr) continue;
+        if (it.kind === 'rock' && it.s < 1.2) continue;            // pedrinhas ficam; só as grandes quebram
+        it.dead = true; if (it.sol) it.sol.dead = true;
+        for (const { m, i } of REG.get(it)) {
+          m.setMatrixAt(i, _m.makeScale(0, 0, 0)); m.instanceMatrix.needsUpdate = true;
+          const pr = PROPS.find(p => p.m === m); if (pr) { for (const t2 of pr.attrs) if (t2.a === m.instanceMatrix) t2.src.set(m.instanceMatrix.array.subarray(i * 16, i * 16 + 16), i * 16); pr.mats.set(m.instanceMatrix.array.subarray(i * 16, i * 16 + 16), i * 16); pr.sig = -1; }
+        }
+        gone.push({ x: it.x, z: it.z, kind: it.kind, s: it.s }); if (gone.length >= 24) break;
+      }
+      return gone;
+    },
     setGrassWind(on) { for (const o of [ctx.grass, ctx.flowersGPU]) if (o && o.mat.uniforms.uWK) o.mat.uniforms.uWK.value = on ? 1 : 0; },   // Auto-FPS: só a grama/flores param de balançar (árvores continuam)
     setGrassScale(k) { for (const o of [ctx.grass, ctx.flowersGPU]) if (o) o.geo.instanceCount = Math.max(0, Math.floor(o.base * k)); },
     burst(x, y, z, n = 8) { let k = 0; for (const l of leaves) { if (k >= n) break; if (l.life <= 0 || l.rest > 0) { spawnLeaf(l, x + (Math.random() - 0.5), y + Math.random(), z + (Math.random() - 0.5), true); k++; } } },

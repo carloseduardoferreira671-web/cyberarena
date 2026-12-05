@@ -877,17 +877,10 @@ function doFlash(a, target, remote, rdir) {
   powers.charge(hands, r.impact, col); aura(a, r.impact + .25, col);
   const FL = { o: null, dir: null, len: 75, hit: 20 };   // preenchido no disparo (o replay reaproveita)
   { const hv = cineVictim(a, 'flash', t, rdir); if (hv) {
-    const P0 = r.impact, D1 = .55, D2 = .55, D3 = .5, RP = P0 + D1 + D2 + D3;   // cena: carga → cavalga o feixe → impacto → rosto → REPLAY
-    const replay = () => { const c = CIN.s; if (!c) return; whiteCut(240);   // v3: o replay não escreve nada na tela
-      G.slowUntil = performance.now() + 4700; if (post) post.kick(.03); sfx('beam', a, .6);
-      if (FL.o) { powers.megaBeam(FL.o, FL.dir, Math.max(4, FL.hit - .3), .85, 1.5, col);   // feixe fino que acaba NA vítima (o corpo aparece, em vez de sumir dentro da luz)
-        const hp = hv.chest(new THREE.Vector3()); fx.impact(hp, 0xffffff, true); fx.ring(hp.x, hp.y, hp.z, col, 6, .5, .3); fx.flash(hp, 0xffffff, 4, .25); powers.cinemaLight(() => hv.chest(new THREE.Vector3()), 1.6, col, 12, { gain: 1.1 }); }
-      laserAgony(hv, FL.dir || new THREE.Vector3(Math.sin(a.yaw), 0, Math.cos(a.yaw)), 1.7, col); };
+    const P0 = r.impact, D1 = .55, D2 = .55, D3 = .5, RP = P0 + D1 + D2 + D3;   // cena: carga → cavalga o feixe → impacto → rosto (v217: sem replay)
     cineStart(a, [{ k: 'low', w: .34, d0: 7, d1: 3.6, h0: .2, h1: 1.1, fov0: 64, fov1: 48 }, { k: 'face', w: .3, d0: 1.9, d1: 1.2, fov: 34, side: -1 }, { k: 'macro', w: .24, d0: 1.5, d1: 1.0, fov: 42 },
-      { k: 'beam', d: D1, d0: 10, d1: 12.5, lat: 10.5, fov0: 74, fov1: 60 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 },
-      { k: 'strike', d: .9, d0: 5.4, d1: 3.2, b0: 2.5, b1: 1, h: -.2, fov0: 40, fov1: 30, side: 1 }, { k: 'vorbit', d: 1.25, a0: .35, a1: 2.7, r: 5.2, h: 1.5, fov: 44, side: 1 }, { k: 'vlow', d: .85, d0: 6, d1: 3.4, fov0: 58, fov1: 40, side: -1 },
-      { k: 'vface', d: .7, d0: 1.5, d1: .95, fov: 27, side: -1 }, { k: 'wide', d: .85, r0: 20, r1: 30, h: 7, fov0: 56, fov1: 68 }],
-      { pre: P0, tgt: hv, victim: hv, ev: [...[.35, .6, .82].map(f => ({ t: P0 * f, fn: () => { G.shake = Math.max(G.shake, .25 + f * .5); if (post) post.kick(.01 + f * .02); sfx('hit', a, .4 + f * .6); } })), { t: P0 * .8, fn: () => implode(true) }, { t: P0, fn: () => { implode(false); megaPunch(2, .7); tremor(1.6, .8); } }, { t: P0 + D1, fn: () => { invertFlash(60); cineKick(14, 420); animeFrame(); whiteCut(140); if (post) post.kick(.06); G.shake = Math.max(G.shake, 1.6); } }, { t: RP, fn: replay }] }); } }
+      { k: 'beam', d: D1, d0: 10, d1: 12.5, lat: 10.5, fov0: 74, fov1: 60 }, { k: 'strike', d: D2, d0: 7, d1: 4.2, b0: 1.5, b1: 3, h: .5, fov0: 48, fov1: 34, side: -1 }, { k: 'vface', d: D3, d0: 2.2, d1: 1.15, fov0: 40, fov1: 30, side: 1 }],
+      { pre: P0, tgt: hv, victim: hv, ev: [...[.35, .6, .82].map(f => ({ t: P0 * f, fn: () => { G.shake = Math.max(G.shake, .25 + f * .5); if (post) post.kick(.01 + f * .02); sfx('hit', a, .4 + f * .6); } })), { t: P0 * .8, fn: () => implode(true) }, { t: P0, fn: () => { implode(false); megaPunch(2, .7); tremor(1.6, .8); } }, { t: P0 + D1, fn: () => { invertFlash(60); cineKick(14, 420); animeFrame(); whiteCut(140); if (post) post.kick(.06); G.shake = Math.max(G.shake, 1.6); } }] }); } }
   if (!remote) { const d = t ? new THREE.Vector3(t.x - a.x, (t.y + 1.6) - (a.y + 2), t.z - a.z).normalize() : new THREE.Vector3(Math.sin(a.yaw), -.03, Math.cos(a.yaw)); rdir = [r2(d.x), r2(d.y), r2(d.z)]; sendFx(a, 'flash', { d: rdir }); }
   a.pending.push({ t: r.impact, fn: () => { if (!a.alive) return; const o = hands(); let dir = new THREE.Vector3(...rdir);
     if (t && t.alive) dir = t.chest(_v1).sub(o).normalize(); dir.y = clamp(dir.y, -.25, .25); dir.normalize();
@@ -900,7 +893,11 @@ function doFlash(a, target, remote, rdir) {
     // destruição do cenário ao longo do feixe
     const end = o.clone().addScaledVector(dir, LEN);
     if (envOf(a) === world) { const gone = world.destroyAlong(o.x, o.z, end.x, end.z, R + .6);
-      for (const v of gone) { const gy = world.terrainAt(v.x, v.z), s2 = v.kind === 'tree' ? 1 : .5; fx.emit(v.x, gy + 2, v.z, (24 * s2) | 0, { color: v.kind === 'rock' ? [.5, .48, .45] : [.45, .3, .15], speed: 10, up: 8, life: 1.4, size: .25, grav: 16 });
+      for (const v of gone) { const gy = world.terrainAt(v.x, v.z), s2 = v.kind === 'tree' ? 1 : .5;
+    try {   // v217: estilhaços físicos de verdade (quicam no chão): lascas de madeira/folhas na árvore, pedaços de rocha na pedra
+      if (v.kind === 'tree') { phys.chips({ x: v.x, y: gy + 1.2, z: v.z }, 16, 1.5, [.42, .27, .13]); phys.chips({ x: v.x, y: gy + 4.5, z: v.z }, 18, 1.2, [.2, .5, .16]); }
+      else phys.chips({ x: v.x, y: gy + .8, z: v.z }, 16, 1.4, [.5, .48, .45]);
+    } catch (_) { } fx.emit(v.x, gy + 2, v.z, (24 * s2) | 0, { color: v.kind === 'rock' ? [.5, .48, .45] : [.45, .3, .15], speed: 10, up: 8, life: 1.4, size: .25, grav: 16 });
         if (v.kind !== 'rock') fx.emit(v.x, gy + 3, v.z, (16 * s2) | 0, { color: [1, .55, .15], speed: 5, up: 5, life: 1.2, size: .2, grav: -1 }); fx.puff(v.x, gy + 1, v.z, (8 * s2) | 0, { r: 1, speed: 3, up: 1.5, size: 2, life: 2, color: [.3, .28, .27] }); }
       const pts = []; for (let k = 4; k < LEN; k += 3.2) { const x = o.x + dir.x * k, z = o.z + dir.z * k, gy = world.terrainAt(x, z); if (o.y + dir.y * k - gy < R + 1.5) pts.push({ x, y: gy, z }); }
       if (pts.length) powers.scorch(pts, 2.4, 12); }
@@ -953,7 +950,7 @@ function novaTourEnter(a, s, i) {
   const tr = s.tour; tr.cur = i; let info = null;
   try { info = showWorld(tr.order[i], tr.snap); } catch (e) { console.warn('supernova: mundo ' + tr.order[i], e); try { tourHideAll(); } catch (_) { } }
   tr.info = info; whiteCut(520); if (!tr.core) tr.core = makeCore(scene, 0xffa044);
-  if (info) { caption(info.title, info.sub, 4200, info.color); tr.core.setScale(info.scale); tr.core.show(true); } else tr.core.show(false);
+  if (info) { caption(info.title, info.sub, 4200, info.color); tr.core.setScale(1); tr.core.show(true); } else tr.core.show(false);
   speedLines(1.1); sfx('sonic', a, .9); powers.cinemaLight(() => tr.pos.clone(), NOVA_SCENE + .3, 0xffa044, 6, { gain: .12, streak: .3 });   // v202: flare discreto — o personagem fica nítido no centro
 }
 const _tv = new THREE.Vector3();
@@ -964,7 +961,7 @@ function novaTourStep(a, s, t) {
   const info = tr.info; if (!info) { s.dirCam = null; return; }
   const u = clamp((t - NOVA_T0 - i * NOVA_SCENE) / NOVA_SCENE, 0, 1), su = .02 + .96 * (u * .85 + .15 * dirSm(u));
   info.path.at(su, tr.pos); tr.core.setPos(tr.pos); tr.core.pulse(t);
-  { info.path.at(Math.min(1, su + .02), _tv); const yw = Math.atan2(_tv.x - tr.pos.x, _tv.z - tr.pos.z); a.x = tr.pos.x; a.y = tr.pos.y - .9; a.z = tr.pos.z; a.yaw = yw; a.vx = a.vy = a.vz = 0; try { a.hero.setVisible(true); } catch (_) { } }   // o personagem voa no centro da aura, bem nítido
+  { info.path.at(Math.min(1, su + .02), _tv); const yw = Math.atan2(_tv.x - tr.pos.x, _tv.z - tr.pos.z); a.x = tr.pos.x; a.y = tr.pos.y - .9; a.z = tr.pos.z; a.yaw = yw; a.vx = a.vy = a.vz = 0; try { a.hero.setVisible(false); } catch (_) { } }   // v217: o personagem some; no lugar voa uma bola de luz do mesmo tamanho dele
   fx.emit(tr.pos.x, tr.pos.y, tr.pos.z, 5, { color: [1, .62, .2], speed: 2.5, up: .4, life: .7, size: .55, grav: 0 });
   chaseCam(info.path, su, info.cam, tr.camP, tr.camL, info.ground); setDynamicFOV(camera, [65, 88, 112][i], .12); s.dirCam = { pos: tr.camP, look: tr.camL, fov: camera.fov };   // FOV por mundo: 65 (Vale) → 88 (Estádio) → 112 (Espaço)
 }
@@ -1228,7 +1225,7 @@ function doAtlasRift(a,remote=false) {
    O Abismo Eterno agora é uma cena de cinema: agarrão (perfil → rosto da vítima), subida ao espaço (de baixo, rosto do Atlas, plano geral), luta (cortes a cada 1–2 s entre
    perfil, rosto, sobre o ombro, contra-plongée, órbita, vista de cima, mais um corte de rosto a cada golpe forte), queda no abismo (olhos do Atlas, acompanhando a queda, geral)
    e um REPLAY em câmera lenta do golpe final (mesma coreografia refeita, câmeras novas). */
-const ABY_END = 36.5, _dc = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const ABY_END = 30, _dc = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
 const mkF = () => ({ h: new THREE.Vector3(), c: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3() });
 function fillF(F, ac) { ac.chest(F.c); F.h.copy(F.c); F.h.y += .42; try { const j = ac.hero && ac.hero.J && ac.hero.J.head; if (j) { ac.hero.object.updateMatrixWorld(true); j.getWorldPosition(F.h); } } catch (_) { } F.f.set(Math.sin(ac.yaw), 0, Math.cos(ac.yaw)); F.r.set(Math.cos(ac.yaw), 0, -Math.sin(ac.yaw)); }
 function atlasShots() {
@@ -1251,11 +1248,7 @@ function atlasShots() {
   let t = 5.55, i = 0; while (t < 25.55) { const p = PAT[i++ % PAT.length], t1 = Math.min(25.6, t + p.dur); L.push({ ...p, t0: t, t1 }); t = t1; }
   L.push({ t0: 25.6, t1: 26.7, k: 'face', of: 'A', d0: 1.4, d1: 1.0, ang: .5, h: .05, fov: 30 },
     { t0: 26.7, t1: 28.5, k: 'fall', of: 'V', d: 2, off: 3, h0: 6, h1: 15, ly: -1, fov0: 56, fov1: 72, side: 1 },
-    { t0: 28.5, t1: 30, k: 'wide', r: 24, back: 0, h0: 5, h1: 9, fov0: 66, fov1: 76, side: 1 },
-    { t0: 30, t1: 31.7, k: 'low', of: 'V', d0: 2.6, d1: 1.4, off: 1.5, down: 1.8, ly: .5, fov0: 64, fov1: 48 },                  // ---- REPLAY ----
-    { t0: 31.7, t1: 33.6, k: 'fall', of: 'V', d: 2.2, off: 2.8, h0: 7, h1: 17, ly: -1, fov0: 56, fov1: 70, side: -1 },
-    { t0: 33.6, t1: 35.2, k: 'face', of: 'A', d0: 1.4, d1: 1.0, ang: -.5, fov: 30 },
-    { t0: 35.2, t1: ABY_END + 1, k: 'wide', r: 30, back: 0, h0: 6, h1: 10, fov0: 68, fov1: 62, side: -1 });
+    { t0: 28.5, t1: 30, k: 'wide', r: 24, back: 0, h0: 5, h1: 9, fov0: 66, fov1: 76, side: 1 });
   return L;
 }
 function atlasCam(a, s) {
@@ -1412,12 +1405,7 @@ function updateAtlasFist(a, dt) {
     if (!s.flags.boom) { s.flags.boom = true; fx.flash(c, 0xffffff, 34, .7); fx.ring(c.x, c.y - 28, c.z, 0x8a4cff, 95, 1.2, .8); powers.screenFlash('rgba(210,190,255,.95)', .4, 1); sfx('nova', a, 1.2); }
     put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw); put(v, c.x + d.x * 1.2, c.y - 58, c.z + d.z * 1.2, s.yaw + Math.PI);
   } else {
-    // REPLAY do golpe final: a mesma coreografia refeita em câmera lenta (vt = tempo "virtual" da cena original), só visual — sem dano novo
-    if (!s.flags.replay) { s.flags.replay = true; whiteCut(300); a.play('super'); v.play('hit', s.yaw); sfx('superCharge', a, .7); if (post) post.kick(.03); }
-    const vt = 25.2 + (t - 30) * .6, rc = c.clone();
-    if (vt < 25.6) { const ph = vt - 5.55; put(a, c.x - d.x * .8, c.y + Math.sin(ph * 2.2) * .18, c.z - d.z * .8, s.yaw + Math.sin(ph * 1.4) * .28); put(v, c.x + d.x * .8, c.y + Math.cos(ph * 1.8) * .22, c.z + d.z * .8, s.yaw + Math.PI - Math.sin(ph * 1.4) * .28); }
-    else { const k = smooth((vt - 25.6) / 3.65); put(a, c.x - d.x * 1.5, c.y + 1.5, c.z - d.z * 1.5, s.yaw); put(v, c.x + d.x * 1.2, lerp(c.y, c.y - 58, k), c.z + d.z * 1.2, s.yaw + Math.PI);
-      if (!s.flags.rp1) { s.flags.rp1 = true; const p = v.chest(new THREE.Vector3()); atlasSequenceImpact(a, v, p, d, 1.3); fx.impact(p, 0x9e78ff, true); fx.ring(p.x, p.y, p.z, 0x9e78ff, 7, .5, .3); fx.flash(p, 0xffffff, 6, .2); G.shake = Math.max(G.shake, .5); } }
+    // v217: sem replay — a cena termina no golpe final
     if (t >= ABY_END) finishAtlasFist(a, s, false);
   }
 }
@@ -2458,7 +2446,7 @@ function tick(dt) {
     // fora do campo de visão (com folga para a sombra, que cai até ~6 m) não desenha, não faz skinning nem entra no passe de sombra
     _cSph.center.set(a.x, a.y + 1, a.z); _cSph.radius = 6 + d * .04;
     const solarPair = !!solarFocus && ((!!solarFocus.novaSequence && a === solarFocus) || (!!solarFocus.solarSequence && (a === solarFocus || (a === solarFocus.solarSequence.victim && !a.solarHidden))) || (!!solarFocus.atlasSequence && (a === solarFocus || a === solarFocus.atlasSequence.victim)) || (!!solarFocus.velocityDuel && (a === solarFocus || a === solarFocus.velocityDuel.opponent)));
-    const vis = solarPair || (d < (TUT ? 62 : 170) && (!spaceSt || spaceSt.ids.has(a.id)) && !a.apart && (a === focus || _frus.intersectsSphere(_cSph))) ;   // tutorial: só desenha quem está perto (partida mais leve)
+    const vis = !(a.novaSequence && a.novaSequence.tour && a.novaSequence.tour.active) && (solarPair || (d < (TUT ? 62 : 170) && (!spaceSt || spaceSt.ids.has(a.id)) && !a.apart && (a === focus || _frus.intersectsSphere(_cSph))) );   // tutorial: só desenha quem está perto (partida mais leve)
     a.hero.setVisible(vis); a.hero.cloth = d < 30;
     if (blobShadowEnabled) {
       const bs = ensureBlobShadow(a); bs.visible = vis && a.alive && !a.apart;
@@ -2473,9 +2461,10 @@ function tick(dt) {
     // LOD do personagem: malha completa só em ultra e a <12 m · padrão: malha média (≈1/3 dos triângulos) · 28–55 m malha leve · >55 m leve, sem sombra e animação a 1/3 da taxa
     const full = qName === 'ultra' || qName === 'ultra4k' || qName === 'max', lod = d < 12 && full ? 0 : d < (a.hero.lod >= 2 ? 25 : 28) ? 1 : d < 55 ? 2 : 3; a.hero.setLOD(lod);   // histerese de 3 m: sem troca de malha/material quando alguém está na fronteira
     a._hdt = (a._hdt || 0) + dt; const every = lod === 3 ? 3 : lod === 2 ? 2 : 1; a._hk = ((a._hk || 0) + 1) % every; const upd = vis && a._hk === 0; const hdt = Math.min(a._hdt, .12); if (upd) a._hdt = 0;
+    const still = !!(a.atlasSequence || a.solarSequence || a.novaSequence || (CIN.s && CIN.s.a === a && CIN.s.t > 0));   // v217: personagem em cena de ataque = pose normal (sem pose de pulo duplo/torta)
     if (vis) { a.hero.object.position.set(a.x, a.y, a.z); a.hero.object.rotation.y = a.yaw;
       const c = Math.cos(a.yaw), s = Math.sin(a.yaw); if (!a.gfn) a.gfn = (x, z) => envOf(a).groundAt(x, z, a.y + .9, .9);
-      if (upd) a.hero.update(a._freeze > 0 ? hdt * .04 : hdt, { ground: a.hero.cloth ? a.gfn : null, slope: a.slope || 0, scramble: a.scramble || 0, speed: a.spd, localVel: { x: a.vx * c - a.vz * s, z: a.vx * s + a.vz * c }, grounded: a.grounded && !a.drop, vy: a.drop ? -2 : a.vy, inWater: a.inWater, wind: { x: U.uWind.value.x, z: U.uWind.value.y, strength: U.uWind.value.z }, aiming: a.aimT > 0 && a.cd.laser > 0 }); }
+      if (upd) a.hero.update(a._freeze > 0 ? hdt * .04 : hdt, { still, ground: a.hero.cloth ? a.gfn : null, slope: a.slope || 0, scramble: a.scramble || 0, speed: still ? 0 : a.spd, localVel: still ? { x: 0, z: 0 } : { x: a.vx * c - a.vz * s, z: a.vx * s + a.vz * c }, grounded: (still || a.grounded) && !a.drop, vy: still ? 0 : (a.drop ? -2 : a.vy), inWater: a.inWater, wind: { x: U.uWind.value.x, z: U.uWind.value.y, strength: U.uWind.value.z }, aiming: a.aimT > 0 && a.cd.laser > 0 }); }
     if (a._freeze > 0) a._freeze -= dtS;
     a.hero.vital = a.maxHp ? a.hp / a.maxHp : 1; if (a.hero.brakeEvt) { fx.dustStep(a.x, a.y, a.z, 2.5); a.hero.brakeEvt = 0; }
     footsteps(a, dt);

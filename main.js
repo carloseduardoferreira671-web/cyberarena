@@ -373,6 +373,18 @@ function fadeLoopTick(){
   }
 }
 
+/* v217: a música começa NO TOQUE (gesto do usuário), com entrada suave, enquanto o jogo carrega — assim o carregamento pesado do lobby não a interrompe nem a reinicia. */
+window.cyberStartMusic=function(){
+  try{
+    lobbyMusicUserStarted=true; initLobbyMusic(); const m=lobbyMusicA; if(!m)return;
+    lobbyMusicActive=lobbyMusicActive||m; const a=lobbyMusicActive; if(!a._fadeBound){ a.addEventListener('timeupdate',fadeLoopTick); a._fadeBound=true; }
+    if(!a.paused)return;
+    if(a.readyState>=1 && a.currentTime<LOBBY_MUSIC_START)a.currentTime=LOBBY_MUSIC_START;
+    setAudioGain(a,getMusicGain()); a.volume=0;
+    const pr=a.play(); if(pr&&pr.catch)pr.catch(()=>{});
+    const t0=performance.now(), tick=()=>{ const k=Math.min(1,(performance.now()-t0)/900); if(!lobbyMusicFading)a.volume=LOBBY_MUSIC_VOLUME*k; if(k<1&&!a.paused)requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  }catch(e){console.warn('música',e);}
+};
 function updateLobbyMusic(){
   initLobbyMusic();
   if(!lobbyMusicA || !lobbyMusicB)return;
@@ -473,9 +485,9 @@ async function claimGemOffer(){
 }
 
 const offerCatalog=[
- {id:'tokens500',tag:'PROMO',title:'100 CYBER FICHAS',desc:'Para evoluir personagens e abrir caixas.',price:15,reward:{tokens:100}},
- {id:'tokens1200',tag:'OFERTA',title:'250 CYBER FICHAS',desc:'Mais fichas por um preço reduzido.',price:35,reward:{tokens:250}},
- {id:'tokens2500',tag:'SUPER OFERTA',title:'550 CYBER FICHAS',desc:'Pacote grande de Cyber Fichas.',price:75,reward:{tokens:550}},
+ {id:'tokens500',tag:'PROMO',title:'100 FICHAS',desc:'Para evoluir personagens e abrir caixas.',price:15,reward:{tokens:100}},
+ {id:'tokens1200',tag:'OFERTA',title:'250 FICHAS',desc:'Mais fichas por um preço reduzido.',price:35,reward:{tokens:250}},
+ {id:'tokens2500',tag:'SUPER OFERTA',title:'550 FICHAS',desc:'Pacote grande de Cyber Fichas.',price:75,reward:{tokens:550}},
  {id:'bundle300',tag:'PROMOÇÃO',title:'300 + 60',desc:'300 moedas + 60 Cyber Fichas.',price:12,reward:{coins:300,tokens:60}},
  {id:'bundle600',tag:'OFERTA',title:'650 + 130',desc:'Conjunto de moedas e fichas.',price:26,reward:{coins:650,tokens:130}},
  {id:'bundle1000',tag:'MEGA PROMO',title:'1.100 + 230',desc:'O maior conjunto da rotação.',price:45,reward:{coins:1100,tokens:230}}
@@ -498,13 +510,10 @@ function renderOffers(){
      <div class="offer-ribbon">${o.tag}</div>
      <div class="offer-visual">${visual}</div>
      <h3>${o.title}</h3>
-     <p>${o.desc}</p>
-     <div class="offer-price"><span>◆</span> ${o.price}</div>
-     <small>oferta em rotação</small>
-     <button onclick="buyOffer('${o.id}')">COMPRAR</button>
+     <button class="offer-buy" onclick="buyOffer('${o.id}')"><img src="assests/ui/gem_logo.svg" alt=""><b>${o.price}</b></button>
    </article>`;
  }).join('');
- if($('offerCycle'))$('offerCycle').textContent=`${currentOffers.length} OFERTAS · ROTACIONANDO`;
+ if($('offerCycle'))$('offerCycle').textContent='';
 }
 function rotateOffers(){ currentOffers=shuffledOffers(); saveGame(); renderOffers(); const v=$('offersViewport'); if(v)v.scrollTo({left:0,behavior:'smooth'}); }
 async function buyOffer(id){
@@ -854,9 +863,8 @@ function enterLobbyFromStart(){
   // O clique libera o áudio e inicia direto no ponto musical, sem os ~7s de silêncio.
   lobbyMusicUserStarted=true;
   initLobbyMusic();
-  if(lobbyMusicA){ lobbyMusicA.currentTime=LOBBY_MUSIC_START; lobbyMusicA.volume=0; }
-  const play=lobbyMusicA?.play(); if(play&&play.catch)play.catch(()=>{});
-  lobbyMusicActive=lobbyMusicA;
+  if(lobbyMusicA && lobbyMusicA.paused){ lobbyMusicA.currentTime=LOBBY_MUSIC_START; lobbyMusicA.volume=0; const play=lobbyMusicA.play(); if(play&&play.catch)play.catch(()=>{}); }   // v217: a música já começou no toque — não reinicia (era isso que "travava")
+  lobbyMusicActive=lobbyMusicActive||lobbyMusicA;
   setTimeout(()=>{
     gate.classList.add('hidden');
     $('lobby').classList.remove('hidden');

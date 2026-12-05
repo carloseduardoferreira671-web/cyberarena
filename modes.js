@@ -49,7 +49,7 @@ export function initModes({ S, renderMode }) {
   function refresh() {
     const m = cur(S);
     btn.style.setProperty('--ac', m.accent);
-    btn.innerHTML = `<span class="mm-th">${m.cover ? `<img src="${esc(m.cover)}" alt="" draggable="false">` : ''}</span><span class="mm-bt"><small>MODO · ${esc(m.map)}</small><b>${esc(m.name)}</b></span><span class="mm-chg">›</span>`;
+    btn.innerHTML = `<span class="mm-th">${m.cover ? `<img src="${esc(m.cover)}" alt="" draggable="false">` : ''}</span><span class="mm-bt"><small>${esc(m.map)}</small><b>${esc(m.name)}</b></span><span class="mm-chg">›</span>`;
     btn.querySelector('img')?.addEventListener('error', e => e.target.remove());
     scr.querySelectorAll('.mm-card').forEach(c => { const on = c.dataset.id === S.mode; c.classList.toggle('on', on); const g = c.querySelector('.mm-go'); if (g) g.textContent = on ? 'ESCOLHIDO ✓' : 'ESCOLHER'; });
   }

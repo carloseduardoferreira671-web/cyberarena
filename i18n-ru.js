@@ -980,5 +980,13 @@
 "Mapa · Leve ({0}K) · {1} MB de {2} MB — só na primeira vez e nas atualizações": "Карта · Лёгкая ({0}K) · {1} МБ из {2} МБ — только в первый раз и при обновлениях",
 "Mapa · Ultra HD ({0}K) · {1} MB de {2} MB — só na primeira vez e nas atualizações": "Карта · Ультра HD ({0}K) · {1} МБ из {2} МБ — только в первый раз и при обновлениях",
 "{0} jogadores online · {1} bots completam a sala": "Игроков онлайн: {0} · ботов в комнате: {1}",
-"{0} jogador online · {1} bots completam a sala": "Игроков онлайн: {0} · ботов в комнате: {1}"
+"{0} jogador online · {1} bots completam a sala": "Игроков онлайн: {0} · ботов в комнате: {1}",
+"SEM CONEXÃO": "НЕТ СОЕДИНЕНИЯ",
+"Você precisa estar conectado à internet para jogar.": "Для игры нужно подключение к интернету.",
+"Verifique seu Wi‑Fi ou dados móveis e tente novamente.": "Проверьте Wi‑Fi или мобильный интернет и повторите попытку.",
+"Não foi possível conectar ao servidor. Tente de novo em instantes.": "Не удалось подключиться к серверу. Повторите попытку чуть позже.",
+"Sua conexão está ok; o servidor pode estar ocupado.": "С вашим соединением всё в порядке; сервер может быть занят.",
+"TENTAR NOVAMENTE": "ПОВТОРИТЬ",
+"Verifique sua internet e tente novamente.": "Проверьте интернет и повторите попытку.",
+"EVOLUIR": "УЛУЧШЕНИЕ"
 };if(window.I18N&&I18N.addPack)I18N.addPack('ru',P);})();

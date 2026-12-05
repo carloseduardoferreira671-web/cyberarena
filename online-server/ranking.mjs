@@ -163,7 +163,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
   function rollover() {
     const S = seasonInfo(now()).n, old = [...players.values()].filter(p => (p.season || S) < S); if (!old.length) return false;
     for (const p of old) ensure(p);
-    const eligible = old.filter(p => p.matches > 0 && !(p.restored && p.matches < (p.restored_m || 0) + 10) && !(p.mod && p.mod.excl > now()));
+    const eligible = old.filter(p => p.matches > 0 && !(p.mod && p.mod.excl > now()));
     const glob = [...eligible].sort((a, b) => b.trophies - a.trophies || b.xp - a.xp), gpos = new Map(glob.map((p, i) => [p.id, i + 1]));
     const byReg = {}; for (const p of eligible) (byReg[p.region || 'BR'] ||= []).push(p);
     const rpos = new Map(); for (const k in byReg) byReg[k].sort((a, b) => b.trophies - a.trophies || b.xp - a.xp).forEach((p, i) => rpos.set(p.id, i + 1));
@@ -209,7 +209,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
   }
 
   /* ---- boards (Top 1000, cache de 20s) ---- */
-  const eligible = p => p.matches > 0 && !(p.restored && p.matches < (p.restored_m || 0) + 10) && p.trophies >= 0 && !(p.mod && p.mod.excl > now());   // perfil restaurado do aparelho só entra nos rankings após 10 partidas novas
+  const eligible = p => p.matches > 0 && p.trophies >= 0 && !(p.mod && p.mod.excl > now());   // perfil restaurado do aparelho só entra nos rankings após 10 partidas novas
   function board(scope, key) {
     const ck = scope + ':' + key, c = cache.get(ck), t = now(); if (c && t - c.at < 20000) return c.list;
     const val = scope === 'char' ? (p => p.ct?.[key] || 0) : scope === 'ranked' ? (p => p.rk.rp) : (p => p.trophies);

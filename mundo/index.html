@@ -20,26 +20,34 @@ button:active{transform:scale(.96)}
 #load .sl.on{opacity:1;animation:kb 7s linear forwards}
 @keyframes kb{from{transform:scale(1.02) translate(0,0)}to{transform:scale(1.14) translate(-1.2%,-.8%)}}
 #load .vg{position:absolute;inset:0;background:radial-gradient(120% 90% at 50% 40%,transparent 45%,rgba(0,0,0,.55) 100%),linear-gradient(180deg,rgba(0,0,0,.55) 0,transparent 22%,transparent 48%,rgba(2,4,10,.92) 100%)}
-#load .cut{position:absolute;left:-6%;bottom:max(54px,9.5vh);width:62%;height:4px;background:var(--ac);transform:skewX(-35deg);box-shadow:0 0 24px var(--ac);opacity:.9}
-#load .brand{position:absolute;top:max(16px,3.2vh);left:max(18px,3vw);display:flex;align-items:center;gap:10px;font-weight:900;letter-spacing:.42em;font-size:clamp(10px,1.5vw,13px);text-shadow:0 2px 10px #000}
-#load .brand i{width:26px;height:4px;background:var(--ac);box-shadow:0 0 14px var(--ac);transform:skewX(-35deg)}
-#load .pl{position:absolute;top:max(16px,3.2vh);right:max(18px,3vw);font-size:clamp(9px,1.3vw,12px);letter-spacing:.2em;font-weight:800;padding:6px 12px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.35);backdrop-filter:blur(4px)}
-#load .info{position:absolute;left:max(18px,3vw);right:max(18px,3vw);bottom:calc(max(54px,9.5vh) + 18px)}
-#load .tg{display:inline-block;background:var(--ac);color:#04060c;font-weight:900;letter-spacing:.22em;font-size:clamp(9px,1.4vw,13px);padding:5px 12px;transform:skewX(-12deg);margin-bottom:10px}
-#load h1{margin:0;font-size:clamp(28px,6.4vw,68px);line-height:.95;letter-spacing:.03em;font-style:italic;font-weight:900;text-shadow:0 4px 24px rgba(0,0,0,.8),0 0 40px color-mix(in srgb,var(--ac) 45%,transparent)}
-#load h1 small{display:block;margin:8px 0 0;font-size:clamp(11px,1.9vw,18px);letter-spacing:.34em;font-style:normal;font-weight:700;opacity:.85;color:var(--ac)}
-#load .cap{margin-top:14px;font-size:clamp(11px,1.6vw,15px);opacity:.9;max-width:62ch;text-shadow:0 2px 8px #000;min-height:1.3em;transition:opacity .4s}
-#load .dots{position:absolute;right:max(18px,3vw);bottom:calc(max(54px,9.5vh) + 22px);display:flex;gap:6px}
-#load .dots b{width:22px;height:4px;background:rgba(255,255,255,.3);transform:skewX(-35deg);transition:.4s}
-#load .dots b.on{background:var(--ac);box-shadow:0 0 10px var(--ac);width:38px}
-#load .foot{position:absolute;left:0;right:0;bottom:0;height:max(54px,9.5vh);padding:0 max(18px,3vw);display:flex;align-items:center;justify-content:space-between;gap:16px;background:linear-gradient(0deg,rgba(0,0,0,.85),rgba(0,0,0,.35))}
-#load .foot .st{display:flex;flex-direction:column;gap:3px;min-width:0}
-#load #loadTip{font-size:clamp(11px,1.5vw,14px);font-weight:700;letter-spacing:.06em;opacity:.95;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#load .tip{font-size:clamp(10px,1.3vw,12px);opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#load .pc{font-size:clamp(22px,4vw,38px);font-weight:900;font-style:italic;letter-spacing:.02em;font-variant-numeric:tabular-nums;text-shadow:0 0 18px color-mix(in srgb,var(--ac) 60%,transparent)}
-#load .pc em{font-size:.5em;font-style:normal;opacity:.7;margin-left:2px}
-#load .bar{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.14)}
-#load .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 55%,#000),var(--ac));box-shadow:0 0 18px var(--ac);transition:width .25s}
+@font-face{font-family:'BigShoulders';src:url(../ui2/fonts/BigShoulders-Bold.ttf) format('truetype');font-weight:700 900;font-display:swap}
+#load{--ol:#07112e}
+#load,#load *{font-family:'BigShoulders','Arial Narrow','Roboto Condensed',system-ui,sans-serif}
+#load .cut,#load .dots{display:none}
+#load .pl,#load .info,#load .bar{position:absolute}
+#load .tg{display:inline-block;background:var(--ac);color:#04060c;font-weight:900}
+#load .cap{min-height:1.3em;transition:opacity .4s}
+#load .foot .st{display:flex;flex-direction:column;min-width:0}
+#load #loadTip,#load .tip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#load .bar i{display:block;height:100%;width:0;transition:width .25s}
+/* v217 · mesma identidade da tela de entrada: logo CYBER ARENA, nome do modo com contorno grosso, barra amarela grossa */
+#load .vg{background:linear-gradient(180deg,rgba(5,8,32,.62) 0,rgba(5,8,32,0) 26%,rgba(5,8,32,0) 52%,rgba(5,8,32,.86) 100%)}
+#load .brand{position:absolute;top:max(10px,2.6vh);left:50%;transform:translateX(-50%);display:block;font-weight:900;letter-spacing:.04em;font-size:clamp(20px,8vh,46px);line-height:.9;white-space:nowrap;color:#fff;text-shadow:0 0 22px rgba(27,229,255,.55),0 4px 0 #0a93d4,0 0 60px rgba(182,91,255,.45)}
+#load .brand b{color:#ff3b5c;text-shadow:0 0 22px rgba(255,59,92,.6),0 4px 0 #b81634}
+#load .pl{top:max(12px,3vh);right:max(14px,2.4vw);padding:5px 11px;border:2.5px solid var(--ol);border-radius:999px;background:rgba(7,17,46,.8);font-size:clamp(9px,1.3vw,12px);letter-spacing:.14em;font-weight:900}
+#load .info{left:0;right:0;bottom:auto;top:42%;transform:translateY(-50%);text-align:center}
+#load .tg{transform:none;border:2.5px solid var(--ol);border-radius:999px;padding:4px 14px;font-size:clamp(9px,1.5vh + .4vw,13px);margin-bottom:1vh;letter-spacing:.18em}
+#load h1{font-size:clamp(34px,17vh,104px);line-height:.92;letter-spacing:.03em;font-style:italic;font-weight:900;text-shadow:0.045em 0.000em 0 #07112e,-0.045em 0.000em 0 #07112e,0.000em 0.045em 0 #07112e,0.000em -0.045em 0 #07112e,0.032em 0.032em 0 #07112e,-0.032em 0.032em 0 #07112e,0.032em -0.032em 0 #07112e,-0.032em -0.032em 0 #07112e,0 .09em 0 var(--ol),0 .16em .1em rgba(0,0,10,.5)}
+#load h1 small{display:block;margin:1.2vh 0 0;font-size:clamp(11px,4.4vh,22px);letter-spacing:.22em;font-style:italic;font-weight:900;opacity:1;color:#fff;text-shadow:0.070em 0.000em 0 #07112e,-0.070em 0.000em 0 #07112e,0.000em 0.070em 0 #07112e,0.000em -0.070em 0 #07112e,0.049em 0.049em 0 #07112e,-0.049em 0.049em 0 #07112e,0.049em -0.049em 0 #07112e,-0.049em -0.049em 0 #07112e,0 .1em 0 var(--ol)}
+#load .cap{margin:1.4vh auto 0;font-size:clamp(13px,4.6vh,22px);letter-spacing:.04em;font-weight:800;opacity:1;max-width:58ch;color:#fff;text-shadow:0.090em 0.000em 0 #07112e,-0.090em 0.000em 0 #07112e,0.000em 0.090em 0 #07112e,0.000em -0.090em 0 #07112e,0.063em 0.063em 0 #07112e,-0.063em 0.063em 0 #07112e,0.063em -0.063em 0 #07112e,-0.063em -0.063em 0 #07112e}
+#load .foot{position:absolute;left:50%;right:auto;bottom:calc(max(10px,4.6vh) + clamp(14px,4.2vh,24px) + 1vh);width:min(70vw,600px);height:auto;padding:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;transform:translateX(-50%)}
+#load .foot .st{align-items:center;text-align:center;gap:.4vh;max-width:100%}
+#load #loadTip{font-size:clamp(13px,4.4vh,24px);font-weight:900;font-style:italic;letter-spacing:.1em;opacity:1;color:#fff;text-shadow:0.060em 0.000em 0 #07112e,-0.060em 0.000em 0 #07112e,0.000em 0.060em 0 #07112e,0.000em -0.060em 0 #07112e,0.042em 0.042em 0 #07112e,-0.042em 0.042em 0 #07112e,0.042em -0.042em 0 #07112e,-0.042em -0.042em 0 #07112e,0 .1em 0 var(--ol)}
+#load .tip{font-size:clamp(10px,3vh,15px);font-weight:700;opacity:1;color:#fff;text-shadow:0.100em 0.000em 0 #07112e,-0.100em 0.000em 0 #07112e,0.000em 0.100em 0 #07112e,0.000em -0.100em 0 #07112e,0.070em 0.070em 0 #07112e,-0.070em 0.070em 0 #07112e,0.070em -0.070em 0 #07112e,-0.070em -0.070em 0 #07112e}
+#load .pc{position:absolute;right:0;top:50%;transform:translateY(-50%);font-size:clamp(14px,4.4vh,24px);font-weight:900;font-style:italic;color:#fff;text-shadow:0.070em 0.000em 0 #07112e,-0.070em 0.000em 0 #07112e,0.000em 0.070em 0 #07112e,0.000em -0.070em 0 #07112e,0.049em 0.049em 0 #07112e,-0.049em 0.049em 0 #07112e,0.049em -0.049em 0 #07112e,-0.049em -0.049em 0 #07112e}
+#load .pc em{opacity:1}
+#load .bar{left:50%;right:auto;bottom:max(10px,4.6vh);width:min(70vw,600px);height:clamp(14px,4.2vh,24px);transform:translateX(-50%);border-radius:999px;background:#0a1236;border:3px solid var(--ol);box-shadow:0 3px 0 rgba(0,0,10,.55),inset 0 3px 0 rgba(0,0,0,.45);overflow:hidden}
+#load .bar i{border-radius:999px;background:linear-gradient(180deg,#fff0a0 0,#ffd23a 35%,#ff9d1a 100%);box-shadow:inset 0 3px 0 rgba(255,255,255,.55),inset 0 -3px 0 rgba(180,70,0,.5)}
 /* HUD */
 #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
 #hud > *{pointer-events:auto}
@@ -282,7 +290,7 @@ html.cy-web #btns{bottom:calc(84px + var(--sa-b))}html.cy-web #emotes{bottom:cal
 <div id="fps" class="hidden"></div>
 
 <div id="load"><div id="ldSl"></div><div class="vg"></div><div class="cut"></div>
-<div class="brand"><i></i>CYBERARENA</div><div class="pl" id="ldPl"></div>
+<div class="brand">CYBER <b>ARENA</b></div><div class="pl" id="ldPl"></div>
 <div class="info"><div class="tg" id="ldTag"></div><h1 id="ldName"></h1><div class="cap" id="ldCap"></div></div>
 <div class="dots" id="ldDots"></div>
 <div class="foot"><div class="st"><span id="loadTip">Preparando…</span><span class="tip" id="loadHint"></span></div><div class="pc"><span id="ldPc">0</span><em>%</em></div></div>
@@ -316,7 +324,7 @@ html.cy-web #btns{bottom:calc(84px + var(--sa-b))}html.cy-web #emotes{bottom:cal
 <div id="ovRes" class="ov hidden"><div class="card panel"><div class="k">RESULTADO DA PARTIDA</div><h2 id="rTitle">#1</h2><div class="res"><div><small>COLOCAÇÃO</small><b id="rPl">#1</b></div><div><small>ABATES</small><b id="rK">0</b></div><div><small>TROFÉUS</small><b id="rT">+0</b></div></div>
   <div class="res"><div><small>XP GANHO</small><b id="rX">+0</b></div><div><small>NÍVEL</small><b id="rL">1</b></div><div><small>RANK</small><b id="rR" style="font-size:15px">Bronze</b></div></div>
   <div class="xpb"><i id="rXb"></i></div><small id="rNote" style="display:block;margin-top:8px;opacity:.7"></small>
-  <div id="rDbl" class="hidden" style="margin:8px 0;font-weight:800;color:#7cffb0"></div><button id="bDouble" class="hidden" style="width:100%;margin:8px 0;padding:11px;border-radius:12px;border:1px solid #ffd24a;background:linear-gradient(90deg,#7a4a00,#c98a00);color:#fff;font-weight:800;animation:adpulse 1.4s infinite">🎬 DOBRAR TROFÉUS E RECOMPENSAS (ANÚNCIO)</button><style>@keyframes adpulse{50%{box-shadow:0 0 18px #ffc83a}}</style>
+  <div id="rDbl" class="hidden" style="margin:8px 0;font-weight:800;color:#7cffb0"></div><button id="bDouble" class="hidden" style="width:100%;margin:8px 0;padding:11px;border-radius:12px;border:1px solid #ffd24a;background:linear-gradient(90deg,#7a4a00,#c98a00);color:#fff;font-weight:800;">🎬 DOBRAR TROFÉUS E RECOMPENSAS (ANÚNCIO)</button><style>@keyframes adpulse{50%{box-shadow:0 0 18px #ffc83a}}</style>
   <div class="row"><button id="bLobby" class="prim">VOLTAR AO LOBBY</button></div></div></div>
 <div id="ovRevive" class="ov hidden" style="z-index:40;background:rgba(4,8,18,.72)"><div class="card panel"><div class="k">VOCÊ CAIU</div><h2>Reviver agora?</h2><p style="opacity:.8;margin:2px 0 10px">Você está protegido. Assista a um anúncio para voltar à luta.</p><div style="height:8px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;margin:6px 0 4px"><i id="rvBar" style="display:block;height:100%;width:100%;background:linear-gradient(90deg,#ff5a4a,#ffd24a)"></i></div><div style="font-weight:800;font-size:22px;margin-bottom:10px"><span id="rvT">7</span> s</div><div class="row"><button id="bReviveNo">DESISTIR</button><button id="bRevive" class="prim">▶ REVIVER (ASSISTIR ANÚNCIO)</button></div></div></div>
 <div id="ovExit" class="ov hidden"><div class="card panel"><div class="k">SAIR</div><h2 id="exT">Sair da partida?</h2><p id="exP" style="opacity:.8">Você será eliminado e receberá o resultado atual.</p><div class="row"><button id="bExNo">CONTINUAR</button><button id="bExYes" class="prim">SAIR</button></div></div></div>

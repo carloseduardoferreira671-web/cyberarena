@@ -980,5 +980,13 @@
 "Mapa · Leve ({0}K) · {1} MB de {2} MB — só na primeira vez e nas atualizações": "الخريطة · خفيف ({0}K) · {1} م.ب من {2} م.ب — في المرة الأولى والتحديثات فقط",
 "Mapa · Ultra HD ({0}K) · {1} MB de {2} MB — só na primeira vez e nas atualizações": "الخريطة · Ultra HD ({0}K) · {1} م.ب من {2} م.ب — في المرة الأولى والتحديثات فقط",
 "{0} jogadores online · {1} bots completam a sala": "{0} لاعبين متصلين · {1} بوت يكملون الغرفة",
-"{0} jogador online · {1} bots completam a sala": "{0} لاعبين متصلين · {1} بوت يكملون الغرفة"
+"{0} jogador online · {1} bots completam a sala": "{0} لاعبين متصلين · {1} بوت يكملون الغرفة",
+"SEM CONEXÃO": "لا يوجد اتصال",
+"Você precisa estar conectado à internet para jogar.": "تحتاج إلى اتصال بالإنترنت للعب.",
+"Verifique seu Wi‑Fi ou dados móveis e tente novamente.": "تحقق من الواي فاي أو بيانات الجوال وحاول مرة أخرى.",
+"Não foi possível conectar ao servidor. Tente de novo em instantes.": "تعذر الاتصال بالخادم. حاول مرة أخرى بعد قليل.",
+"Sua conexão está ok; o servidor pode estar ocupado.": "اتصالك جيد؛ قد يكون الخادم مشغولاً.",
+"TENTAR NOVAMENTE": "حاول مجدداً",
+"Verifique sua internet e tente novamente.": "تحقق من الإنترنت وحاول مرة أخرى.",
+"EVOLUIR": "ترقية"
 };if(window.I18N&&I18N.addPack)I18N.addPack('ar',P);})();

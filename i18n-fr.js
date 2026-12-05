@@ -980,5 +980,13 @@
 "Mapa · Leve ({0}K) · {1} MB de {2} MB — só na primeira vez e nas atualizações": "Carte · Légère ({0}K) · {1} Mo sur {2} Mo — uniquement la première fois et lors des mises à jour",
 "Mapa · Ultra HD ({0}K) · {1} MB de {2} MB — só na primeira vez e nas atualizações": "Carte · Ultra HD ({0}K) · {1} Mo sur {2} Mo — uniquement la première fois et lors des mises à jour",
 "{0} jogadores online · {1} bots completam a sala": "{0} joueurs en ligne · {1} bots complètent la salle",
-"{0} jogador online · {1} bots completam a sala": "{0} joueurs en ligne · {1} bots complètent la salle"
+"{0} jogador online · {1} bots completam a sala": "{0} joueurs en ligne · {1} bots complètent la salle",
+"SEM CONEXÃO": "PAS DE CONNEXION",
+"Você precisa estar conectado à internet para jogar.": "Vous devez être connecté à internet pour jouer.",
+"Verifique seu Wi‑Fi ou dados móveis e tente novamente.": "Vérifiez votre Wi‑Fi ou vos données mobiles et réessayez.",
+"Não foi possível conectar ao servidor. Tente de novo em instantes.": "Connexion au serveur impossible. Réessayez dans un instant.",
+"Sua conexão está ok; o servidor pode estar ocupado.": "Votre connexion est correcte ; le serveur est peut-être occupé.",
+"TENTAR NOVAMENTE": "RÉESSAYER",
+"Verifique sua internet e tente novamente.": "Vérifiez votre connexion internet et réessayez.",
+"EVOLUIR": "AMÉLIORER"
 };if(window.I18N&&I18N.addPack)I18N.addPack('fr',P);})();

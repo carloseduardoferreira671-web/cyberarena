@@ -26,7 +26,7 @@
   const IM = {
     coin: 'assests/ui/coin_logo.svg', gem: 'assests/ui/gem_logo.svg', tok: 'assests/ui/token_logo.svg',
     mini: 'assests/ui/mini_box.png', cyber: 'assests/ui/cyber_box.png', mecha: 'assests/ui/mecha_box.png',
-    chr: 'assests/ui/portrait_nexus.jpg',
+    chr: 'assests/ui/portrait_nexus.jpg',   // trocado em tempo real pelo personagem que ainda falta (chrArt)
     xp: svg('<path d="M50 6l12 28 30 3-23 20 7 30-26-16-26 16 7-30L8 37l30-3z" fill="url(#g)" stroke="#fff" stroke-opacity=".7" stroke-width="3"/>', '#8cf6ff', '#1b9bd8'),
     xp2: svg('<path d="M56 4L20 56h26l-6 40 40-56H54z" fill="url(#g)" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-linejoin="round"/>', '#fff08a', '#ff9a14'),
     tp2: svg('<path d="M28 10h44v26c0 16-10 26-22 28-12-2-22-12-22-28z" fill="url(#g)" stroke="#fff" stroke-opacity=".75" stroke-width="3"/><path d="M28 18H12c0 16 6 24 18 26M72 18h16c0 16-6 24-18 26" fill="none" stroke="#ffd23f" stroke-width="6" stroke-linecap="round"/><rect x="42" y="64" width="16" height="14" fill="#ffb020"/><rect x="30" y="78" width="40" height="12" rx="3" fill="url(#g)" stroke="#fff" stroke-opacity=".6" stroke-width="2"/>', '#ffe27a', '#ff9a14'),
@@ -88,7 +88,9 @@
 
   /* ---- UI da roleta ---- */
   let rot = 0, spinning = false, built = false; const IMG = {};
-  const loadImgs = () => Promise.all(Object.keys(IM).map(k => new Promise(r => { const i = new Image(); i.onload = i.onerror = () => { IMG[k] = i; r(); }; i.src = IM[k]; })));
+  const chrId = () => { try { return (CharOwn.locked()[0]) || 'atlas'; } catch (_) { return 'nexus'; } };
+  const chrArt = () => 'assests/ui/portrait_' + chrId() + '.jpg';
+  const loadImgs = () => Promise.all(Object.keys(IM).map(k => new Promise(r => { const i = new Image(); i.onload = i.onerror = () => { IMG[k] = i; r(); }; i.src = k === 'chr' ? chrArt() : IM[k]; })));
   function drawWheel(cv) {
     const S = 760, c = cv.getContext('2d'); cv.width = cv.height = S; const n = PRIZES.length, a = Math.PI * 2 / n, R = S / 2, rin = R * .17, rseg = R * .905;
     c.clearRect(0, 0, S, S);
@@ -124,8 +126,11 @@
       '<div class="wh2-odds" id="whOdds"></div>' +
       '<button class="bx-go" id="whBtn"><img src="assests/ui/token_logo.svg" alt="" style="display:none">▶ GIRAR GRÁTIS</button><small class="wh2-note">O prêmio só é entregue depois do vídeo.</small></div></div>' +
       '<div class="wh2-sub">PRÊMIOS DA ROLETA</div><div class="wh2-prizes" id="whPrizes"></div><div class="wh2-sub">MEUS TÍTULOS</div><div class="wh2-titles" id="whTitles"></div>';
+    if (!document.getElementById('i-wheel')) { const sv = document.createElement('div'); sv.style.display = 'none'; sv.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="i-wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 3v6.8M12 14.2V21M3 12h6.8M14.2 12H21M5.6 5.6l4.8 4.8M13.6 13.6l4.8 4.8M18.4 5.6l-4.8 4.8M10.4 13.6l-4.8 4.8" stroke="currentColor" stroke-width="1.4" fill="none"/></symbol></svg>'; document.body.appendChild(sv); }
+    const side = document.querySelector('#shop .shop-sidebar');
+    if (side && !side.querySelector('.ad-side')) { const sb = document.createElement('button'); sb.className = 'ad-side'; sb.setAttribute('onclick', 'setShopPage(3)'); sb.innerHTML = '<span><svg class="ic"><use href="#i-wheel"/></svg></span>ROLETA'; side.appendChild(sb); }
     track.appendChild(sec); SHOP_PAGE_COUNT = 4; try { updateShopRange(); } catch (_) { }
-    $('whBtn').onclick = spin; loadImgs().then(() => drawWheel($('whCv'))); (document.fonts && document.fonts.ready || Promise.resolve()).then(() => { try { drawWheel($('whCv')); } catch (_) { } }); refreshWheel();
+    $('whBtn').onclick = spin; const hub = sec.querySelector('.wh2-hub'); if (hub) hub.onclick = spin; setTimeout(badges, 0); loadImgs().then(() => drawWheel($('whCv'))); (document.fonts && document.fonts.ready || Promise.resolve()).then(() => { try { drawWheel($('whCv')); } catch (_) { } }); refreshWheel();
   }
   function refreshWheel() {
     if (!built) return; const left = spinsLeft(), b = $('whBtn');
@@ -134,7 +139,7 @@
     b.disabled = spinning || left <= 0 || remoteOff(); b.classList.toggle('poor', left <= 0);
     b.lastChild.textContent = spinning ? 'GIRANDO…' : left > 0 ? '▶ GIRAR GRÁTIS' : 'VOLTE AMANHÃ';
     $('whOdds').innerHTML = oddsHtml();
-    $('whPrizes').innerHTML = PRIZES.map(p => '<div class="wh2-p" style="--rc:' + RC[p.rar] + '"><div class="wh2-pi"><img src="' + IM[p.im] + '" alt=""></div><b>' + prizeLabel(p) + '</b><em>' + RN[p.rar] + '</em></div>').join('');
+    $('whPrizes').innerHTML = PRIZES.map(p => '<div class="wh2-p" style="--rc:' + RC[p.rar] + '"><div class="wh2-pi"><img src="' + (p.im === 'chr' ? chrArt() : IM[p.im]) + '" alt=""></div><b>' + prizeLabel(p) + '</b><em>' + RN[p.rar] + '</em></div>').join('');
     const T = titles(); $('whTitles').innerHTML = T.length ? T.map(t => '<button class="' + (player.title === t ? 'eq' : '') + '" data-t="' + t.replace(/"/g, '') + '">' + (player.title === t ? '✔ ' : '') + t + '</button>').join('') : '<small>Nenhum ainda. Gire a roleta!</small>';
     $('whTitles').querySelectorAll('button').forEach(x => x.onclick = () => { const t = player.title === x.dataset.t ? '' : x.dataset.t; if (remote()) { remoteCommand('set_title', { title: t }).catch(e => showModal('TÍTULOS', 'Não foi possível equipar', remoteErrorMessage(e))); return; } player.title = t; saveGame(); renderAll(); });
   }
@@ -186,10 +191,10 @@
   /* ---- bônus do Passe: assistir anúncio = avançar 1 patamar ---- */
   function passBtn() {
     const host = document.querySelector('#pass .pass-progress'); if (!host) return;
-    let b = $('passAdBtn'); if (!b) { b = document.createElement('button'); b.id = 'passAdBtn'; b.className = 'pass-adbtn'; host.insertAdjacentElement('afterend', b); b.onclick = passAd; }
+    let b = $('passAdBtn'); if (!b) { b = document.createElement('button'); b.id = 'passAdBtn'; b.className = 'pass-adbtn bx-go'; host.insertAdjacentElement('afterend', b); b.onclick = passAd; }
     const left = passLeft(), full = typeof PASS_LEVELS !== 'undefined' && player.pass_level >= PASS_LEVELS;
     b.disabled = left <= 0 || full;
-    b.textContent = full ? 'PASSE NO MÁXIMO' : left > 0 ? '🎬 ASSISTIR ANÚNCIO · AVANÇAR 1 PATAMAR (' + left + '/' + DAILY_PASS + ' hoje)' : 'LIMITE DIÁRIO ATINGIDO';
+    b.textContent = full ? 'PASSE NO MÁXIMO' : left > 0 ? '▶ AVANÇAR 1 PATAMAR · ANÚNCIO  (' + left + '/' + DAILY_PASS + ')' : 'VOLTE AMANHÃ';
   }
   async function passAd() {
     if (passLeft() <= 0 || !window.AdManager || (typeof PASS_LEVELS !== 'undefined' && player.pass_level >= PASS_LEVELS)) return;
@@ -209,22 +214,15 @@
   /* ---- chamadas de atenção ---- */
   function badges() {
     const n = spinsLeft();
-    document.querySelectorAll('button[onclick*="openScreen(\'shop\')"]').forEach(b => {
-      let d = b.querySelector('.ad-dot');
-      if (n > 0) { if (!d) { d = document.createElement('i'); d.className = 'ad-dot'; d.setAttribute('translate', 'no'); b.style.position = 'relative'; b.appendChild(d); } d.textContent = n; b.classList.add('ad-hot'); }
-      else { if (d) d.remove(); b.classList.remove('ad-hot'); }
-    });
-    let pill = $('adPill');
-    const lobbyOn = $('lobby') && !$('lobby').classList.contains('hidden');
-    if (n > 0 && lobbyOn && !sessionStorage.getItem('adPillX')) {
-      if (!pill) { pill = document.createElement('div'); pill.id = 'adPill'; pill.innerHTML = '🎡 GIRO GRÁTIS NA LOJA!'; pill.onclick = () => { try { sessionStorage.setItem('adPillX', '1'); } catch (_) { } openScreen('shop'); setTimeout(() => { try { shopPage = 0; shiftShop(3); } catch (_) { } }, 250); }; document.body.appendChild(pill); }
-      pill.classList.remove('hidden');
-    } else if (pill) pill.classList.add('hidden');
-    const shopOn = $('shop') && !$('shop').classList.contains('hidden');
-    let chip = $('shopAdChip');
-    if (shopOn && n > 0) { if (!chip) { chip = document.createElement('button'); chip.id = 'shopAdChip'; chip.className = 'shop-adchip'; chip.onclick = () => { try { shopPage = 0; shiftShop(3); } catch (_) { } }; const ref = document.querySelector('.shop-page-controls'); if (ref) ref.insertAdjacentElement('afterend', chip); } if (chip) chip.textContent = '🎡 ' + n + ' GIRO' + (n > 1 ? 'S' : '') + ' GRÁTIS · TOQUE AQUI'; }
-    else if (chip) chip.remove();
-    const pb = document.querySelector('button[onclick*="openScreen(\'pass\')"]');
+    const dot = (b, on, txt) => {   // bolinha vermelha estática (igual às do resto do jogo): sem balançar nem pulsar
+      let d = b.querySelector(':scope > .ad-dot');
+      if (on) { if (!d) { d = document.createElement('i'); d.className = 'ad-dot'; d.setAttribute('translate', 'no'); b.style.setProperty('position', 'relative', 'important'); b.appendChild(d); } d.textContent = txt; }
+      else if (d) d.remove();
+    };
+    document.querySelectorAll('button[onclick*="openScreen(\'shop\')"]').forEach(b => dot(b, n > 0, '!'));
+    const sb = document.querySelector('.shop-sidebar .ad-side'); if (sb) dot(sb, n > 0, n);
+    const old = $('adPill'); if (old) old.remove(); const oc = $('shopAdChip'); if (oc) oc.remove();
+    passBtn();
   }
   function titleChip() {
     document.querySelectorAll('#playerName,#playerName2').forEach(el => {

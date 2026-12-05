@@ -1,0 +1,426 @@
+import { DurableObject } from 'cloudflare:workers';
+import { createHash, randomUUID } from 'node:crypto';
+import { createSocial } from './social.mjs';
+import { createRanking, RANKED_UNLOCK } from './ranking.mjs';
+import { createModeration } from './moderation.mjs';
+import { createClubs } from './clubs.mjs';
+import { createReplays, REPLAY_TTL } from './replays.mjs';
+import adminHtml from './admin.html';
+
+const MAX_PLAYERS = 16, BATTLE_MS = 6 * 60 * 1000;
+const TROPHY_TABLE = [0, 32, 24, 18, 13, 8, 8, 4, 4, 0, 0, -4, -4, -7, -7, -10, -10];
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET,POST,OPTIONS',
+  'access-control-allow-headers': 'content-type,x-admin-token',
+};
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const sha = s => createHash('sha256').update(s).digest('hex');
+const isId = s => typeof s === 'string' && /^[a-zA-Z0-9-]{8,64}$/.test(s);
+const cleanName = s => (typeof s === 'string' ? s.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 16) : '') || '';
+const cleanPlat = s => (s === 'apk' ? 'apk' : 'web');
+const cleanSkin = s => (typeof s === 'string' && /^[a-z0-9_]{1,16}$/.test(s) ? s : '');
+const cleanChar = s => (['cyber', 'nexus', 'atlas'].includes(s) ? s : '');
+const cleanCode = s => (typeof s === 'string' ? s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '') || null;
+const cleanText = s => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 120) : '');
+const num = (v, a, b, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : d; };
+
+const RANKS = [[0, 'Bronze'], [200, 'Prata'], [500, 'Ouro'], [900, 'Platina'], [1400, 'Diamante'], [2000, 'Mestre'], [2800, 'Cyber Lenda']];
+function rankOf(t) {
+  let i = 0; RANKS.forEach((r, k) => { if (t >= r[0]) i = k; });
+  const next = RANKS[i + 1], span = next ? next[0] - RANKS[i][0] : 400;
+  const tier = next ? 3 - Math.min(2, Math.floor((t - RANKS[i][0]) / span * 3)) : 1;
+  return { name: RANKS[i][1], tier, index: i, min: RANKS[i][0], next: next ? next[0] : null };
+}
+function levelOf(xp) {
+  let lvl = 1, need = 250, left = xp;
+  while (left >= need && lvl < 100) { left -= need; lvl++; need = 250 + (lvl - 1) * 50; }
+  return { level: lvl, levelXp: left, levelNext: need };
+}
+const profileOut = p => ({
+  id: p.id, name: p.name, skin: p.skin, trophies: p.trophies, xp: p.xp,
+  ...levelOf(p.xp), wins: p.wins, kills: p.kills, matches: p.matches,
+  bestPlacement: p.best_placement ?? null, rank: rankOf(p.trophies),
+});
+
+export class CyberArenaHub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx; this.env = env;
+    this.players = new Map(); this.rooms = new Map();
+    this.eventSeq = 0; this.dirty = false;
+    this.remoteReady = false; this.remoteBusy = false; this.remoteDirty = false;
+    this.lastClean = 0; this.lastSave = 0; this.lastModTick = 0;
+    this.TR_CACHE = new Map();
+    this.RURL = (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL || '').replace(/\/$/, '');
+    this.RTOK = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN || '';
+    this.RKEY = env.REDIS_KEY || 'cyberarena:players';
+    this.remoteOn = !!(this.RURL && this.RTOK);
+    this.initPromise = this.init();
+  }
+
+  async redisCmd(cmd, ms = 6000) {
+    const r = await fetch(this.RURL, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + this.RTOK, 'content-type': 'application/json' },
+      body: JSON.stringify(cmd),
+      signal: AbortSignal.timeout(ms),
+    });
+    if (!r.ok) throw new Error('redis HTTP ' + r.status);
+    const j = await r.json();
+    if (j.error) throw new Error('redis: ' + j.error);
+    return j.result;
+  }
+
+  async loadRemote() {
+    if (!this.remoteOn) return;
+    try {
+      const raw = await this.redisCmd(['GET', this.RKEY], 8000);
+      if (raw) {
+        for (const p of JSON.parse(raw)) {
+          const l = this.players.get(p.id);
+          if (!l || (p.matches || 0) >= (l.matches || 0)) this.players.set(p.id, p);
+        }
+      }
+      this.remoteReady = true;
+    } catch (e) { console.error('Redis load error:', e.message); }
+  }
+
+  async saveRemote(force = false) {
+    if (!this.remoteOn || !this.remoteReady || (this.remoteBusy && !force)) return;
+    if (!this.dirty && !this.remoteDirty && !force) return;
+    this.dirty = false; this.remoteDirty = false; this.remoteBusy = true;
+    try { await this.redisCmd(['SET', this.RKEY, JSON.stringify([...this.players.values()])], 8000); }
+    catch { this.remoteDirty = true; }
+    finally { this.remoteBusy = false; }
+  }
+
+  async init() {
+    if (this.remoteOn) await this.loadRemote();
+    const nowMs = () => Date.now();
+    const live = (m, ms) => !m.left && nowMs() - m.last_seen < ms;
+    const markDirty = () => { this.dirty = true; };
+    this.replays = createReplays({ redis: { on: () => this.remoteOn, cmd: c => this.redisCmd(c) } });
+    this.mod = createModeration({
+      players: this.players, markDirty, sid: p => String(p.id).slice(0, 8), adminToken: this.env.ADMIN_TOKEN || '',
+      persist: {
+        read: async () => this.remoteOn ? await this.redisCmd(['GET', this.RKEY + ':mod'], 8000) : null,
+        write: async str => { if (this.remoteOn) await this.redisCmd(['SET', this.RKEY + ':mod', str], 8000); },
+      },
+    });
+    this.ranking = createRanking({ players: this.players, markDirty, rankOf, levelOf, replayAlive: id => !!(this.replays && this.replays.has(id)) });
+    this.clubs = createClubs({
+      players: this.players, markDirty, ranking: this.ranking, mod: this.mod,
+      sid: p => String(p.id).slice(0, 8), HttpError, cleanText,
+      persist: {
+        read: async () => this.remoteOn ? await this.redisCmd(['GET', this.RKEY + ':clubs'], 8000) : null,
+        write: async str => { if (this.remoteOn) await this.redisCmd(['SET', this.RKEY + ':clubs', str], 8000); },
+      },
+    });
+    const chatGuard = (p, text) => {
+      const u = this.mod.isMuted(p);
+      if (u) throw new HttpError(403, 'Você está silenciado até ' + new Date(u).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (BRT)');
+      this.mod.logChat(p, text, 'grupo');
+    };
+    this.social = createSocial({ players: this.players, rooms: this.rooms, live, rankOf, levelOf, markDirty, HttpError, cleanText, cleanCode, chatGuard });
+    await this.mod.load(); await this.clubs.load(); await this.replays.load();
+  }
+
+  async flushBackground() {
+    const t = Date.now();
+    if (t - this.lastSave >= 8000) {
+      this.lastSave = t;
+      this.ctx.waitUntil(Promise.all([this.saveRemote(), this.mod.save(), this.clubs.save(), this.replays.saveIdx()]).catch(() => {}));
+    }
+    if (t - this.lastModTick >= 10 * 60 * 1000) { this.lastModTick = t; try { this.mod.tick(); } catch {} }
+  }
+
+  auth(body) {
+    const id = body?.playerId, secret = body?.secret;
+    if (!isId(id) || typeof secret !== 'string' || secret.length < 16 || secret.length > 128) throw new HttpError(400, 'Identidade inválida');
+    const name = cleanName(body.name), skin = cleanSkin(body.skin), char = cleanChar(body.char), h = sha(secret);
+    let p = this.players.get(id);
+    if (!p) {
+      p = { id, secret_hash: h, name: name || 'Cyber' + Math.floor(1000 + Math.random() * 9000), skin: skin || 'cyber', char: char || 'nexus', trophies: 0, xp: 0, wins: 0, kills: 0, matches: 0, best_placement: null, last_chat_at: 0 };
+      const b = body.backup;
+      if (b && typeof b === 'object') {
+        const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0));
+        p.trophies = n(b.trophies, 6000); p.xp = n(b.xp, 2000000); p.wins = n(b.wins, 100000); p.kills = n(b.kills, 1000000); p.matches = n(b.matches, 100000);
+        p.best_placement = b.best >= 1 && b.best <= 16 ? Math.floor(b.best) : null;
+        p.restored = p.trophies > 0; p.restored_m = p.matches;
+      }
+      this.players.set(id, p); this.dirty = true;
+    } else if (p.secret_hash !== h) {
+      throw new HttpError(403, 'Identidade não confere');
+    } else {
+      if (name && name !== p.name && !(p.mod && p.mod.badNames && p.mod.badNames.includes(name))) { p.name = name; this.dirty = true; }
+      if (skin && skin !== p.skin) { p.skin = skin; this.dirty = true; }
+      if (char && char !== p.char) { p.char = char; this.dirty = true; }
+    }
+    return p;
+  }
+
+  live(m, ms) { return !m.left && Date.now() - m.last_seen < ms; }
+  activeCount(r, ms) { let n = 0; for (const m of r.members.values()) if (this.live(m, ms)) n++; return n; }
+  membersOf(r) {
+    const now = Date.now();
+    return [...r.members.values()].filter(m => this.live(m, 10000)).sort((a, b) => a.joined_at - b.joined_at).map(m => {
+      const p = this.players.get(m.pid);
+      return { id: m.pid, name: p.name, skin: p.skin, trophies: p.trophies, plat: m.plat || 'web', s: m.state, alive: m.alive, age: now - m.last_seen };
+    });
+  }
+  hostOf(r) { const h = [...r.members.values()].filter(m => this.live(m, 4000)).sort((a, b) => a.joined_at - b.joined_at)[0]; return h ? h.pid : null; }
+  roomInfo(r, hostId, pl) {
+    return { roomId: r.id, mode: r.mode, ranked: !!r.ranked, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: Date.now(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) };
+  }
+  pushEvent(r, from, type, data) { r.events.push({ id: ++this.eventSeq, from, type, data, t: Date.now() }); if (r.events.length > 600) r.events.splice(0, r.events.length - 600); }
+
+  cleanup() {
+    const t = Date.now(); if (t - this.lastClean < 15000) return; this.lastClean = t;
+    for (const [id, r] of this.rooms) {
+      r.events = r.events.filter(e => t - e.t < 120000);
+      if (r.mode === 'battle' && !r.replayDone && ((r.ended_at && t - r.ended_at > 25000) || t - r.start_at > 1150000)) this.replays.finalize(r);
+      const anySeen = [...r.members.values()].some(m => t - m.last_seen < 600000);
+      if ((r.ended_at && t - r.ended_at > 600000) || (r.mode !== 'battle' && !anySeen) || (r.mode === 'battle' && t - r.start_at > 1200000)) this.rooms.delete(id);
+    }
+  }
+
+  skillIdx(p, ranked) { return ranked ? this.ranking.rtierOf((p.rk && p.rk.rp) || 0).index : rankOf(p.trophies).index; }
+  roomAvgRank(r) { let sum = 0, n = 0; for (const m of r.members.values()) if (this.live(m, 8000)) { sum += this.skillIdx(this.players.get(m.pid), r.ranked); n++; } return n ? sum / n : null; }
+  bracketOk(r, p, t) {
+    const avg = this.roomAvgRank(r); if (avg === null) return true;
+    const waited = Math.max(0, t - r.created_at), tol = 1 + Math.floor(waited / 8000);
+    return Math.abs(this.skillIdx(p, r.ranked) - avg) <= tol;
+  }
+  makeRoom(mode, code, startAt) {
+    const r = { id: randomUUID(), mode, code, seed: Math.floor(Math.random() * 2147483647), start_at: startAt, ended_at: null, bots: [], scores: {}, deaths: 0, created_at: Date.now(), members: new Map(), events: [] };
+    this.rooms.set(r.id, r); return r;
+  }
+
+  queue(p, body) {
+    const mode = ['open', 'space', 'train', 'soccer_gold', 'soccer_blue'].includes(body.mode) ? body.mode : 'battle';
+    const ranked = mode === 'battle' && body.ranked === true, code = ranked ? '' : cleanCode(body.code);
+    if (ranked) { this.ranking.ensure(p); if (p.trophies < RANKED_UNLOCK) throw new HttpError(403, `A Ranqueada libera com ${RANKED_UNLOCK} troféus na Batalha`); }
+    this.cleanup();
+    for (const r of this.rooms.values()) { const m = r.members.get(p.id); if (m && !m.left) m.left = true; }
+    let room = null, best = -1;
+    const t = Date.now();
+    const partyId = !ranked && typeof body.party === 'string' && /^[A-Z0-9]{8}$/.test(body.party) ? body.party : null;
+    const pr = this.social.roomFor(p.id, partyId, mode, code);
+    const prOk = pr && (mode !== 'battle' ? this.activeCount(pr, 10000) < MAX_PLAYERS : pr.start_at > t + 1000 && this.activeCount(pr, 8000) < MAX_PLAYERS);
+    if (prOk) room = pr;
+    if (!room && mode === 'battle') {
+      for (const r of this.rooms.values()) {
+        if (r.mode !== 'battle' || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked) continue;
+        const n = this.activeCount(r, 8000); if (n >= MAX_PLAYERS) continue;
+        if (!code && !this.bracketOk(r, p, t)) continue;
+        if (n > best || (n === best && room && r.start_at < room.start_at)) { best = n; room = r; }
+      }
+      if (!room) { room = this.makeRoom('battle', code, t + (code ? 30000 : 25000)); room.ranked = ranked; }
+    } else if (!room) {
+      for (const r of this.rooms.values()) {
+        if (r.mode !== mode || r.ended_at || r.code !== code) continue;
+        const n = this.activeCount(r, 10000); if (n >= MAX_PLAYERS) continue;
+        if (n > best || (n === best && room && r.created_at < room.created_at)) { best = n; room = r; }
+      }
+      if (!room) room = this.makeRoom(mode, code, t);
+    }
+    const old = room.members.get(p.id);
+    if (old) { old.left = false; old.last_seen = t; old.alive = true; old.plat = cleanPlat(body.platform); }
+    else room.members.set(p.id, { pid: p.id, plat: cleanPlat(body.platform), joined_at: t, last_seen: t, state: null, alive: true, left: false, placement: null, rewarded: false, result: null });
+    if (mode === 'battle' && this.activeCount(room, 8000) >= MAX_PLAYERS) room.start_at = Math.min(room.start_at, t + 3000);
+    this.social.setRoom(p.id, partyId, room);
+    return this.roomInfo(room, this.hostOf(room), this.membersOf(room));
+  }
+
+  sync(p, body) {
+    const roomId = body.roomId; if (!isId(roomId)) throw new HttpError(400, 'Sala inválida');
+    const r = this.rooms.get(roomId); if (!r) throw new HttpError(404, 'Sala não encontrada');
+    const m = r.members.get(p.id); if (!m || m.left) throw new HttpError(409, 'Você não está nesta sala');
+    const stateStr = JSON.stringify(body.state ?? null); m.state = stateStr.length <= 1024 ? (body.state ?? null) : null; m.last_seen = Date.now();
+    const host = this.hostOf(r), t = Date.now(), nameOfPid = pid => (this.players.get(pid) || {}).name || '';
+    const isBattle = r.mode === 'battle', running = isBattle && t >= r.start_at && !r.ended_at;
+    if (host === p.id && Array.isArray(body.bots)) { const bots = body.bots.slice(0, MAX_PLAYERS); if (JSON.stringify(bots).length < 16000) r.bots = bots; }
+    this.replays.sample(r, t, nameOfPid);
+    const evs = Array.isArray(body.events) ? body.events.slice(0, 30) : [];
+    for (const e of evs) {
+      const type = typeof e?.type === 'string' ? e.type : '', d = e?.data && typeof e.data === 'object' ? e.data : {};
+      if (type === 'chat') {
+        const text = cleanText(d.text); if (!text) continue;
+        if (this.mod.isMuted(p)) continue;
+        if (t - (p.last_chat_at || 0) < 700) continue; p.last_chat_at = t; this.mod.logChat(p, text, 'sala:' + r.id.slice(0, 6));
+        this.pushEvent(r, p.id, 'chat', { text, name: p.name });
+      } else if (type === 'hit') {
+        if (!running && r.mode !== 'space' && r.mode !== 'train') continue;
+        this.pushEvent(r, p.id, 'hit', { target: String(d.target ?? '').slice(0, 64), dmg: num(d.dmg, 0, 20000), kind: String(d.kind ?? '').slice(0, 12), x: num(d.x, -500, 500), y: num(d.y, -50, 100), z: num(d.z, -500, 500), by: String(d.by ?? p.id).slice(0, 64) });
+      } else if (type === 'death') {
+        if (!isBattle || r.ended_at) continue;
+        const victim = String(d.victim ?? '').slice(0, 64), killer = String(d.killer ?? '').slice(0, 64);
+        if (victim !== p.id && host !== p.id) continue;
+        if (victim !== p.id && !/^b\d{1,2}$/.test(victim)) continue;
+        if (r.scores[victim]?.p) continue;
+        const alive = MAX_PLAYERS - r.deaths; r.scores[victim] = { ...(r.scores[victim] || { k: 0 }), p: alive };
+        if (killer && killer !== victim) r.scores[killer] = { ...(r.scores[killer] || { k: 0 }), k: (r.scores[killer]?.k || 0) + 1 };
+        r.deaths++;
+        if (victim === p.id) { m.alive = false; m.placement = alive; }
+        this.replays.death(r, t, victim, killer, alive, String(d.name ?? '').slice(0, 16), String(d.kname ?? '').slice(0, 16), nameOfPid);
+        this.pushEvent(r, p.id, 'death', { victim, killer, placement: alive, name: String(d.name ?? '').slice(0, 16), kname: String(d.kname ?? '').slice(0, 16) });
+      } else if (type === 'fx') {
+        const s = JSON.stringify(d); if (s.length < 400) this.pushEvent(r, p.id, 'fx', d);
+      }
+    }
+    if (isBattle && !r.ended_at && t >= r.start_at && (t > r.start_at + BATTLE_MS + 15000 || MAX_PLAYERS - r.deaths <= 1)) r.ended_at = t;
+    const since = Math.max(0, Math.floor(Number(body.since) || 0));
+    const events = r.events.filter(e => e.id > since && t - e.t < 20000).slice(0, 200);
+    const status = r.mode !== 'battle' ? 'open' : r.ended_at ? 'ended' : t < r.start_at ? 'waiting' : 'running';
+    return {
+      serverNow: Date.now(), status, startAt: r.start_at, endAt: isBattle ? r.start_at + BATTLE_MS : null, hostId: host,
+      players: this.membersOf(r), bots: r.bots, events: events.map(e => ({ id: e.id, from: e.from, type: e.type, data: e.data })),
+      cursor: events.length ? events[events.length - 1].id : since, scores: r.scores, alive: MAX_PLAYERS - r.deaths,
+    };
+  }
+
+  finish(p, body) {
+    const roomId = body.roomId; if (!isId(roomId)) throw new HttpError(400, 'Sala inválida');
+    const r = this.rooms.get(roomId); if (!r || r.mode !== 'battle') throw new HttpError(404, 'Partida não encontrada');
+    const m = r.members.get(p.id); if (!m) throw new HttpError(409, 'Você não está nesta partida');
+    if (m.rewarded && m.result) return { ...m.result, profile: profileOut(p) };
+    const t = Date.now(); if (t < r.start_at + 5000) throw new HttpError(409, 'A partida ainda não começou');
+    const alive = MAX_PLAYERS - r.deaths;
+    let placement = m.placement ?? (alive <= 1 ? 1 : alive);
+    if (!m.placement && !r.ended_at) { placement = alive; m.alive = false; m.placement = alive; r.scores[p.id] = { ...(r.scores[p.id] || { k: 0 }), p: alive }; r.deaths++; }
+    placement = Math.max(1, Math.min(MAX_PLAYERS, placement));
+    const kills = Math.min(15, Number(r.scores?.[p.id]?.k || 0));
+    if (this.mod.rankFrozen(p)) {
+      p.matches++; this.dirty = true;
+      const fr = { placement, kills, trophiesDelta: 0, xpGain: 0, frozen: true };
+      m.rewarded = true; m.result = fr; m.left = true;
+      return { ...fr, profile: profileOut(p) };
+    }
+    this.ranking.ensure(p);
+    const others = [...r.members.values()].filter(o => o.pid !== p.id).map(o => String(o.pid).slice(0, 8)).slice(0, 4);
+    const base = TROPHY_TABLE[placement] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - placement);
+    const x = this.ranking.onMatch(p, {
+      ranked: !!r.ranked, placement, kills, base, xpBase,
+      humans: Math.max(1, this.activeCount(r, 20000)),
+      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
+    });
+    this.clubs.onMatch(p, { placement, kills });
+    if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: Date.now() + REPLAY_TTL };
+    p.xp += x.xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
+    p.best_placement = Math.min(p.best_placement ?? 99, placement); this.dirty = true;
+    const result = { placement, kills, trophiesDelta: x.trophiesDelta, xpGain: x.xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady, ...(r.ranked ? { ranked: x.ranked } : {}) };
+    m.rewarded = true; m.result = result; m.left = true;
+    this.ctx.waitUntil(this.saveRemote(true).catch(() => {}));
+    return { ...result, profile: profileOut(p) };
+  }
+
+  adBonus(p, body) {
+    const roomId = body.roomId; if (!isId(roomId)) throw new HttpError(400, 'Sala inválida');
+    const r = this.rooms.get(roomId); const m = r?.members.get(p.id);
+    if (!m || !m.rewarded || !m.result) throw new HttpError(409, 'Partida ainda sem resultado');
+    if (m.bonus) return { ...m.bonus, profile: profileOut(p) };
+    const d = Math.max(0, Number(m.result.trophiesDelta) || 0), xp = Math.max(0, Number(m.result.xpGain) || 0);
+    if (m.result.frozen) return { trophiesDelta: 0, xpGain: 0, profile: profileOut(p) };
+    p.trophies = (p.trophies || 0) + d; p.xp += xp; this.dirty = true; m.bonus = { trophiesDelta: d, xpGain: xp };
+    return { ...m.bonus, profile: profileOut(p) };
+  }
+
+  json(status, data) {
+    return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS } });
+  }
+
+  async fetch(request) {
+    await this.initPromise;
+    await this.flushBackground();
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    const url = new URL(request.url);
+    const route = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
+
+    try {
+      if (route === 'translate' && request.method === 'GET') {
+        const sl = url.searchParams.get('sl') || 'auto', tl = url.searchParams.get('tl') || '', q = (url.searchParams.get('q') || '').slice(0, 3500);
+        if (!/^[A-Za-z-]{2,8}$/.test(tl) || !/^[A-Za-z-]{2,8}$/.test(sl) || !q) return this.json(400, { error: 'parâmetros' });
+        const key = sl + '|' + tl + '|' + q, hit = this.TR_CACHE.get(key); if (hit) return this.json(200, { text: hit, cached: true });
+        const r = await fetch('https://googleapis.com' + sl + '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(8000) });
+        if (!r.ok) return this.json(502, { error: 'tradutor ' + r.status });
+        const j = await r.json(), text = j[0].map(s => s[0]).join('');
+        if (this.TR_CACHE.size > 30000) this.TR_CACHE.delete(this.TR_CACHE.keys().next().value); this.TR_CACHE.set(key, text);
+        return this.json(200, { text });
+      }
+      if (route.startsWith('admin/')) {
+        const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+        const actor = this.mod.adminAuth(request.headers.get('x-admin-token'), ip);
+        const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+        return this.json(200, this.mod.adminHandle(route.slice(6), body, Object.fromEntries(url.searchParams), actor));
+      }
+      if (route === 'health') return this.json(200, { ok: true, gameApi: true, social: true, rooms: this.rooms.size, players: this.players.size, ...this.social.stats() });
+      if (route === 'leaderboard' && request.method === 'GET') {
+        const b = this.ranking.getBoard({ id: '', trophies: 0, ct: {} }, { scope: url.searchParams.get('scope') || 'global', key: url.searchParams.get('key') || '', off: +url.searchParams.get('off') || 0, lim: +url.searchParams.get('lim') || 50 });
+        return this.json(200, { players: b.entries, total: b.total, size: b.size, season: b.season });
+      }
+      if (route === 'replay' && request.method === 'GET') {
+        const id = url.searchParams.get('id') || ''; if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw new HttpError(400, 'Replay inválido');
+        const buf = await this.replays.get(id); if (!buf) throw new HttpError(404, 'Replay não encontrado ou expirado');
+        return new Response(buf, { status: 200, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cache-control': 'public, max-age=600', ...CORS } });
+      }
+      if (route === 'player' && request.method === 'GET') {
+        const r = this.ranking.publicProfile(url.searchParams.get('id') || ''); if (!r) throw new HttpError(404, 'Jogador não encontrado');
+        return this.json(200, r);
+      }
+      if (route === 'stats' && request.method === 'GET') {
+        const t = Date.now(); let online = 0, battles = 0, open = 0, waiting = 0, apk = 0, web = 0;
+        for (const r of this.rooms.values()) {
+          const n = this.activeCount(r, 12000); if (!n) continue;
+          for (const m of r.members.values()) if (this.live(m, 12000)) { if (m.plat === 'apk') apk++; else web++; }
+          online += n; if (r.mode !== 'battle') open += n; else if (!r.ended_at) { battles++; if (r.start_at > t) waiting += n; }
+        }
+        return this.json(200, { online, apk, web, battles, openWorld: open, waitingBattle: waiting, registered: this.players.size });
+      }
+      if (route === 'online' && request.method === 'GET') {
+        const on = new Set(), wait = new Set(), t = Date.now();
+        for (const r of this.rooms.values()) for (const m of r.members.values()) if (this.live(m, 12000)) { on.add(m.pid); if (r.mode === 'battle' && !r.ended_at && r.start_at > t) wait.add(m.pid); }
+        return this.json(200, { online: on.size, waitingBattle: wait.size });
+      }
+      if (request.method !== 'POST') throw new HttpError(405, 'Método não permitido');
+      const body = await request.json().catch(() => { throw new HttpError(400, 'JSON inválido'); });
+      const p = this.auth(body);
+      this.ranking.touch(p, body, Object.fromEntries(request.headers.entries()));
+      this.mod.touch(p);
+      const blocked = this.mod.gate(p, route);
+      if (blocked) return this.json(403, blocked);
+      if (route.startsWith('mod/')) return this.json(200, this.mod.publicHandle(route, p, body));
+      if (route.startsWith('club/')) return this.json(200, this.clubs.handle(route, p, body));
+      if (route.startsWith('rank/')) return this.json(200, this.ranking.handle(route, p, body));
+      switch (route) {
+        case 'profile': return this.json(200, { ...profileOut(p), region: p.region, tierInfo: this.ranking.tierOf(p.trophies), streak: p.streak, missionsReady: this.ranking.readyCount(p), mod: this.mod.summary(p), club: this.clubs.summary(p), season: this.ranking.seasonInfo() });
+        case 'mm/queue': return this.json(200, this.queue(p, body));
+        case 'room/sync': return this.json(200, this.sync(p, body));
+        case 'room/leave': { const r = isId(body.roomId) ? this.rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return this.json(200, { ok: true }); }
+        case 'match/finish': return this.json(200, this.finish(p, body));
+        case 'match/bonus': return this.json(200, this.adBonus(p, body));
+      }
+      if (route.startsWith('social/')) return this.json(200, this.social.handle(route, p, body));
+      throw new HttpError(404, 'Rota não encontrada');
+    } catch (e) {
+      if (e && e.status && e.message) return this.json(e.status, { error: e.message });
+      return this.json(500, { error: 'Erro interno' });
+    }
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    if (url.pathname === '/admin') {
+      return new Response(adminHtml, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' } });
+    }
+    if (url.pathname.startsWith('/api/') || url.pathname === '/api') {
+      const id = env.GAME_HUB.idFromName('global-hub-v1');
+      return env.GAME_HUB.get(id).fetch(request);
+    }
+    return new Response('CyberArena API Online', { status: 200, headers: CORS });
+  },
+};

@@ -6,10 +6,16 @@ const API = (() => {
   let o = ''; try { o = localStorage.getItem('cyberarena.api') || ''; } catch (_) { }
   if (/^https?:\/\//.test(o)) return o.replace(/\/*$/, '/');
   // dentro de um app (APK/WebView/Capacitor/file://) não existe /api no próprio app: usa o servidor padrão (troque a linha abaixo ou use o campo "Servidor" no jogo)
-  const DEFAULT_API = 'https://whimsical-kataifi-2407ec.netlify.app/api/';
+  const DEFAULT_API = 'https://workers.dev';
+export const API_URL = (() => {
+  const w = window.CYBERARENA_API;
+  if (typeof w === 'string' && w.trim()) return w.replace(/\/?$/, '/');
+  const m = document.querySelector('meta[name="cyberarena-api"]');
+  if (m && m.content) return m.content.trim().replace(/\/?$/, '/');
   const inApp = location.hostname === 'appassets.androidplatform.net' || !/^https?:$/.test(location.protocol) || (location.hostname === 'localhost' && !location.port);
-  return inApp ? DEFAULT_API : (/\.pages\.dev$/.test(location.hostname) ? 'https://cyberarena-jr3i.onrender.com/api/' : '/api/');
+  return inApp ? DEFAULT_API : (/\.pages\.dev$/.test(location.hostname) ? 'https://workers.dev' : '/api/');
 })();
+
 const PLATFORM = location.hostname === 'appassets.androidplatform.net' ? 'apk' : 'web';   // APK e site entram nas MESMAS salas (cross-play)
 const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
 const KEY = 'cyberarena.identity', LKEY = 'cyberarena.localProfile';

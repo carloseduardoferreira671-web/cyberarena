@@ -16,13 +16,13 @@ export function createGateFx(gate, canvas, logo) {
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   function burst(x, y) {
-    const k = lowEnd ? 14 : 22;
+    const k = lowEnd ? 3 : 5;
     for (let i = 0; i < k; i++) {
-      const ang = -Math.PI / 2 + rnd(-1.2, 1.2), sp = rnd(220, 640) * S, n = 3 + ((Math.random() * 3) | 0), r = rnd(4, 10) * S;
-      ps.push({ x: x + rnd(-6, 6), y: y + rnd(-6, 6), vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, r, n, a: rnd(0, TAU), va: rnd(-12, 12), f: rnd(0, TAU), vf: rnd(-10, 10), age: 0, life: rnd(.9, 1.5), c: COLS[(Math.random() * COLS.length) | 0], sq: rnd(.45, 1) });
+      const ang = -Math.PI / 2 + rnd(-1.2, 1.2), sp = rnd(90, 220) * S, n = 3 + ((Math.random() * 3) | 0), r = rnd(2, 4) * S;
+      ps.push({ x: x + rnd(-6, 6), y: y + rnd(-6, 6), vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, r, n, a: rnd(0, TAU), va: rnd(-12, 12), f: rnd(0, TAU), vf: rnd(-10, 10), age: 0, life: rnd(.4, .7), c: COLS[(Math.random() * COLS.length) | 0], sq: rnd(.45, 1) });
     }
     if (ps.length > 80) ps.splice(0, ps.length - 80);
-    lg.v -= 7; lg.rv += (x - W / 2) / W * -14; lg.yv += 90;   // coice no logo
+    lg.v -= 1.2; lg.rv += 0; lg.yv += 12;   // coice no logo
   }
   function step(dt) {
     const G = 1500 * S;

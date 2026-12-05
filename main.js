@@ -65,13 +65,13 @@ async function bootstrapCyberServer(){
     const me=await cyberApi('/auth/me');
     try{const t=await cyberApi('/time');cyberSeasonStartUTC=t.seasonStart;cyberServerDayKey=t.dayKey;cyberGemOfferAvailable=t.gemOfferAvailable!==false;cyberGemOfferExpiresUTC=t.gemOfferExpires||null;}catch(_){}
     const a=me.account; cyberRemoteOwner=!!a.isOwner; cyberRemoteVersion=Number(a.version||1);
-    activeCyberAccountId=a.id;accountMode='account';player=normalizePlayer(a.state);player.player_name=a.name||player.player_name;
+    activeCyberAccountId=a.id;accountMode='account';syncOnlineScope();player=normalizePlayer(a.state);player.player_name=a.name||player.player_name;
     cyberAccounts={ [a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner} };
     localStorage.setItem('cyberArenaAccountOnboardingDone','1');
     resetDaily();renderAll();updateAccountUI();
   }catch(e){
     // Em modo servidor, não confiamos em contas locais como autoridade. O convidado continua disponível.
-    activeCyberAccountId='';accountMode='guest';player=legacyPlayerSnapshot();cyberAccounts={};
+    activeCyberAccountId='';accountMode='guest';syncOnlineScope();player=legacyPlayerSnapshot();cyberAccounts={};
     localStorage.removeItem('cyberArenaActiveAccount');
     setTimeout(()=>{if(!accountGateShown)openAccountGate();},400);
   }
@@ -218,7 +218,13 @@ const DEFAULT_PLAYER = {
 let player={...DEFAULT_PLAYER};
 let cyberAccounts={};
 let activeCyberAccountId='';
-let accountMode='guest';
+/* Identidade online por Cyber Account: cada conta (e o modo convidado) guarda a sua própria identidade/perfil/backup.
+   Ao trocar de conta, as chaves ativas do jogo são guardadas na conta que saiu e restauradas da que entrou (nada é apagado). */
+function syncOnlineScope(){try{const K=['cyberarena.identity','cyberarena.localProfile','cyberarena.profileBackup'],cur=(accountMode==='account'&&activeCyberAccountId)?activeCyberAccountId:'',old=localStorage.getItem('cyberarena.scope')||'';if(old===cur)return;
+ for(const k of K){const v=localStorage.getItem(k);if(v!==null)localStorage.setItem('cyberarena.s.'+old+'.'+k,v);const n=localStorage.getItem('cyberarena.s.'+cur+'.'+k);if(n!==null)localStorage.setItem(k,n);else localStorage.removeItem(k);}
+ localStorage.setItem('cyberarena.scope',cur);}catch(_){}}
+
+let accountMode='guest';syncOnlineScope();
 let accountGateTimer=null;
 let accountGateShown=false;
 let accountGateMode='create';
@@ -252,24 +258,24 @@ async function createCyberAccount(){
    if(password.length<8){setAccountMessage('No servidor, use uma senha com pelo menos 8 caracteres.');return;}
    try{
      const r=await cyberApi('/auth/register',{method:'POST',body:JSON.stringify({name,password})});
-     const a=r.account; activeCyberAccountId=a.id;accountMode='account';cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};
+     const a=r.account; activeCyberAccountId=a.id;accountMode='account';syncOnlineScope();cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};
      localStorage.setItem('cyberArenaAccountOnboardingDone','1');saveGame();playUISound('open');vibrateUI('open');$('accountGate')?.classList.add('account-success');setAccountMessage(`CYBER ACCOUNT ${a.id} criada.`);setTimeout(()=>{$('accountGate')?.classList.remove('account-success');hideAccountGate();renderAll();updateAccountUI();},900);return;
    }catch(e){setAccountMessage(e.message==='account_exists'?'Essa Cyber Account já existe.':e.message==='server_error'?'Erro no servidor. Tente novamente.':'Não foi possível criar a conta.');return;}
  }
  const id=makeCyberId(); const data=legacyPlayerSnapshot(); data.player_name=name;
  const passwordHash=await hashSecret(password); cyberAccounts[id]={id,name,passwordHash,createdAt:Date.now(),data,banned:false}; delete cyberAccounts[id].password;
- localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));localStorage.setItem('cyberArenaActiveAccount',id);localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaPlayer');activeCyberAccountId=id;accountMode='account';player=normalizePlayer(data);saveGame();playUISound('open');vibrateUI('open');$('accountGate')?.classList.add('account-success');setAccountMessage(`CYBER ACCOUNT ${id} criada.`);setTimeout(()=>{$('accountGate')?.classList.remove('account-success');hideAccountGate();renderAll();updateAccountUI();},900);
+ localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));localStorage.setItem('cyberArenaActiveAccount',id);localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaPlayer');activeCyberAccountId=id;accountMode='account';syncOnlineScope();player=normalizePlayer(data);saveGame();playUISound('open');vibrateUI('open');$('accountGate')?.classList.add('account-success');setAccountMessage(`CYBER ACCOUNT ${id} criada.`);setTimeout(()=>{$('accountGate')?.classList.remove('account-success');hideAccountGate();renderAll();updateAccountUI();},900);
 }
 async function loginCyberAccount(){
  const id=($('loginCyberIdInput')?.value||'').trim().toUpperCase(); const password=$('loginPasswordInput')?.value||'';
  if(await detectCyberServer()){
-   try{const r=await cyberApi('/auth/login',{method:'POST',body:JSON.stringify({cyberId:id,password})});const a=r.account;activeCyberAccountId=a.id;accountMode='account';cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};localStorage.setItem('cyberArenaAccountOnboardingDone','1');resetDaily();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');restartToStartGate();return;}catch(e){setAccountMessage(e.message==='account_banned'?'Esta Cyber Account está bloqueada.':e.message==='invalid_credentials'?'Cyber Account ou senha incorretos.':'Não foi possível entrar agora.');return;}
+   try{const r=await cyberApi('/auth/login',{method:'POST',body:JSON.stringify({cyberId:id,password})});const a=r.account;activeCyberAccountId=a.id;accountMode='account';syncOnlineScope();cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};localStorage.setItem('cyberArenaAccountOnboardingDone','1');resetDaily();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');restartToStartGate();return;}catch(e){setAccountMessage(e.message==='account_banned'?'Esta Cyber Account está bloqueada.':e.message==='invalid_credentials'?'Cyber Account ou senha incorretos.':'Não foi possível entrar agora.');return;}
  }
- const acc=cyberAccounts[id];if(!acc){setAccountMessage('Cyber Account ou senha incorretos.');return;}if(acc.banned){setAccountMessage('Esta Cyber Account está bloqueada.');return;}const hash=await hashSecret(password);if(acc.passwordHash){if(hash!==acc.passwordHash){setAccountMessage('Cyber Account ou senha incorretos.');return;}}else if(acc.password){if(acc.password!==password){setAccountMessage('Cyber Account ou senha incorretos.');return;}acc.passwordHash=hash;delete acc.password;localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));}activeCyberAccountId=id;accountMode='account';player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');
+ const acc=cyberAccounts[id];if(!acc){setAccountMessage('Cyber Account ou senha incorretos.');return;}if(acc.banned){setAccountMessage('Esta Cyber Account está bloqueada.');return;}const hash=await hashSecret(password);if(acc.passwordHash){if(hash!==acc.passwordHash){setAccountMessage('Cyber Account ou senha incorretos.');return;}}else if(acc.password){if(acc.password!==password){setAccountMessage('Cyber Account ou senha incorretos.');return;}acc.passwordHash=hash;delete acc.password;localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));}activeCyberAccountId=id;accountMode='account';syncOnlineScope();player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');
 }
 async function enterGuest(){
  if(cyberRemoteMode){try{await cyberApi('/auth/logout',{method:'POST',body:'{}'});}catch(_){} }
- activeCyberAccountId='';accountMode='guest';player=legacyPlayerSnapshot();resetDaily();localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaActiveAccount');hideAccountGate();renderAll();playUISound('open');vibrateUI('open');
+ activeCyberAccountId='';accountMode='guest';syncOnlineScope();player=legacyPlayerSnapshot();resetDaily();localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaActiveAccount');hideAccountGate();renderAll();playUISound('open');vibrateUI('open');
 }
 
 function openAccountSwitcher(){
@@ -279,7 +285,7 @@ function openAccountSwitcher(){
 }
 
 function switchToAccount(id){
- const acc=cyberAccounts[id];if(!acc || acc.banned)return;activeCyberAccountId=id;accountMode='account';player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();
+ const acc=cyberAccounts[id];if(!acc || acc.banned)return;activeCyberAccountId=id;accountMode='account';syncOnlineScope();player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();
  hideAccountGate();playUISound('open');vibratePattern([45,70,95,70,45],1.15);restartToStartGate();
 }
 function restartToStartGate(){
@@ -311,10 +317,10 @@ function loadGame(){
   try{
     cyberAccounts=JSON.parse(localStorage.getItem('cyberArenaAccounts')||'{}')||{};
     activeCyberAccountId=localStorage.getItem('cyberArenaActiveAccount')||'';
-    if(activeCyberAccountId && cyberAccounts[activeCyberAccountId]){ accountMode='account'; player=normalizePlayer(cyberAccounts[activeCyberAccountId].data); }
+    if(activeCyberAccountId && cyberAccounts[activeCyberAccountId]){ accountMode='account';syncOnlineScope(); player=normalizePlayer(cyberAccounts[activeCyberAccountId].data); }
     else if(localStorage.getItem('cyberArenaPlayer')){ player=normalizePlayer(JSON.parse(localStorage.getItem('cyberArenaPlayer'))); }
     else player=normalizePlayer(DEFAULT_PLAYER);
-  }catch(e){ cyberAccounts={};activeCyberAccountId='';accountMode='guest';player=normalizePlayer(DEFAULT_PLAYER); }
+  }catch(e){ cyberAccounts={};activeCyberAccountId='';accountMode='guest';syncOnlineScope();player=normalizePlayer(DEFAULT_PLAYER); }
   resetDaily(); renderAll(); updateAccountUI();
 }
 let lobbyMusicA=null, lobbyMusicB=null, lobbyMusicActive=null, lobbyMusicReady=false, lobbyMusicFading=false, lobbyMusicUserStarted=false, lobbyMusicPageHidden=false;
@@ -1141,7 +1147,7 @@ async function renderOwnerPanel(){
  if(cyberRemoteMode){try{const r=await cyberApi('/admin/accounts');el.innerHTML=r.accounts.length?r.accounts.map(a=>`<div class="owner-row"><span><b>${a.name||'SEM NOME'}</b><small>${a.cyber_id} · Nível ${a.level||1} · ${a.coins||0} moedas · ${a.gems||0} gemas · ${a.cyber_fichas||0} fichas · ${a.banned?'BANIDA':'ATIVA'}</small></span><button ${a.is_owner?'disabled':''} onclick="toggleAccountBan('${a.cyber_id}')">${a.banned?'DESBANIR':'BANIR'}</button></div>`).join(''):'<div class="account-empty">Nenhuma conta registrada.</div>';}catch(e){el.innerHTML='<div class="account-empty">Não foi possível carregar as contas do servidor.</div>';}const cs=$('ownerCodeStatus');if(cs)cs.textContent='CYBERARENA001 · controle protegido pelo servidor · uso único por conta';return;}
  const ids=Object.keys(cyberAccounts);el.innerHTML=ids.length?ids.map(id=>{const a=cyberAccounts[id],d=normalizePlayer(a.data);return `<div class="owner-row"><span><b>${a.name||'SEM NOME'}</b><small>${id} · Nível ${d.level} · ${d.coins} moedas · ${d.gems} gemas · ${d.cyber_fichas} fichas · ${a.banned?'BANIDA':'ATIVA'}</small></span><button onclick="toggleAccountBan('${id}')">${a.banned?'DESBANIR':'BANIR'}</button></div>`}).join(''):'<div class="account-empty">Nenhuma conta salva neste dispositivo.</div>';const cs=$('ownerCodeStatus');if(cs)cs.textContent=`CYBERARENA001 · ${codeIsActive()?'ATIVO':'DESATIVADO'} · uso único por conta`;
 }
-async function toggleAccountBan(id){if(cyberRemoteMode){try{const list=await cyberApi('/admin/accounts');const target=list.accounts.find(a=>a.cyber_id===id);if(!target)return;await cyberApi('/admin/accounts/'+encodeURIComponent(id)+'/ban',{method:'POST',headers:{'Idempotency-Key':newIdempotencyKey()},body:JSON.stringify({banned:!target.banned})});await renderOwnerPanel();playUISound('buy');vibratePattern([35,55,35],1);return;}catch(e){if(e.status===403&&e.body?.error==='owner_protected'){}return;}}const a=cyberAccounts[id];if(!a)return;if(id===localStorage.getItem('cyberArenaOwnerAccountId')){const cs=$('ownerCodeStatus');if(cs)cs.textContent='A Cyber Account do dono não pode ser banida.';return;}a.banned=!a.banned;localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));if(a.banned&&activeCyberAccountId===id){activeCyberAccountId='';accountMode='guest';player=normalizePlayer(DEFAULT_PLAYER);localStorage.removeItem('cyberArenaActiveAccount');restartToStartGate();}renderOwnerPanel();playUISound('buy');vibratePattern([35,55,35],1);}
+async function toggleAccountBan(id){if(cyberRemoteMode){try{const list=await cyberApi('/admin/accounts');const target=list.accounts.find(a=>a.cyber_id===id);if(!target)return;await cyberApi('/admin/accounts/'+encodeURIComponent(id)+'/ban',{method:'POST',headers:{'Idempotency-Key':newIdempotencyKey()},body:JSON.stringify({banned:!target.banned})});await renderOwnerPanel();playUISound('buy');vibratePattern([35,55,35],1);return;}catch(e){if(e.status===403&&e.body?.error==='owner_protected'){}return;}}const a=cyberAccounts[id];if(!a)return;if(id===localStorage.getItem('cyberArenaOwnerAccountId')){const cs=$('ownerCodeStatus');if(cs)cs.textContent='A Cyber Account do dono não pode ser banida.';return;}a.banned=!a.banned;localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));if(a.banned&&activeCyberAccountId===id){activeCyberAccountId='';accountMode='guest';syncOnlineScope();player=normalizePlayer(DEFAULT_PLAYER);localStorage.removeItem('cyberArenaActiveAccount');restartToStartGate();}renderOwnerPanel();playUISound('buy');vibratePattern([35,55,35],1);}
 async function toggleCommunityCode(){if(cyberRemoteMode){try{const cur=await cyberApi('/admin/codes/'+encodeURIComponent(COMMUNITY_CODE));await cyberApi('/admin/codes/'+encodeURIComponent(COMMUNITY_CODE)+'/active',{method:'POST',headers:{'Idempotency-Key':newIdempotencyKey()},body:JSON.stringify({active:!cur.active})});await renderOwnerPanel();playUISound('settings');vibratePattern([25,40,25],1);}catch(_){ }return;}const s=getCommunityCodeState();s[COMMUNITY_CODE]=!codeIsActive();saveCommunityCodeState(s);renderOwnerPanel();playUISound('settings');vibratePattern([25,40,25],1);}
 async function setOwnerKeyAgain(){localStorage.removeItem('cyberArenaOwnerKeyHash');$('ownerLockArea')?.classList.remove('hidden');$('ownerPanelBody')?.classList.add('hidden');$('ownerKeyInput').value='';$('ownerLockStatus').textContent='Defina a nova chave.';}
 

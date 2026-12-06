@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createSocial } from './social.mjs';
 import { createRanking, RANKED_UNLOCK } from './ranking.mjs';
 import { createModeration } from './moderation.mjs';
@@ -18,6 +18,7 @@ const CORS = {
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const sha = s => createHash('sha256').update(s).digest('hex');
 const isId = s => typeof s === 'string' && /^[a-zA-Z0-9-]{8,64}$/.test(s);
+const BK_FIELDS = ['name', 'skin', 'char', 'trophies', 'xp', 'wins', 'kills', 'matches', 'best_placement', 'region', 'ct', 'peak_all', 'peak_s', 'season', 'streak', 'best_streak', 'rk', 'mas', 'cos', 'eq', 'items', 'road', 'roadS', 'mail', 'slog', 'club', 'clubInfo'];
 const cleanName = s => (typeof s === 'string' ? s.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 16) : '') || '';
 const cleanPlat = s => (s === 'apk' ? 'apk' : 'web');
 const cleanSkin = s => (typeof s === 'string' && /^[a-z0-9_]{1,16}$/.test(s) ? s : '');
@@ -99,6 +100,7 @@ export class CyberArenaHub extends DurableObject {
 
   async init() {
     if (this.remoteOn) await this.loadRemote();
+    await this.loadBackupSecret();
     const nowMs = () => Date.now();
     const live = (m, ms) => !m.left && nowMs() - m.last_seen < ms;
     const markDirty = () => { this.dirty = true; };
@@ -130,13 +132,44 @@ export class CyberArenaHub extends DurableObject {
 
   async flushBackground() {
     const t = Date.now();
-    if (this.remoteOn && !this.remoteReady && t - (this.lastLoadTry || 0) > 15000) { this.lastLoadTry = t; await this.loadRemote(); }   // se o Redis falhou ao ligar, tenta de novo (sem isso nada era gravado até reiniciar)
+    if (this.remoteOn && !this.remoteReady && t - (this.lastLoadTry || 0) > 15000) { this.lastLoadTry = t; await this.loadRemote(); if (this.remoteReady && !this.bkOk) await this.loadBackupSecret(); }   // se o Redis falhou ao ligar, tenta de novo (sem isso nada era gravado até reiniciar)
     try { await this.ctx.storage.setAlarm(t + 10000); } catch (_) { }   // garante um último salvamento ~10 s depois da última requisição, mesmo que a sala fique parada
     if (t - this.lastSave >= 8000) {
       this.lastSave = t;
       this.ctx.waitUntil(Promise.all([this.saveRemote(), this.mod.save(), this.clubs.save(), this.replays.saveIdx()]).catch(() => {}));
     }
     if (t - this.lastModTick >= 10 * 60 * 1000) { this.lastModTick = t; try { this.mod.tick(); } catch {} }
+  }
+
+  /* ===== BACKUP ASSINADO: o servidor entrega ao aparelho uma cópia COMPLETA do perfil assinada com HMAC. Se o servidor perder o perfil,
+     o aparelho devolve a cópia e ela é restaurada na hora. Forjar exige o segredo (BACKUP_SECRET, ou um segredo guardado no Redis). ===== */
+  async loadBackupSecret() {
+    let s = String(this.env.BACKUP_SECRET || '');
+    if (!s && this.remoteOn) {
+      try { const k = this.RKEY.replace(/:players$/, '') + ':secret'; let v = await this.redisCmd(['GET', k]); if (!v) { await this.redisCmd(['SET', k, randomBytes(24).toString('hex'), 'NX']); v = await this.redisCmd(['GET', k]); } if (v) s = String(v); }
+      catch (e) { console.error('segredo de backup: Redis indisponível', e.message); }
+    }
+    this.bkOk = !!s; this.BK_SECRET = s || this.BK_SECRET || randomBytes(24).toString('hex');
+  }
+  bkSig(id, d) { return createHmac('sha256', this.BK_SECRET || '').update(id + '.' + d).digest('base64url').slice(0, 32); }
+  makeBackup(p) { const o = {}; for (const k of BK_FIELDS) if (p[k] !== undefined) o[k] = p[k]; const d = JSON.stringify(o); return { v: 2, d, sig: this.bkSig(p.id, d), at: Date.now() }; }
+  verifyBackup(id, bk) {
+    try {
+      if (!bk || bk.v !== 2 || typeof bk.d !== 'string' || bk.d.length > 200000 || typeof bk.sig !== 'string') return null;
+      return timingSafeEqual(Buffer.from(this.bkSig(id, bk.d)), Buffer.from(bk.sig.padEnd(32, '_').slice(0, 32))) ? JSON.parse(bk.d) : null;
+    } catch { return null; }
+  }
+  applyBackup(p, bk, id) {
+    const signed = this.verifyBackup(id, bk);
+    if (signed) { for (const k of BK_FIELDS) if (signed[k] !== undefined && k !== 'club' && k !== 'clubInfo') p[k] = signed[k]; if (signed.name) p.name = cleanName(signed.name) || p.name; p.restoredAt = Date.now(); p.restoredFrom = 'assinado'; return 'assinado'; }
+    if (this.env.ALLOW_LEGACY_BACKUPS !== '0' && bk && typeof bk === 'object' && !bk.v) {   // formato antigo: só números básicos, com limites; implausível fica oculto do ranking por 5 partidas
+      const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0)), matches = n(bk.matches, 100000);
+      let tr = n(bk.trophies, 6000); const wins = Math.min(n(bk.wins, 100000), matches), kills = Math.min(n(bk.kills, 1000000), matches * 16), xp = Math.min(n(bk.xp, 2000000), matches * 450 + 600);
+      const maxTr = 250 + matches * 30, plausible = tr <= maxTr; if (!plausible) tr = maxTr;
+      Object.assign(p, { trophies: tr, xp, wins, kills, matches, best_placement: bk.best >= 1 && bk.best <= 16 ? Math.floor(bk.best) : null });
+      p.restoredAt = Date.now(); p.restoredFrom = plausible ? 'legado' : 'legado-implausivel'; if (!plausible) p.hide_until_m = matches + 5; return p.restoredFrom;
+    }
+    return null;
   }
 
   auth(body) {
@@ -146,9 +179,12 @@ export class CyberArenaHub extends DurableObject {
     let p = this.players.get(id);
     if (!p) {
       p = { id, secret_hash: h, name: name || 'Cyber' + Math.floor(1000 + Math.random() * 9000), skin: skin || 'cyber', char: char || 'nexus', trophies: 0, xp: 0, wins: 0, kills: 0, matches: 0, best_placement: null, last_chat_at: 0 };
+      p.fresh_until = Date.now() + 10 * 60000; if (body.backup) this.applyBackup(p, body.backup, id);   // perfil perdido no servidor: restaura da cópia do aparelho
       this.players.set(id, p); this.dirty = true;
     } else if (p.secret_hash !== h) {
       throw new HttpError(403, 'Identidade não confere');
+    } else if (body.backup && p.fresh_until > Date.now() && !p.matches && !p.restoredAt && this.applyBackup(p, body.backup, id)) {
+      this.dirty = true;
     } else {
       if (name && name !== p.name && !(p.mod && p.mod.badNames && p.mod.badNames.includes(name))) { p.name = name; this.dirty = true; }
       if (skin && skin !== p.skin) { p.skin = skin; this.dirty = true; }
@@ -249,7 +285,7 @@ export class CyberArenaHub extends DurableObject {
         this.pushEvent(r, p.id, 'chat', { text, name: p.name });
       } else if (type === 'hit') {
         if (!running && r.mode !== 'space' && r.mode !== 'train') continue;
-        this.pushEvent(r, p.id, 'hit', { target: String(d.target ?? '').slice(0, 64), dmg: num(d.dmg, 0, 20000), kind: String(d.kind ?? '').slice(0, 12), x: num(d.x, -500, 500), y: num(d.y, -50, 100), z: num(d.z, -500, 500), by: String(d.by ?? p.id).slice(0, 64) });
+        const hv = { target: String(d.target ?? '').slice(0, 64), dmg: num(d.dmg, 0, 20000), kind: String(d.kind ?? '').slice(0, 12), x: num(d.x, -500, 500), y: num(d.y, -50, 100), z: num(d.z, -500, 500), by: String(d.by ?? p.id).slice(0, 64) }; this.replays.hit(r, t, hv, hv.by, nameOfPid); this.pushEvent(r, p.id, 'hit', hv);
       } else if (type === 'death') {
         if (!isBattle || r.ended_at) continue;
         const victim = String(d.victim ?? '').slice(0, 64), killer = String(d.killer ?? '').slice(0, 64);
@@ -266,7 +302,7 @@ export class CyberArenaHub extends DurableObject {
         const s = JSON.stringify(d); if (s.length < 400) this.pushEvent(r, p.id, 'fx', d);
       }
     }
-    if (isBattle && !r.ended_at && t >= r.start_at && (t > r.start_at + BATTLE_MS + 15000 || MAX_PLAYERS - r.deaths <= 1)) r.ended_at = t;
+    if (isBattle && !r.ended_at && t >= r.start_at && (t > r.start_at + BATTLE_MS + 15000 || MAX_PLAYERS - r.deaths <= 1)) { this.replays.sample(r, t, nameOfPid, true); r.ended_at = t; }
     const since = Math.max(0, Math.floor(Number(body.since) || 0));
     const events = r.events.filter(e => e.id > since && t - e.t < 20000).slice(0, 200);
     const status = r.mode !== 'battle' ? 'open' : r.ended_at ? 'ended' : t < r.start_at ? 'waiting' : 'running';
@@ -381,8 +417,22 @@ export class CyberArenaHub extends DurableObject {
       if (route.startsWith('admin/')) {
         const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
         const actor = this.mod.adminAuth(request.headers.get('x-admin-token'), ip);
+        const sub = route.slice(6);
+        if (sub === 'persist') return this.json(200, { mode: this.remoteOn ? 'redis (Cloudflare Worker)' : 'só memória', durable: this.remoteOn && !!this.remoteReady, redis: this.remoteOn, redisOk: !!this.remoteReady, degraded: false, lastFlushAt: this.lastSaveOk || 0, lastRedisAt: this.lastSaveOk || 0, redisCommands: 0, records: { jogadores: this.players.size }, warnings: this.remoteOn ? [] : ['Redis não configurado: nada é guardado.'], rank: this.ranking.diagnostics() });
+        if (sub === 'backup') return new Response(JSON.stringify({ v: 1, at: Date.now(), players: [...this.players.values()], clubs: this.clubs.snapshot(), mod: this.mod.snapshot() }), { status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="cyberarena-backup.json"', 'cache-control': 'no-store', ...CORS } });
+        if (sub === 'restore') {
+          const rb = request.method === 'POST' ? await request.json().catch(() => ({})) : {}, b = rb.bundle;
+          if (rb.confirm !== 'RESTAURAR' || !b || !Array.isArray(b.players) || !b.players.every(x => x && typeof x.id === 'string')) throw new HttpError(400, 'Envie { confirm: "RESTAURAR", bundle } com um backup válido');
+          if (this.remoteOn) await this.redisCmd(['SET', this.RKEY + ':pre-restore', JSON.stringify([...this.players.values()])], 15000);   // cópia de segurança do estado atual
+          this.players.clear(); for (const x of b.players) this.players.set(x.id, x);
+          this.clubs.restore(b.clubs || { clubs: [] }); if (b.mod) this.mod.restore(b.mod);
+          this.dirty = true; await Promise.all([this.saveRemote(true), this.mod.save(), this.clubs.save()]).catch(() => { });
+          return this.json(200, { ok: true, players: this.players.size });
+        }
         const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
-        return this.json(200, this.mod.adminHandle(route.slice(6), body, Object.fromEntries(url.searchParams), actor));
+        const out = this.mod.adminHandle(sub, body, Object.fromEntries(url.searchParams), actor);
+        if (sub === 'overview' && out && typeof out === 'object') { out.persist = { mode: this.remoteOn ? 'redis' : 'memória', durable: this.remoteOn && !!this.remoteReady, redis: this.remoteOn, redisOk: !!this.remoteReady, records: { jogadores: this.players.size } }; out.rank = this.ranking.diagnostics(); }
+        return this.json(200, out);
       }
       if (route === 'health') return this.json(200, { ok: true, gameApi: true, social: true, rooms: this.rooms.size, players: this.players.size, ...this.social.stats() });
       if (route === 'leaderboard' && request.method === 'GET') {
@@ -423,7 +473,7 @@ export class CyberArenaHub extends DurableObject {
       if (route.startsWith('club/')) return this.json(200, this.clubs.handle(route, p, body));
       if (route.startsWith('rank/')) return this.json(200, this.ranking.handle(route, p, body));
       switch (route) {
-        case 'profile': return this.json(200, { ...profileOut(p), region: p.region, tierInfo: this.ranking.tierOf(p.trophies), streak: p.streak, missionsReady: this.ranking.readyCount(p), mod: this.mod.summary(p), club: this.clubs.summary(p), season: this.ranking.seasonInfo() });
+        case 'profile': return this.json(200, { ...profileOut(p), region: p.region, tierInfo: this.ranking.tierOf(p.trophies), streak: p.streak, missionsReady: this.ranking.readyCount(p), arenaReady: this.ranking.arenaReady(p), rankedReady: this.ranking.rtReady(p), mod: this.mod.summary(p), club: this.clubs.summary(p), season: this.ranking.seasonInfo() , bk: this.makeBackup(p) });
         case 'mm/queue': return this.json(200, this.queue(p, body));
         case 'room/sync': return this.json(200, this.sync(p, body));
         case 'room/leave': { const r = isId(body.roomId) ? this.rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return this.json(200, { ok: true }); }

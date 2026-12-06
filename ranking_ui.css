@@ -86,3 +86,15 @@
 .rk-extra .tg{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}.rk-extra .tg i{font-style:normal;font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.2)}
 .rk-extra .up{font-weight:900;font-size:14px;padding:6px 12px;border-radius:12px;background:linear-gradient(90deg,#ffd34d,#ff2bd6);color:#1a0b00;animation:rkpop .6s}
 @keyframes rkpop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
+
+/* ===== RANQUEADA: visual especial dourado ===== */
+#ranked .screen-safe::before{content:"";position:absolute;inset:0;background:radial-gradient(90% 70% at 20% 0%,rgba(255,201,40,.2),transparent 60%),radial-gradient(70% 60% at 100% 100%,rgba(192,107,255,.18),transparent 60%);pointer-events:none}
+.axr .ax-panel{border-color:rgba(255,201,40,.5);background:linear-gradient(180deg,rgba(46,30,6,.92),rgba(10,8,20,.94))}
+.axr .ax-tab.on{background:linear-gradient(180deg,#ffe36a,#f0a500);color:#2b1c00;border-color:#fff0a8;box-shadow:0 0 14px rgba(255,201,40,.45)}
+.axr .ax-h b{color:#ffd34d}.axr .ax-title h1{color:#ffe36a}
+.ax-badge.big{width:92px;height:106px}.ax-badge.big i{font-size:34px}
+.rk-em{display:flex;justify-content:center;animation:rkglow 3.2s ease-in-out infinite}
+@keyframes rkglow{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-3px) scale(1.04)}}
+.rk-step{flex:0 0 150px;position:relative;gap:5px}.rk-step.cur{background:linear-gradient(180deg,rgba(60,40,8,.95),rgba(14,10,24,.95));box-shadow:0 0 16px rgba(255,201,40,.35)}
+.rk-step.lock{opacity:.78}.rk-step .n{font-size:20px}
+.rk-you{position:absolute;top:-9px;left:50%;transform:translateX(-50%);padding:1px 9px;border-radius:99px;background:#ffd34d;color:#2b1c00;font:900 10px BigShoulders,Outfit;letter-spacing:.08em}

@@ -39,7 +39,17 @@ export function localResult(placement, kills) { return { placement, kills, troph
 /* Cópia do perfil guardada no aparelho: se o servidor (Render grátis) perder os dados num reinício, ele restaura daqui e o ranking não zera. */
 const BKEY = 'cyberarena.profileBackup';
 function readBackup() { try { return JSON.parse(localStorage.getItem(BKEY) || 'null'); } catch (_) { return null; } }
-function writeBackup(p) { try { if (!p || !(p.matches >= 0)) return; const o = readBackup(); if (o && (o.matches || 0) > (p.matches || 0) && (o.trophies || 0) > (p.trophies || 0) + 50) return; localStorage.setItem(BKEY, JSON.stringify({ trophies: p.trophies | 0, xp: p.xp | 0, wins: p.wins | 0, kills: p.kills | 0, matches: p.matches | 0, best: p.best_placement ?? p.bestPlacement ?? null })); } catch (_) { } }
+function writeBackup(p) {   // cópia local do perfil: números básicos + backup COMPLETO assinado pelo servidor (p.bk), restaurado se o servidor perder o perfil
+  try {
+    if (!p || !(p.matches >= 0)) return; const o = readBackup();
+    if (o && (o.matches || 0) > (p.matches || 0) && (o.trophies || 0) > (p.trophies || 0) + 50 && !p.bk) return;
+    const out = { trophies: p.trophies | 0, xp: p.xp | 0, wins: p.wins | 0, kills: p.kills | 0, matches: p.matches | 0, best: p.best_placement ?? p.bestPlacement ?? null };
+    if (p.bk && p.bk.sig) out.bk = p.bk; else if (o && o.bk) out.bk = o.bk;
+    localStorage.setItem(BKEY, JSON.stringify(out));
+  } catch (_) { }
+}
+// o servidor aceita: backup assinado (v:2, completo) ou o formato antigo (números básicos)
+function backupForServer(path) { const b = readBackup(); if (!b) return null; if (path === 'profile') return b.bk ? { ...b.bk } : { trophies: b.trophies, xp: b.xp, wins: b.wins, kills: b.kills, matches: b.matches, best: b.best }; return null; }
 function localProfile(id) {
   let p = null; try { p = JSON.parse(localStorage.getItem(LKEY) || 'null'); } catch (_) { }
   p = Object.assign({ trophies: 0, xp: 0, wins: 0, kills: 0, matches: 0, bestPlacement: null }, p || {}, { id: id.playerId, name: id.name, skin: id.skin });
@@ -58,9 +68,11 @@ export class Net {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
     try {
       const t0 = Date.now();
-      const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ playerId: this.id.playerId, secret: this.id.secret, name: this.id.name, skin: this.id.skin, char: this.id.char, platform: PLATFORM, backup: readBackup(), tz: TZ }, body || {})), signal: ctl.signal });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) { const e = new Error(data.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+      const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ playerId: this.id.playerId, secret: this.id.secret, name: this.id.name, skin: this.id.skin, char: this.id.char, platform: PLATFORM, backup: backupForServer(path), tz: TZ }, body || {})), signal: ctl.signal });
+      clearTimeout(to);   // o prazo vale para o servidor responder; ler o corpo não pode ser cancelado se o aparelho estiver ocupado (carregando o mundo 3D)
+      let data = null; try { data = await r.json(); } catch (_) { }
+      if (!r.ok) { const e = new Error((data && data.error) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+      if (data === null || typeof data !== 'object') throw new Error('Resposta inválida do servidor');   // nunca tratar resposta ilegível como sucesso
       if (data.serverNow) { const est = data.serverNow + (Date.now() - t0) / 2 - Date.now(); this.offset = this.hasOffset ? this.offset * .8 + est * .2 : est; this.hasOffset = true; }
       return data;
     } finally { clearTimeout(to); }

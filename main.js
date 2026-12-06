@@ -14,7 +14,7 @@ window.CyberArenaTest.resetFirstCodeForLocalTest = function(){
 };
 
 const $ = id => document.getElementById(id);
-const screens = ['lobby','shop','missions','pass','progress','profile','characters','codes','inbox','ranking','club'];
+const screens = ['lobby','shop','missions','pass','progress','profile','characters','codes','inbox','ranking','club','ranked'];
 const ACCOUNT_XP = 200;
 const PASS_XP = 100;
 const PREMIUM_PRICE = 100;   // v138: preço do Passe Premium (gemas)
@@ -437,6 +437,7 @@ function updateLobbyMusic(){
 }
 function openScreen(id){ if(!screens.includes(id) || !$((id))) return; screens.forEach(s=>$(s).classList.add('hidden')); $(id).classList.remove('hidden'); renderAll(); window.scrollTo?.(0,0); updateLobbyMusic();
   if(id==='ranking') import('./ranking_ui.js').then(m=>m.openArena()).catch(e=>console.warn('arena',e));
+  if(id==='ranked') import('./ranked_ui.js').then(m=>m.openRanked()).catch(e=>console.warn('ranqueada',e));
   if(id==='club') import('./club_ui.js').then(m=>m.openClub()).catch(e=>console.warn('clube',e)); }
 
 function addXP(amount){

@@ -15,11 +15,11 @@ export async function openArena(tab) {
   const me = await call('me'); if (!me) { root.innerHTML = '<div class="ax"><div class="ax-top"><button class="ax-back" data-ax="back">VOLTAR</button></div><div class="ax-note" style="grid-column:1/3"><b>Arena indisponível</b><br>Sem conexão com o servidor. Seus troféus continuam salvos.<br><br><button class="ax-btn" data-a="retry">TENTAR DE NOVO</button></div></div>'; return; }
   st.me = me; st.key = me.region; build(); show(st.tab);
 }
-const tabsOf = m => [['rank', '🏆', 'RANKING'], ['ranked', '⚔️', 'RANQUEADA'], ['mis', '🎯', 'MISSÕES', m.missionsReady], ['road', '🛣️', 'ESTRADA', m.road.filter(r => r.reached && !r.claimed).length], ['mas', '🎖️', 'MAESTRIA'], ['hist', '📜', 'HISTÓRICO'], ['prize', '🎁', 'PRÊMIOS', m.mail.length]];
+const tabsOf = m => [['rank', '🏆', 'RANKING'], ['mis', '🎯', 'MISSÕES', m.missionsReady], ['road', '🛣️', 'ESTRADA', m.roadS.filter(r => r.reached && !r.claimed).length + m.roadE.filter(r => r.reached && !r.claimed).length], ['mas', '🎖️', 'MAESTRIA'], ['hist', '📜', 'HISTÓRICO'], ['prize', '🎁', 'PRÊMIOS', m.mail.length]];
 function build() { ui = shell(root, { title: 'ARENA', sub: '', tabs: tabsOf(st.me), active: st.tab }); drawTop(); }
 function drawTop() { const m = st.me; ui.sub(`TEMPORADA ${m.season.n} · termina em ${left(m.season.end - Date.now())} · reset: ${m.trophies} → ${m.season.resetTo} 🏆`); ui.tabs(tabsOf(m), st.tab); }
 async function refreshMe() { const m = await call('me'); if (m) { st.me = m; drawTop(); drawSide(); } }
-function show(tab) { st.tab = tab; drawTop(); ui.scroll(); drawSide(); const f = { rank: tRank, ranked: tRanked, mis: tMis, road: tRoad, mas: tMas, hist: tHist, prize: tPrize }[tab]; f(); }
+function show(tab) { st.tab = tab; drawTop(); ui.scroll(); drawSide(); const f = { rank: tRank, mis: tMis, road: tRoad, mas: tMas, hist: tHist, prize: tPrize }[tab]; f(); }
 
 /* ---------- lateral: cartão do jogador ---------- */
 function drawSide() {
@@ -31,7 +31,7 @@ function drawSide() {
   const ev = (m.events || []).map(e => `<div class="ax-card" style="border-color:#ffd34d;margin:0"><h4 style="color:#ffd34d">⏰ ${esc(e.n)}</h4><p>${esc(e.d)} · termina em ${left(e.ends - Date.now())}</p></div>`).join('') || (m.nextGolden ? `<div class="ax-card" style="margin:0"><h4>⏰ Hora Dourada</h4><p>+20% de troféus no Top 3 · começa em ${left(m.nextGolden - Date.now())}</p></div>` : '');
   side.innerHTML = `<div class="ax-panel" style="--tc:${css(t.color)}"><div class="ax-hero">${badge(t, 'hb')}<div><div class="ax-tier" style="color:${css(t.color)}">${esc(t.label)}</div><div class="ax-tr">🏆 ${m.trophies} <em>· recorde ${m.peakSeason}</em></div></div></div>
     <div class="ax-bar" style="--tc:${css(t.color)}"><i style="width:${Math.round(t.progress * 100)}%"></i></div><div class="ax-nx">${nx ? `faltam ${nx - m.trophies} 🏆 para o próximo rank` : t.id === 'soberano' ? 'Você está no topo da sua região!' : 'Rank máximo. Fique no Top 100 da região para virar Cyber Soberano'}</div>
-    <div class="ax-chips" style="margin-top:7px">${chips.join('')}</div></div>${ev}`;
+    <div class="ax-chips" style="margin-top:7px">${chips.join('')}</div></div>${ev}<button class="ax-btn y" data-a="gotoranked" style="width:100%;padding:9px">⚔️ IR PARA A RANQUEADA</button>`;
 }
 
 /* ---------- RANKING ---------- */
@@ -69,22 +69,6 @@ async function openPlayer(id) {
   sh.addEventListener('click', e => { const r = e.target.closest('[data-a=report]'); if (r) import('./moderation_ui.js').then(m => m.reportDialog(net, { id: r.dataset.id, name: r.dataset.n })); const c = e.target.closest('[data-a=viewclub]'); if (c) { sh.remove(); window.__clubOpen = c.dataset.tag; window.openScreen('club'); } });
 }
 
-/* ---------- RANQUEADA ---------- */
-async function tRanked() {
-  const body = ui.body(); body.innerHTML = '<div class="ax-note">Carregando…</div>'; const r = await call('ranked'); if (!r) return; st.rk = r;
-  const seg = `<div class="ax-seg">${[['me', '⚔️ MEU RANK'], ['global', '🌍 TOP 1000'], ['region', '📍 TOP REGIÃO']].map(([k, l]) => `<button data-a="rscope" data-s="${k}" class="${st.rscope === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  if (st.rscope !== 'me') { body.innerHTML = seg + '<div id="axList"><div class="ax-note">Carregando…</div></div>'; const b = await call('board', { scope: 'ranked', key: st.rscope === 'region' ? st.me.region : '', off: 0, lim: 50 }); if (b) { st.board = b; st.entries = b.entries; st.off = b.entries.length; drawBoard($('#axList'), b, b.entries, 'rmore'); } return; }
-  const t = r.tier;
-  const hero = `<div class="ax-panel" style="--tc:${css(t.color)};margin-bottom:8px"><div class="ax-hero" style="grid-template-columns:70px 1fr">${badge(t, 'rb')}<div><div class="ax-tier" style="color:${css(t.color)};font-size:26px">${esc(t.label)}</div><div class="ax-tr" style="font-size:15px">${r.rp} RP <em>· recorde ${r.peak}</em></div><div class="ax-bar" style="--tc:${css(t.color)}"><i style="width:${Math.round(t.progress * 100)}%"></i></div><div class="ax-nx">${t.next ? `faltam ${t.next - r.rp} RP para o próximo rank` : 'Rank máximo!'} · reset da temporada: ${r.season.resetTo} RP</div></div></div>
-    <div class="ax-chips" style="margin-top:7px"><span class="ax-chip">🌍 ${r.pos.global ? '#' + r.pos.global : '—'}</span><span class="ax-chip">📍 ${st.me.region} ${r.pos.region ? '#' + r.pos.region : '—'}</span><span class="ax-chip">${r.matches} partidas</span><span class="ax-chip">${r.wins} vitórias</span><span class="ax-chip">${r.top3} Top 3</span>${r.streak >= 2 ? `<span class="ax-chip">🔥 ${r.streak}</span>` : ''}</div></div>`;
-  const play = r.unlocked ? `<div class="ax-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-color:#ffd34d"><div><h4>Partida Ranqueada</h4><p>Só valem Pontos Ranqueados (RP). Fila separada, adversários do seu nível. Temporada ${r.season.n}.</p></div><button class="ax-btn y" data-a="playranked" style="padding:11px 18px;font-size:16px">JOGAR</button></div>`
-    : `<div class="ax-card" style="border-color:#ff6b81"><h4>🔒 Ranqueada bloqueada</h4><p>Alcance <b>${r.need} 🏆</b> na Batalha para desbloquear (você tem ${st.me.trophies}). Jogue a Batalha normal para treinar.</p></div>`;
-  const rules = `<div class="ax-card"><h4>Como funciona</h4><p>• Ganha RP pela colocação e abates; perde RP do 9º lugar para baixo.<br>• Quanto mais alto o rank, menos RP você ganha e mais perde.<br>• <b>Escudo de Troféus</b> e boosts <b>não</b> valem na Ranqueada (competição justa).<br>• Fim da temporada: reset parcial e prêmios exclusivos pelo maior rank.</p></div>`;
-  const ladder = `<div class="ax-h"><b>RANKS E PRÊMIOS DA TEMPORADA</b></div><div class="ax-track">${r.ladder.map(l => `<div class="ax-step ${r.tier.index === l.index ? 'ok' : r.peakIndex >= l.index ? 'done' : ''}" style="border-color:${css(l.color)}"><div class="n" style="color:${css(l.color)}">${esc(l.name)}</div><small>${l.min} RP</small><div class="ax-rw">${l.rewards.map(rw).join('')}</div></div>`).join('')}</div>`;
-  const hist = r.recent.length ? `<div class="ax-h"><b>ÚLTIMAS RANQUEADAS</b></div>${r.recent.map(x => `<div class="ax-hi"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl}</b><br><small>${x.k} abates · ${ago(x.t)} atrás</small></span><span></span><span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d} RP<small>${x.rp} RP</small></span></div>`).join('')}` : '';
-  body.innerHTML = seg + hero + play + rules + ladder + hist;
-}
-
 /* ---------- MISSÕES ---------- */
 async function tMis() {
   ui.body().innerHTML = '<div class="ax-note">Carregando…</div>'; const m = await call('missions'); if (!m) return; st.mis = m;
@@ -93,10 +77,14 @@ async function tMis() {
   ui.body().innerHTML = `<div class="ax-cols">${col('DIÁRIAS', 'renovam em ' + left(m.resets.daily - Date.now()), m.daily, 'd')}${col('SEMANAIS', 'renovam em ' + left(m.resets.weekly - Date.now()), m.weekly, 'w')}${col('LENDÁRIOS', 'temporada · ' + left(m.resets.season - Date.now()), m.season, 's')}</div><div class="ax-note">Desafios lendários dão itens exclusivos da temporada ⏳ que nunca mais voltam.</div>`;
 }
 
-/* ---------- ESTRADA ---------- */
+/* ---------- ESTRADA (duas trilhas separadas) ---------- */
 function tRoad() {
-  const m = st.me;
-  ui.body().innerHTML = `<div class="ax-card"><h4>Estrada de Troféus</h4><p>Marcos do seu <b>recorde de troféus</b> (🏆 ${m.peakAll}). Cada marco rende prêmios uma única vez e não se perde no reset da temporada.</p></div><div class="ax-track">${m.road.map(r => `<div class="ax-step ${r.claimed ? 'done' : r.reached ? 'ok' : ''}"><div class="n">🏆 ${r.at}</div><div class="ax-rw">${r.rewards.map(rw).join('')}</div>${r.claimed ? '<button class="ax-btn" disabled>✓</button>' : r.reached ? `<button class="ax-btn g" data-a="claimR" data-at="${r.at}">PEGAR</button>` : `<small style="opacity:.7">faltam ${r.at - m.peakAll}</small>`}</div>`).join('')}</div>`;
+  const m = st.me, nS = m.roadS.filter(r => r.reached && !r.claimed).length, nE = m.roadE.filter(r => r.reached && !r.claimed).length;
+  const step = (r, kind, peak) => `<div class="ax-step ${r.claimed ? 'done' : r.reached ? 'ok' : ''}"><div class="n">🏆 ${r.at}</div><div class="ax-rw">${r.rewards.map(rw).join('')}</div>${r.claimed ? '<button class="ax-btn" disabled>✓ COLETADO</button>' : r.reached ? `<button class="ax-btn g" data-a="claimR" data-kind="${kind}" data-at="${r.at}">COLETAR</button>` : `<small style="opacity:.7">🔒 faltam ${r.at - peak} 🏆</small>`}</div>`;
+  ui.body().innerHTML = `<div class="ax-h"><b>ESTRADA DA TEMPORADA</b>${nS ? `<button class="ax-btn g" data-a="claimRAll" data-kind="roadSAll">COLETAR TUDO (${nS})</button>` : `<small>reinicia em ${left(m.season.end - Date.now())}</small>`}</div>
+    <p style="font-size:11px;opacity:.8;margin:0 0 6px">Itens úteis pelo seu <b>maior total de troféus nesta temporada</b> (🏆 ${m.peakSeason}). A cada nova temporada a Estrada <b>volta</b> e você coleta tudo de novo.</p><div class="ax-track">${m.roadS.map(r => step(r, 'roadS', m.peakSeason)).join('')}</div>
+    <div class="ax-h" style="margin-top:6px"><b>MARCOS ETERNOS</b>${nE ? `<button class="ax-btn g" data-a="claimRAll" data-kind="roadEAll">COLETAR TUDO (${nE})</button>` : '<small>cosméticos · uma vez só</small>'}</div>
+    <p style="font-size:11px;opacity:.8;margin:0 0 6px">Cosméticos para sempre pelo seu <b>recorde de todos os tempos</b> (🏆 ${m.peakAll}). Cada um é entregue uma única vez.</p><div class="ax-track">${m.roadE.map(r => step(r, 'roadE', m.peakAll)).join('')}</div>`;
 }
 
 /* ---------- MAESTRIA ---------- */
@@ -135,15 +123,14 @@ async function onClick(e) {
   if (a === 'scope') { st.scope = b.dataset.s; if (st.scope === 'region') st.key = st.me.region; else if (st.scope === 'char') st.key = st.me.char && CH[st.me.char] ? st.me.char : 'nexus'; return tRank(); }
   if (a === 'key') { st.key = b.dataset.k; return tRank(); }
   if (a === 'more') { b.textContent = 'Carregando…'; return loadBoard(true); }
-  if (a === 'rscope') { st.rscope = b.dataset.s; return tRanked(); }
-  if (a === 'rmore') { b.textContent = 'Carregando…'; const bd = await call('board', { scope: 'ranked', key: st.rscope === 'region' ? st.me.region : '', off: st.off, lim: 50 }); if (bd) { st.entries = st.entries.concat(bd.entries); st.off += bd.entries.length; drawBoard($('#axList'), bd, st.entries, 'rmore'); } return; }
   if (a === 'player') return openPlayer(b.dataset.id);
-  if (a === 'playranked') { if (window.startRanked) window.startRanked(); return; }
+  if (a === 'gotoranked') { window.openScreen('ranked'); return; }
   if (a === 'replay') { const m = await import('./replay_ui.js'); return m.openReplay(net, b.dataset.id); }
   if (a === 'account') return import('./moderation_ui.js').then(m => m.accountStatus(net));
   const act = async (path, body, ok, again) => { b.disabled = true; const r = await call(path, body); b.disabled = false; if (r) { if (r.me) { st.me = r.me; drawTop(); drawSide(); } const g = gotText(r.got); toast(ok ? ok + (g ? ': ' + g : '') : g || 'Pronto'); if (r.unlocked && r.unlocked.length) toast('Nível de maestria! ' + r.unlocked.map(u => gotText(u.got)).join(' · ')); again && again(); } return r; };
   if (a === 'claimM') { const id = b.dataset.id, xp = id[0] === 'd' ? 40 : id[0] === 'w' ? 150 : 500; return act('claim', { kind: 'mission', id }, `Missão resgatada · +${xp} XP do Passe`, tMis).then(ok => { if (ok && window.cyberAddPassXP) window.cyberAddPassXP(xp); }); }
-  if (a === 'claimR') return act('claim', { kind: 'road', id: +b.dataset.at }, 'Marco resgatado', tRoad);
+  if (a === 'claimR') return act('claim', { kind: b.dataset.kind, id: +b.dataset.at }, 'Marco coletado', tRoad);
+  if (a === 'claimRAll') return act('claim', { kind: b.dataset.kind }, 'Tudo coletado', tRoad);
   if (a === 'claimMail') return act('claim', { kind: 'mail', id: b.dataset.id }, 'Recompensas recebidas', tPrize);
   if (a === 'reroll') return act('use', { id: 'reroll', slot: +b.dataset.i }, 'Missão trocada', tMis);
   if (a === 'token') return act('use', { id: 'mastery_token', char: b.dataset.c }, '+250 de maestria', tMas);

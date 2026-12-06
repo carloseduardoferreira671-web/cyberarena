@@ -1842,6 +1842,34 @@ $('bExit').onclick = () => { const live = MODE === 'battle' && G.phase === 'live
 $('bExNo').onclick = () => $('ovExit').classList.add('hidden');
 $('bExYes').onclick = async () => { $('ovExit').classList.add('hidden'); if (MODE === 'battle' && (G.phase === 'live' || G.phase === 'dead' || G.phase === 'spectate') && G.started) { if (me.alive) { G.placement = aliveCount(); me.alive = false; net.send('death', { victim: myId, killer: '', name: me.name }); } await showResults(); } else exitToLobby(); };
 $('bLobby').onclick = exitToLobby;
+/* ===== RANQUEADA: experiência própria (abertura, selo no HUD, aviso de bloqueio) ===== */
+function rankedAbort(msg, why) {
+  console.warn('[ranqueada] voltando ao lobby:', msg, why && (why.message || why), 'online=' + net.online);
+  try { if (embedded) parent.postMessage({ type: 'cyberarena:toast', text: msg }, '*'); } catch (_) { }
+  try { setP(1, msg); } catch (_) { } setTimeout(exitToLobby, 1700);
+}
+let RK_INFO = null;
+function rankedStyle() {
+  if (document.getElementById('rkStyle')) return; const s = document.createElement('style'); s.id = 'rkStyle';
+  s.textContent = `body.ranked::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:6;box-shadow:inset 0 0 80px rgba(255,201,40,.28),inset 0 0 0 2px rgba(255,201,40,.35)}
+  #rkHud{position:fixed;top:calc(40px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:30;padding:4px 14px;border-radius:99px;background:linear-gradient(90deg,#3b2606,#1b1030);border:1px solid #ffd34d;color:#ffe36a;font:800 12px Outfit,system-ui,sans-serif;letter-spacing:.05em;box-shadow:0 0 14px rgba(255,201,40,.35);pointer-events:none;white-space:nowrap}
+  #rkIntro{position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:radial-gradient(70% 70% at 50% 40%,rgba(80,52,6,.92),rgba(6,6,16,.97));color:#fff;font-family:Outfit,system-ui,sans-serif;text-align:center;animation:rkIn .5s ease-out;transition:opacity .6s}
+  #rkIntro.out{opacity:0;pointer-events:none}#rkIntro h1{margin:0;font:900 46px BigShoulders,Outfit,sans-serif;letter-spacing:.12em;color:#ffe36a;text-shadow:0 0 24px rgba(255,201,40,.7)}
+  #rkIntro svg{width:84px;height:96px;filter:drop-shadow(0 0 16px var(--tc));animation:rkPulse 1.8s ease-in-out infinite}#rkIntro b{font:900 26px BigShoulders,Outfit,sans-serif;letter-spacing:.06em}#rkIntro small{opacity:.8;font-size:12px}
+  @keyframes rkIn{from{opacity:0;transform:scale(1.06)}to{opacity:1;transform:scale(1)}}@keyframes rkPulse{50%{transform:scale(1.07)}}`; document.head.appendChild(s);
+}
+async function rankedIntro() {
+  rankedStyle(); document.body.classList.add('ranked');
+  const hud = document.createElement('div'); hud.id = 'rkHud'; hud.textContent = '⚔ RANQUEADA'; document.body.appendChild(hud);
+  const ov = document.createElement('div'); ov.id = 'rkIntro'; ov.innerHTML = '<h1>RANQUEADA</h1><small>Carregando seu rank…</small>'; document.body.appendChild(ov);
+  try {
+    const r = await net.rk('ranked'); RK_INFO = r; if (r) {
+      const c = String(r.tier.color || '#ffd34d').replace(/[^#\w(),.% -]/g, ''); hud.textContent = `⚔ RANQUEADA · ${r.tier.label} · ${r.rp} RP`;
+      ov.innerHTML = `<h1>RANQUEADA</h1><svg viewBox="0 0 64 72" style="--tc:${c}"><path d="M32 2 60 18v36L32 70 4 54V18Z" fill="${c}" stroke="#fff" stroke-width="3"/></svg><b style="color:${c}">${r.tier.label.replace(/[<>&]/g, '')}</b><span style="font-weight:800">${r.rp} RP</span><small>Temporada ${r.season.n} · só valem Pontos Ranqueados · boosts e escudo não funcionam</small>`;
+    }
+  } catch (_) { }
+  setTimeout(() => { ov.classList.add('out'); setTimeout(() => ov.remove(), 700); }, 3400);
+}
 function exitToLobby() { net.leave(); if (embedded) parent.postMessage({ type: 'cyberarena:exit-world' }, '*'); else location.href = '../index.html'; }
 $('bSpec').onclick = () => { $('ovDeath').classList.add('hidden'); G.phase = 'spectate'; nextSpec(); banner('ASSISTINDO · toque no mapa para sair', 2000); };
 $('bDeathOut').onclick = () => showResults(); $('bWinOut').onclick = () => showResults();
@@ -2131,6 +2159,9 @@ function rankExtras(res) {
   if (!res || NOPROG || res.offline) return; const note = $('rNote'); if (!note) return;
   let box = document.getElementById('rkExtra'); if (!box) { box = document.createElement('div'); box.id = 'rkExtra'; box.className = 'rk-extra'; note.parentNode.insertBefore(box, note); }
   box.textContent = ''; const add = (cls, txt) => { const e = document.createElement('div'); e.className = cls; e.textContent = txt; box.appendChild(e); return e; };
+  if (res.ranked) {
+    const rk = res.ranked, w = document.createElement('div'); w.style.cssText = 'width:min(320px,80vw);text-align:center'; const t = document.createElement('div'); t.style.cssText = 'font:800 12px Outfit,sans-serif;color:#ffe36a'; t.textContent = `⚔ ${rk.tier} · ${rk.rp} RP`; const bar = document.createElement('div'); bar.style.cssText = 'height:8px;border-radius:99px;background:rgba(255,255,255,.15);overflow:hidden;margin-top:3px'; const f = document.createElement('i'); f.style.cssText = 'display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#f0a500,#ffe36a);transition:width 1s'; bar.appendChild(f); w.appendChild(t); w.appendChild(bar); box.appendChild(w); setTimeout(() => f.style.width = Math.round((rk.progress == null ? 0 : rk.progress) * 100) + '%', 150);
+  }
   if (res.tierUp) add('up', res.tierUp.down ? 'Rank caiu: ' + res.tierUp.to : 'SUBIU DE RANK! ' + res.tierUp.to);
   const b = res.bonus || {}, tags = []; if (b.streak) tags.push('🔥 Sequência +' + b.streak); if (b.tpBoost) tags.push('🏆 Boost +' + b.tpBoost); if (b.shield) tags.push('🛡️ Escudo salvou ' + b.shield + ' 🏆'); if (b.xpBoost) tags.push('⚡ XP +' + b.xpBoost);
   if (res.mastery) tags.push('🎖️ Maestria +' + res.mastery.gained + ' (Nv ' + res.mastery.level + ')');
@@ -2139,7 +2170,7 @@ function rankExtras(res) {
   try {   // denunciar jogadores reais da partida
     const others = ((net.last && net.last.players) || []).filter(q => q.id !== net.id.playerId);
     if (others.length && !document.getElementById('rkRep')) { const bt = document.createElement('button'); bt.id = 'rkRep'; bt.textContent = '🚩 Denunciar jogador'; bt.style.cssText = 'margin-top:4px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:10px;padding:6px 12px;font-weight:800;font-size:12px';
-      bt.onclick = async () => { const m = await import('../../moderation_ui.js'); const pick = others.length === 1 ? others[0] : others[Math.max(0, (parseInt(prompt('Quem denunciar?\\n' + others.map((q, i) => (i + 1) + ' - ' + q.name).join('\\n'), '1'), 10) || 1) - 1)] || others[0]; m.reportDialog(net, { id: pick.id, name: pick.name }); }; box.appendChild(bt); }
+      bt.onclick = async () => { const m = await import('../../moderation_ui.js'); const pick = others.length === 1 ? others[0] : others[Math.max(0, (parseInt(prompt('Quem denunciar?\n' + others.map((q, i) => (i + 1) + ' - ' + q.name).join('\n'), '1'), 10) || 1) - 1)] || others[0]; m.reportDialog(net, { id: pick.id, name: pick.name }); }; box.appendChild(bt); }
   } catch (e) { }
   if (tags.length) { const t = add('tg', ''); tags.forEach(x => { const i = document.createElement('i'); i.textContent = x; t.appendChild(i); }); }
 }
@@ -2178,9 +2209,10 @@ async function showResults() {
   const placement = G.placement || aliveCount(); $('rTitle').textContent = placement === 1 ? 'VITÓRIA!' : 'Colocação #' + placement; $('rPl').textContent = '#' + placement; $('rK').textContent = me.kills; $('ovRes').classList.remove('hidden'); $('rNote').textContent = 'Calculando recompensas…';
   const res = await net.finish({ placement, kills: me.kills }); G.result = res;
   $('rPl').textContent = '#' + res.placement; $('rK').textContent = res.kills; $('rT').textContent = (res.trophiesDelta >= 0 ? '+' : '') + res.trophiesDelta + ' 🏆'; $('rT').style.color = res.trophiesDelta >= 0 ? '#7cff9a' : '#ff8a8a'; $('rX').textContent = '+' + res.xpGain;
-  const p = res.profile || {}; $('rL').textContent = p.level || 1; $('rR').textContent = p.rank ? p.rank.name + ' ' + ['', 'I', 'II', 'III'][p.rank.tier || 1] : '—'; setTimeout(() => $('rXb').style.width = (p.levelNext ? p.levelXp / p.levelNext * 100 : 0) + '%', 100);
+  if (res.ranked) { $('rT').textContent = (res.ranked.rpDelta >= 0 ? '+' : '') + res.ranked.rpDelta + ' RP'; $('rT').style.color = res.ranked.rpDelta >= 0 ? '#ffd34d' : '#ff8a8a'; }
+  const p = res.profile || {}; $('rL').textContent = p.level || 1; $('rR').textContent = res.ranked ? res.ranked.tier : p.rank ? p.rank.name + ' ' + ['', 'I', 'II', 'III'][p.rank.tier || 1] : '—'; setTimeout(() => $('rXb').style.width = (p.levelNext ? p.levelXp / p.levelNext * 100 : 0) + '%', 100);
   if (NOPROG) { $('rT').textContent = '—'; $('rT').style.color = '#9bb4dc'; $('rX').textContent = '—'; }
-  $('rNote').textContent = NOPROG ? 'Modo offline: sem troféus, XP ou recompensas. Nada é salvo na conta.' : res.offline ? 'Modo offline: progresso não é salvo.' : `Total: ${p.trophies} troféus · ${p.wins} vitórias`;
+  $('rNote').textContent = NOPROG ? 'Modo offline: sem troféus, XP ou recompensas. Nada é salvo na conta.' : res.offline ? 'Modo offline: progresso não é salvo.' : res.ranked ? `Ranqueada: ${res.ranked.rp} RP · ${res.ranked.tier}` : `Total: ${p.trophies} troféus · ${p.wins} vitórias`;
   try { rankExtras(res); } catch (e) { console.warn('rankExtras', e); }
   try { adResultBonus(res, roomId); } catch (e) { console.warn('adResultBonus', e); }
   if (embedded && !NOPROG) parent.postMessage({ type: 'cyberarena:match-result', result: Object.assign({}, res, { char: me.char, matchId: G.seed || Date.now(), lvl: ME_BUFF.lvl }) }, '*');
@@ -2600,7 +2632,12 @@ async function start() {
   let room;
   const QM = MODE === 'open' ? 'open' : MODE === 'space' ? 'space' : MODE === 'train' ? 'train' : MODE === 'soccer' ? 'soccer_' + VENUE : 'battle';   // futebol: sala própria de cada estádio, aberta como o mundo aberto
   try { room = await net.queue({ mode: QM, code: CODE, party: PARTY, ranked: RANKED && QM === 'battle' }); }
-  catch (e) { net.online = false; room = await net.queue({ mode: QM }); }
+  catch (e) {
+    if (RANKED && QM === 'battle') return rankedAbort(e && e.status ? e.message : 'A Ranqueada precisa de conexão com o servidor.', e);   // ranqueada NUNCA vira offline: volta ao lobby com o motivo
+    net.online = false; room = await net.queue({ mode: QM });
+  }
+  if (RANKED && QM === 'battle' && (room.offline || !room.ranked)) { const dbg = 'offline=' + room.offline + ' ranked=' + room.ranked + ' ' + JSON.stringify(room).slice(0, 200); try { await net.leave(); } catch (_) { } return rankedAbort('A Ranqueada precisa de conexão com o servidor. Nada foi perdido.', dbg); }
+  if (RANKED && QM === 'battle') rankedIntro();
   // servidor antigo que não conhece o treino online devolve uma sala de partida: sai dela e treina offline
   if ((MODE === 'train' || MODE === 'soccer') && !net.offline && room.mode !== QM) { try { await net.leave(); } catch (_) { } net.online = false; room = await net.queue({ mode: QM }); }   // servidor antigo (não conhece este modo): joga offline
   G.room = room; G.seed = room.seed || 1; G.startAt = room.startAt;

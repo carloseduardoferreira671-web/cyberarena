@@ -8,12 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createSocial } from './social.mjs';
 import { createRanking, RANKED_UNLOCK } from './ranking.mjs';
 import { createModeration } from './moderation.mjs';
 import { createClubs } from './clubs.mjs';
 import { createReplays, REPLAY_TTL } from './replays.mjs';
+import { createStore } from './store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -46,47 +48,37 @@ const rooms = new Map();     // id -> sala (memória)
 let eventSeq = 0, dirty = false;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
-const PFILE = path.join(DATA_DIR, 'players.json');
-try { for (const p of JSON.parse(fs.readFileSync(PFILE, 'utf8'))) players.set(p.id, p); console.log('perfis carregados:', players.size); } catch { /* primeira execução */ }
-/* Persistência externa opcional (Redis Upstash via REST, grátis): sobrevive a reinícios/deploys em hospedagens sem disco (ex.: Render grátis).
-   Variáveis: UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN (ou KV_REST_API_URL + KV_REST_API_TOKEN). Sem elas, só o arquivo local é usado. */
+/* PERSISTÊNCIA (store.mjs): Redis com UM REGISTRO por jogador + arquivo atômico + snapshots por hora. Variáveis: UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN
+   (ou KV_REST_API_URL + KV_REST_API_TOKEN). Sem elas só o arquivo local é usado (no Render grátis ele é apagado a cada deploy: use o Redis ou um Disco Persistente). */
 const RURL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/$/, ''), RTOK = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-const RKEY = process.env.REDIS_KEY || 'cyberarena:players';
-const remoteOn = !!(RURL && RTOK);
-async function redisCmd(cmd, ms = 5000) {
-  const r = await fetch(RURL, { method: 'POST', headers: { authorization: 'Bearer ' + RTOK, 'content-type': 'application/json' }, body: JSON.stringify(cmd), signal: AbortSignal.timeout(ms) });
-  if (!r.ok) throw new Error('redis HTTP ' + r.status);
-  const j = await r.json(); if (j.error) throw new Error('redis: ' + j.error);
-  return j.result;
+const RKEY = process.env.REDIS_KEY || 'cyberarena:players', PREFIX = RKEY.replace(/:players$/, '') || 'cyberarena';
+const store = createStore({ dir: DATA_DIR, url: RURL, token: RTOK, prefix: PREFIX });
+const remoteOn = store.on, redisCmd = store.rcmd;
+const pcol = store.collection('players', { fileName: 'players.json', legacyKey: RKEY,
+  fileParse: t => new Map(JSON.parse(t).map(p => [p.id, JSON.stringify(p)])), fileBuild: m => '[' + [...m.values()].join(',') + ']',
+  prefer: (l, r) => ((JSON.parse(l).matches || 0) > (JSON.parse(r).matches || 0)) ? l : r });   // na dúvida, vale quem tem mais partidas
+pcol.applyRemote = remote => { for (const [id, json] of remote) { const l = players.get(id), r = JSON.parse(json); if (!l || (r.matches || 0) >= (l.matches || 0)) players.set(id, r); } dirty = true; };
+for (const [id, json] of await pcol.load()) players.set(id, JSON.parse(json));
+console.log(`perfis carregados: ${players.size} · origem: ${pcol.loadedFrom} · Redis: ${remoteOn ? 'ligado' : 'desligado'}`);
+dirty = true;   // após o boot, envia ao Redis tudo o que ele ainda não tem (migração de arquivo/formato antigo)
+if (!remoteOn && (process.env.RENDER || process.env.RENDER_EXTERNAL_URL)) console.error('ATENÇÃO: sem Redis no Render, os dados somem a cada deploy/reinício. Defina UPSTASH_REDIS_REST_URL e UPSTASH_REDIS_REST_TOKEN.');
+let flushing = false;
+async function savePlayers(force = false) {
+  if (flushing || (!dirty && !force)) return; flushing = true; dirty = false;
+  try { const m = new Map(); for (const p of players.values()) m.set(p.id, JSON.stringify(p)); if (!(await pcol.flush(m, { force }))) dirty = true; }   // dirty fica ligado até arquivo e Redis estarem em dia
+  catch (e) { dirty = true; console.error('salvar perfis', e); } finally { flushing = false; }
 }
-let remoteReady = false, remoteBusy = false, remoteDirty = false;
-function mergeRemote(raw) {   // remoto vale, exceto jogadores que só existem aqui ou têm mais partidas aqui
-  for (const p of JSON.parse(raw)) { const l = players.get(p.id); if (!l || (p.matches || 0) >= (l.matches || 0)) players.set(p.id, p); }
-}
-async function loadRemote() {
-  try {
-    const raw = await redisCmd(['GET', RKEY], 8000);
-    if (raw) { mergeRemote(raw); console.log('perfis carregados do Redis:', players.size); }
-    else console.log('Redis ligado (ainda vazio); perfis locais:', players.size);
-    remoteReady = true; remoteDirty = true;   // só grava depois de ler com sucesso: nunca apaga o que está no Redis
-  } catch (e) { console.error('AVISO: não consegui ler o Redis (tento de novo em 10 s; nada será gravado lá antes disso):', e.message); }
-}
-async function saveRemote(force = false) {
-  if (!remoteOn || !remoteReady || (remoteBusy && !force)) return;
-  remoteBusy = true;
-  try { remoteDirty = false; await redisCmd(['SET', RKEY, JSON.stringify([...players.values()])], 8000); }
-  catch (e) { console.error('AVISO: falha ao salvar no Redis (tento de novo):', e.message); remoteDirty = true; }
-  finally { remoteBusy = false; }
-}
-if (remoteOn) await loadRemote();
-function savePlayers() {
-  if (remoteOn && !remoteReady) { loadRemote(); }
-  if (dirty) { dirty = false; remoteDirty = remoteOn; try { fs.writeFileSync(PFILE + '.tmp', JSON.stringify([...players.values()])); fs.renameSync(PFILE + '.tmp', PFILE); } catch (e) { console.error('salvar perfis', e); dirty = true; } }
-  if (remoteDirty) saveRemote();
-}
-setInterval(savePlayers, remoteOn ? 10000 : 20000).unref();
+setInterval(() => { savePlayers().catch(() => { }); store.tick().catch(() => { }); }, 4000).unref();
 let leaving = false;
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { if (leaving) return; leaving = true; dirty = true; savePlayers(); try { await mod.save(); await clubs.save(); await replays.saveIdx(); } catch {} if (remoteOn) await saveRemote(true); process.exit(0); });
+async function shutdown(code = 0) {
+  if (leaving) return; leaving = true; store.forceAll(true);
+  try { for (const r of rooms.values()) if (r.mode === 'battle' && !r.replayDone) replays.finalize(r); } catch { }
+  try { for (let i = 0; i < 20 && flushing; i++) await new Promise(r => setTimeout(r, 250)); await savePlayers(true); await mod.save(); await clubs.save(); await replays.saveIdx(); } catch (e) { console.error('erro ao salvar no desligamento', e); }
+  process.exit(code);
+}
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdown(0));
+process.on('uncaughtException', e => { console.error('ERRO NÃO TRATADO:', e); shutdown(1); });
+process.on('unhandledRejection', e => console.error('promessa rejeitada:', e));
 
 /* Anti-sono: hospedagens grátis (Render) dormem sem tráfego. O servidor chama o próprio endereço público a cada 10 min.
    Usa KEEPALIVE_URL, ou RENDER_EXTERNAL_URL (Render cria sozinho), ou RAILWAY_PUBLIC_DOMAIN. */
@@ -97,16 +89,44 @@ if (SELF_URL) {
 }
 
 /* ---------------- identidade ---------------- */
+/* ===== BACKUP ASSINADO: o servidor entrega ao aparelho uma cópia COMPLETA do perfil assinada com HMAC. Se o servidor perder o perfil,
+   o aparelho devolve a cópia e ela é restaurada na hora, sem limites artificiais e sem esconder o jogador do ranking. Forjar exige o segredo. */
+let BK_SECRET = process.env.BACKUP_SECRET || '';
+async function loadBackupSecret() {
+  const f = path.join(DATA_DIR, 'backup.secret');
+  if (!BK_SECRET && remoteOn) { try { let v = await redisCmd(['GET', PREFIX + ':secret']); if (!v) { await redisCmd(['SET', PREFIX + ':secret', crypto.randomBytes(24).toString('hex'), 'NX']); v = await redisCmd(['GET', PREFIX + ':secret']); } if (v) BK_SECRET = String(v); } catch (e) { console.error('segredo de backup: Redis indisponível', e.message); } }
+  if (!BK_SECRET) { try { BK_SECRET = fs.readFileSync(f, 'utf8').trim(); } catch { } }
+  if (!BK_SECRET) BK_SECRET = crypto.randomBytes(24).toString('hex');
+  try { fs.writeFileSync(f, BK_SECRET); } catch { }
+}
+await loadBackupSecret();
+const BK_FIELDS = ['name', 'skin', 'char', 'trophies', 'xp', 'wins', 'kills', 'matches', 'best_placement', 'region', 'ct', 'peak_all', 'peak_s', 'season', 'streak', 'best_streak', 'rk', 'mas', 'cos', 'eq', 'items', 'road', 'roadS', 'mail', 'slog', 'club', 'clubInfo'];
+const bkSig = (id, d) => crypto.createHmac('sha256', BK_SECRET).update(id + '.' + d).digest('base64url').slice(0, 32);
+function makeBackup(p) { const o = {}; for (const k of BK_FIELDS) if (p[k] !== undefined) o[k] = p[k]; const d = JSON.stringify(o); return { v: 2, d, sig: bkSig(p.id, d), at: nowMs() }; }
+function verifyBackup(id, bk) { try { if (!bk || bk.v !== 2 || typeof bk.d !== 'string' || bk.d.length > 200000 || typeof bk.sig !== 'string') return null; const ok = crypto.timingSafeEqual(Buffer.from(bkSig(id, bk.d)), Buffer.from(bk.sig.padEnd(32, '_').slice(0, 32))); return ok ? JSON.parse(bk.d) : null; } catch { return null; } }
+const ALLOW_LEGACY = process.env.ALLOW_LEGACY_BACKUPS !== '0';   // backups antigos (sem assinatura): aceitos com verificação de plausibilidade; ponha 0 depois da migração
+function applyBackup(p, bk, id) {
+  const signed = verifyBackup(id, bk);
+  if (signed) { for (const k of BK_FIELDS) if (signed[k] !== undefined && k !== 'club' && k !== 'clubInfo') p[k] = signed[k]; if (signed.name) p.name = cleanName(signed.name) || p.name; p.restoredAt = nowMs(); p.restoredFrom = 'assinado'; return 'assinado'; }
+  if (ALLOW_LEGACY && bk && typeof bk === 'object' && !bk.v) {   // formato antigo: só números básicos. Aceita se for plausível; senão limita e esconde do ranking por 5 partidas reais
+    const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0)); const matches = n(bk.matches, 100000);
+    let tr = n(bk.trophies, 6000), wins = Math.min(n(bk.wins, 100000), matches), kills = Math.min(n(bk.kills, 1000000), matches * 16), xp = Math.min(n(bk.xp, 2000000), matches * 450 + 600);
+    const maxTr = 250 + matches * 30, plausible = tr <= maxTr; if (!plausible) tr = maxTr;
+    Object.assign(p, { trophies: tr, xp, wins, kills, matches, best_placement: bk.best >= 1 && bk.best <= 16 ? Math.floor(bk.best) : null });
+    p.restoredAt = nowMs(); p.restoredFrom = plausible ? 'legado' : 'legado-implausivel'; if (!plausible) p.hide_until_m = matches + 5; return p.restoredFrom;
+  }
+  return null;
+}
 function auth(body) {
   const id = body?.playerId, secret = body?.secret;
   if (!isId(id) || typeof secret !== 'string' || secret.length < 16 || secret.length > 128) throw new HttpError(400, 'Identidade inválida');
   const name = cleanName(body.name), skin = cleanSkin(body.skin), char = cleanChar(body.char), h = sha(secret);
   let p = players.get(id);
   if (!p) { p = { id, secret_hash: h, name: name || 'Cyber' + Math.floor(1000 + Math.random() * 9000), skin: skin || 'cyber', char: char || 'nexus', trophies: 0, xp: 0, wins: 0, kills: 0, matches: 0, best_placement: null, last_chat_at: 0 };
-    const b = body.backup;   // perfil perdido no servidor (reinício sem disco): restaura da cópia do aparelho, com limites
-    if (b && typeof b === 'object') { const n = (v, mx) => Math.max(0, Math.min(mx, Math.floor(+v) || 0)); p.trophies = n(b.trophies, 6000); p.xp = n(b.xp, 2000000); p.wins = n(b.wins, 100000); p.kills = n(b.kills, 1000000); p.matches = n(b.matches, 100000); p.best_placement = b.best >= 1 && b.best <= 16 ? Math.floor(b.best) : null; p.restored = p.trophies > 0; p.restored_m = p.matches; }
+    p.fresh_until = nowMs() + 10 * 60000; if (body.backup) applyBackup(p, body.backup, id);   // perfil perdido no servidor: restaura da cópia do aparelho (assinada = completa)
     players.set(id, p); dirty = true; }
   else if (p.secret_hash !== h) throw new HttpError(403, 'Identidade não confere');
+  else if (body.backup && p.fresh_until > nowMs() && !p.matches && !p.restoredAt && applyBackup(p, body.backup, id)) { dirty = true; }   // perfil recém-criado por outra rota: ainda dá para restaurar
   else { if (name && name !== p.name && !(p.mod && p.mod.badNames && p.mod.badNames.includes(name))) { p.name = name; dirty = true; } if (skin && skin !== p.skin) { p.skin = skin; dirty = true; } if (char && char !== p.char) { p.char = char; dirty = true; } }
   return p;
 }
@@ -121,19 +141,15 @@ const social = createSocial({ players, rooms, live, rankOf, levelOf, markDirty: 
 let replaysRef = null;
 const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf, replayAlive: id => !!(replaysRef && replaysRef.has(id)) });
 /* moderação: casos/auditoria/apelos ficam em moddata.json (e no Redis, se ligado). Painel: /admin com ADMIN_TOKEN (24+ caracteres) no ambiente. */
-const MFILE = path.join(DATA_DIR, 'moddata.json'), MKEY = (process.env.REDIS_KEY || 'cyberarena:players') + ':mod';
 const mod = createModeration({ players, markDirty: () => { dirty = true; }, sid: p => String(p.id).slice(0, 8), adminToken: process.env.ADMIN_TOKEN || '',
-  persist: {
-    async read() { if (remoteOn) { try { const r = await redisCmd(['GET', MKEY], 8000); if (r) return r; } catch (e) { console.error('moderação: Redis indisponível, usando arquivo:', e.message); } } try { return fs.readFileSync(MFILE, 'utf8'); } catch { return null; } },
-    async write(str) { try { fs.writeFileSync(MFILE + '.tmp', str); fs.renameSync(MFILE + '.tmp', MFILE); } catch (e) { console.error('moderação: salvar arquivo', e.message); } if (remoteOn) await redisCmd(['SET', MKEY, str], 8000); },
-  } });
+  persist: store.docPersist('mod', { fileName: 'moddata.json', legacyKey: RKEY + ':mod',
+    split: j => { const m = new Map(); m.set('meta', JSON.stringify({ cfg: j.cfg, seq: j.seq, words: j.words })); for (const c of j.cases || []) m.set('c:' + c.id, JSON.stringify(c)); for (const a of j.appeals || []) m.set('p:' + a.id, JSON.stringify(a)); const au = j.audit || []; for (let i = 0; i < au.length; i += 100) m.set('a:' + String(i / 100).padStart(5, '0'), JSON.stringify(au.slice(i, i + 100))); return m; },
+    join: m => { const o = { cases: [], audit: [], appeals: [], seq: 1 }; for (const [k, v] of [...m].sort((a, b) => a[0] < b[0] ? -1 : 1)) { const x = JSON.parse(v); if (k === 'meta') { o.cfg = x.cfg; o.seq = x.seq; if (x.words) o.words = x.words; } else if (k[0] === 'c') o.cases.push(x); else if (k[0] === 'p') o.appeals.push(x); else if (k[0] === 'a') o.audit.push(...x); } return o; } }) });
 await mod.start();
-const CFILE = path.join(DATA_DIR, 'clubs.json'), CKEY = (process.env.REDIS_KEY || 'cyberarena:players') + ':clubs';
 const clubs = createClubs({ players, markDirty: () => { dirty = true; }, ranking, mod, sid: p => String(p.id).slice(0, 8), HttpError, cleanText,
-  persist: {
-    async read() { if (remoteOn) { try { const r = await redisCmd(['GET', CKEY], 8000); if (r) return r; } catch (e) { console.error('clubes: Redis indisponível, usando arquivo:', e.message); } } try { return fs.readFileSync(CFILE, 'utf8'); } catch { return null; } },
-    async write(str) { try { fs.writeFileSync(CFILE + '.tmp', str); fs.renameSync(CFILE + '.tmp', CFILE); } catch (e) { console.error('clubes: salvar arquivo', e.message); } if (remoteOn) await redisCmd(['SET', CKEY, str], 8000); },
-  } });
+  persist: store.docPersist('clubs', { fileName: 'clubs.json', legacyKey: RKEY + ':clubs',
+    split: j => { const m = new Map(); m.set('meta', JSON.stringify({ msgSeq: j.msgSeq })); for (const c of j.clubs || []) m.set('c:' + c.id, JSON.stringify(c)); return m; },
+    join: m => { const o = { clubs: [], msgSeq: 1 }; for (const [k, v] of m) { const x = JSON.parse(v); if (k === 'meta') o.msgSeq = x.msgSeq || 1; else o.clubs.push(x); } return o; } }) });
 await clubs.start();
 const replays = createReplays({ dir: path.join(DATA_DIR, 'replays'), redis: { on: () => remoteOn, cmd: redisCmd } }); replaysRef = replays; await replays.load();
 const nameOfPid = pid => (players.get(pid) || {}).name || '';
@@ -224,7 +240,9 @@ function sync(p, body) {
       pushEvent(r, p.id, 'chat', { text, name: p.name });
     } else if (type === 'hit') {
       if (!running && r.mode !== 'space' && r.mode !== 'train') continue;   // no teste de poderes e no treino online os jogadores podem se acertar
-      pushEvent(r, p.id, 'hit', { target: String(d.target ?? '').slice(0, 64), dmg: num(d.dmg, 0, 20000), kind: String(d.kind ?? '').slice(0, 12), x: num(d.x, -500, 500), y: num(d.y, -50, 100), z: num(d.z, -500, 500), by: String(d.by ?? p.id).slice(0, 64) });
+      const hv = { target: String(d.target ?? '').slice(0, 64), dmg: num(d.dmg, 0, 20000), kind: String(d.kind ?? '').slice(0, 12), x: num(d.x, -500, 500), y: num(d.y, -50, 100), z: num(d.z, -500, 500), by: String(d.by ?? p.id).slice(0, 64) };
+      replays.hit(r, t, hv, hv.by, nameOfPid);   // golpe entra no replay
+      pushEvent(r, p.id, 'hit', hv);
     } else if (type === 'death') {
       if (!isBattle || r.ended_at) continue;
       const victim = String(d.victim ?? '').slice(0, 64), killer = String(d.killer ?? '').slice(0, 64);
@@ -241,7 +259,7 @@ function sync(p, body) {
       const s = JSON.stringify(d); if (s.length < 400) pushEvent(r, p.id, 'fx', d);
     }
   }
-  if (isBattle && !r.ended_at && t >= r.start_at && (t > r.start_at + BATTLE_MS + 15000 || MAX_PLAYERS - r.deaths <= 1)) r.ended_at = t;
+  if (isBattle && !r.ended_at && t >= r.start_at && (t > r.start_at + BATTLE_MS + 15000 || MAX_PLAYERS - r.deaths <= 1)) { replays.sample(r, t, nameOfPid, true); r.ended_at = t; }   // quadro final forçado no instante em que a partida termina
   const since = Math.max(0, Math.floor(Number(body.since) || 0));
   const events = r.events.filter(e => e.id > since && t - e.t < 20000).slice(0, 200);
   const status = r.mode !== 'battle' ? 'open' : r.ended_at ? 'ended' : t < r.start_at ? 'waiting' : 'running';
@@ -308,15 +326,31 @@ const send = (res, status, data) => { /*gz-api*/ const b = JSON.stringify(data),
 async function adminApi(req, res, route) {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const actor = mod.adminAuth(req.headers['x-admin-token'], ip);
-  let body = {}; if (req.method === 'POST') { let text = ''; for await (const c of req) { text += c; if (text.length > 20000) throw new HttpError(413, 'Requisição grande demais'); } try { body = JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'JSON inválido'); } }
+  let body = {}; if (req.method === 'POST') { let text = ''; for await (const c of req) { text += c; if (text.length > (route === 'restore' ? 80e6 : 20000)) throw new HttpError(413, 'Requisição grande demais'); } try { body = JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'JSON inválido'); } }
   const q = Object.fromEntries(new URL(req.url, 'http://x').searchParams);
-  return send(res, 200, mod.adminHandle(route, body, q, actor));
+  if (route === 'persist') return send(res, 200, { ...store.status(), rank: ranking.diagnostics() });
+  if (route === 'backup') {   // baixa TUDO (jogadores, clubes, moderação) num arquivo — guarde fora do servidor
+    const bundle = { v: 1, at: nowMs(), players: [...players.values()], clubs: clubs.snapshot(), mod: mod.snapshot() }; mod.adminHandle('audit', {}, {}, actor);
+    res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': `attachment; filename="cyberarena-backup-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json"`, 'cache-control': 'no-store', ...CORS }); return res.end(JSON.stringify(bundle));
+  }
+  if (route === 'restore') {
+    const b = body.bundle; if (body.confirm !== 'RESTAURAR' || !b || !Array.isArray(b.players)) throw new HttpError(400, 'Envie { confirm: "RESTAURAR", bundle } com um backup válido');
+    if (!b.players.every(p => p && typeof p.id === 'string')) throw new HttpError(400, 'Backup inválido (jogadores)');
+    const pre = { v: 1, at: nowMs(), players: [...players.values()], clubs: clubs.snapshot(), mod: mod.snapshot() };   // cópia de segurança do estado atual antes de restaurar
+    try { fs.writeFileSync(path.join(DATA_DIR, 'backups', `pre-restore-${nowMs()}.json`), JSON.stringify(pre)); } catch (e) { throw new HttpError(500, 'Não consegui salvar a cópia de segurança; restauração cancelada'); }
+    players.clear(); for (const p of b.players) players.set(p.id, p);
+    if (b.clubs) clubs.restore(b.clubs); else clubs.restore({ clubs: [] }); if (b.mod) mod.restore(b.mod);
+    dirty = true; store.forceAll(true); await savePlayers(true); await mod.save(); await clubs.save(); store.forceAll(false);
+    mod.adminHandle('config', {}, {}, actor); return send(res, 200, { ok: true, players: players.size });
+  }
+  const out = mod.adminHandle(route, body, q, actor); if (route === 'overview') { out.persist = store.status(); out.rank = ranking.diagnostics(); }
+  return send(res, 200, out);
 }
 async function api(req, res, route) {
   if (route === 'translate' && req.method === 'GET') return await translateRoute(req, res);
   try {
     if (route.startsWith('admin/')) return await adminApi(req, res, route.slice(6));
-    if (route === 'health') return send(res, 200, { ok: true, gameApi: true, social: true, rooms: rooms.size, players: players.size, ...social.stats() });
+    if (route === 'health') { const ps = store.status(); return send(res, 200, { ok: true, gameApi: true, social: true, rooms: rooms.size, players: players.size, persist: { mode: ps.mode, durable: ps.durable, degraded: ps.degraded, warnings: ps.warnings.length }, ...social.stats() }); }
     if (route === 'leaderboard' && req.method === 'GET') {
       const u = new URL(req.url, 'http://x'), b = ranking.getBoard({ id: '', trophies: 0, ct: {} }, { scope: u.searchParams.get('scope') || 'global', key: u.searchParams.get('key') || '', off: +u.searchParams.get('off') || 0, lim: +u.searchParams.get('lim') || 50 });
       return send(res, 200, { players: b.entries, total: b.total, size: b.size, season: b.season });
@@ -350,7 +384,7 @@ async function api(req, res, route) {
     if (route.startsWith('club/')) return send(res, 200, clubs.handle(route, p, body));
     if (route.startsWith('rank/')) return send(res, 200, ranking.handle(route, p, body));
     switch (route) {
-      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p), mod: mod.summary(p), club: clubs.summary(p), season: ranking.seasonInfo() });
+      case 'profile': return send(res, 200, { ...profileOut(p), region: p.region, tierInfo: ranking.tierOf(p.trophies), streak: p.streak, missionsReady: ranking.readyCount(p), arenaReady: ranking.arenaReady(p), rankedReady: ranking.rtReady(p), mod: mod.summary(p), club: clubs.summary(p), season: ranking.seasonInfo(), bk: makeBackup(p) });
       case 'mm/queue': return send(res, 200, queue(p, body));
       case 'room/sync': return send(res, 200, sync(p, body));
       case 'room/leave': { const r = isId(body.roomId) ? rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return send(res, 200, { ok: true }); }

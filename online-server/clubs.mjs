@@ -22,8 +22,11 @@ export function createClubs({ players, markDirty, persist, ranking, mod, sid, Ht
 
   async function load() { try { const raw = await persist.read(); if (raw) { const j = JSON.parse(raw); S.clubs = new Map((j.clubs || []).map(c => [c.id, c])); S.msgSeq = j.msgSeq || 1; } } catch (e) { console.error('clubes: não consegui carregar', e.message); }
     for (const p of players.values()) if (p.club && !S.clubs.has(p.club)) { p.club = null; p.clubInfo = null; }   // clube apagado
-    for (const c of S.clubs.values()) for (const pid of Object.keys(c.members)) { const p = players.get(pid); if (!p) delete c.members[pid]; else if (p.club !== c.id) { p.club = c.id; p.clubInfo = { tag: c.tag, name: c.name }; } } }
-  async function save() { if (!dirty) return; dirty = false; try { await persist.write(JSON.stringify({ clubs: [...S.clubs.values()], msgSeq: S.msgSeq })); } catch (e) { dirty = true; console.error('clubes: falha ao salvar', e.message); } }
+    for (const c of S.clubs.values()) for (const pid of Object.keys(c.members)) { const p = players.get(pid); if (!p) continue; if (p.club !== c.id) { p.club = c.id; p.clubInfo = { tag: c.tag, name: c.name }; } } }
+  const snapshot = () => ({ clubs: [...S.clubs.values()], msgSeq: S.msgSeq });
+  function reconcile() { for (const p of players.values()) if (p.club && !S.clubs.has(p.club)) { p.club = null; p.clubInfo = null; } for (const c of S.clubs.values()) for (const pid of Object.keys(c.members)) { const p = players.get(pid); if (!p) continue; if (p.club !== c.id) { p.club = c.id; p.clubInfo = { tag: c.tag, name: c.name }; } } }
+  function restore(j) { S.clubs = new Map((j.clubs || []).map(c => [c.id, c])); S.msgSeq = j.msgSeq || 1; reconcile(); cache.clear(); touch(); }
+  async function save() { if (!dirty) return; dirty = false; try { await persist.write(JSON.stringify(snapshot())); } catch (e) { dirty = true; console.error('clubes: falha ao salvar', e.message); } }
   async function start() { await load(); setInterval(save, 20000).unref?.(); }
 
   const byTag = t => { t = String(t || '').toUpperCase().replace(/^#/, ''); for (const c of S.clubs.values()) if (c.tag === t) return c; return null; };
@@ -163,5 +166,5 @@ export function createClubs({ players, markDirty, persist, ranking, mod, sid, Ht
     }
     throw bad('Rota não encontrada', 404);
   }
-  return { start, load, save, handle, onMatch, summary, state: S, ROLE_NAME };
+  return { start, load, save, snapshot, restore, handle, onMatch, summary, state: S, ROLE_NAME };
 }

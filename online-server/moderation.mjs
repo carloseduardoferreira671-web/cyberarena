@@ -84,7 +84,9 @@ export function createModeration({ players, markDirty, sid, persist, now = () =>
 
   /* ---------- persistência do estado de moderação (casos, apelos, auditoria, config) ---------- */
   async function load() { try { const raw = await persist.read(); if (raw) { const j = JSON.parse(raw); S.cases = new Map((j.cases || []).map(c => [c.id, c])); S.audit = j.audit || []; S.appeals = j.appeals || []; S.cfg = { ...DEFAULT_CFG, ...(j.cfg || {}) }; S.seq = j.seq || 1; if (j.words) words = { ...WORDS, ...j.words }; } } catch (e) { console.error('moderação: não consegui carregar', e.message); } }
-  async function save() { if (!dirtyM) return; dirtyM = false; try { await persist.write(JSON.stringify({ cases: [...S.cases.values()], audit: S.audit.slice(-5000), appeals: S.appeals, cfg: S.cfg, seq: S.seq })); } catch (e) { dirtyM = true; console.error('moderação: falha ao salvar', e.message); } }
+  const snapshot = () => ({ cases: [...S.cases.values()], audit: S.audit.slice(-5000), appeals: S.appeals, cfg: S.cfg, seq: S.seq });
+  function restore(j) { S.cases = new Map((j.cases || []).map(c => [c.id, c])); S.audit = j.audit || []; S.appeals = j.appeals || []; S.cfg = { ...DEFAULT_CFG, ...(j.cfg || {}) }; S.seq = j.seq || 1; touchM(); }
+  async function save() { if (!dirtyM) return; dirtyM = false; try { await persist.write(JSON.stringify(snapshot())); } catch (e) { dirtyM = true; console.error('moderação: falha ao salvar', e.message); } }
   const audit = (actor, action, data = {}) => { S.audit.push({ t: now(), actor, action, ...data }); if (S.audit.length > 6000) S.audit.splice(0, 1000); touchM(); };
   const notice = (p, kind, text) => { const m = M(p); m.notices.push({ id: randomBytes(4).toString('hex'), t: now(), kind, text }); if (m.notices.length > 20) m.notices.shift(); markDirty(); };
 
@@ -304,5 +306,5 @@ export function createModeration({ players, markDirty, sid, persist, now = () =>
     throw new Bad('Rota não encontrada', 404);
   }
   const publicHandle = (route, p, body) => { switch (route) { case 'mod/report': return report(p, body || {}); case 'mod/status': return status(p); case 'mod/ack': return ack(p, body || {}); case 'mod/appeal': return appeal(p, body || {}); } throw new Bad('Rota não encontrada', 404); };
-  return { start, load, save, tick, report, gate, touch, summary, isMuted, rankFrozen, logChat, publicHandle, adminAuth, adminHandle, adminOn, Bad, state: S, find, DET, nameProblem, analyze, decide, M, CATS };
+  return { start, load, save, snapshot, restore, tick, report, gate, touch, summary, isMuted, rankFrozen, logChat, publicHandle, adminAuth, adminHandle, adminOn, Bad, state: S, find, DET, nameProblem, analyze, decide, M, CATS };
 }

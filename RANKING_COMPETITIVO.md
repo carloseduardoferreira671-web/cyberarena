@@ -95,3 +95,35 @@ O **Cyber Pass** (grátis + premium) já existia. Agora segue a temporada do ser
 
 ## Render / dados
 Arquivos criados em `DATA_DIR`: `moddata.json`, `clubs.json`, `replays/`. Com Redis ligado, clubes, moderação e replays são espelhados lá (sobrevivem a reinício). Sem Redis, o disco gratuito do Render é apagado a cada deploy.
+
+
+---
+# v159 · Persistência sem perda, Ranqueada própria, Estrada repetível, Replay fiel
+
+## Por que "só aparecia eu" no ranking (e o que mudou)
+1. **Dados não eram guardados de verdade:** todos os jogadores iam numa única chave do Redis (limite ~1 MB por requisição no plano grátis), então o salvamento falhava quando o jogo crescia e todo reinício do Render apagava perfis.
+2. **Quem voltava pelo backup do aparelho ficava escondido do ranking por 10 partidas** (regra anti-fraude minha, severa demais).
+3. O backup do aparelho só guardava troféus/XP/vitórias (perdia Ranqueada, maestria, itens, cosméticos, região).
+
+**Correções**
+- `online-server/store.mjs`: Redis com **um registro por jogador/clube/caso** (só o que mudou é enviado, em pedaços < 700 KB), arquivo local com gravação atômica + `.bak`, snapshots por hora em `DATA_DIR/backups` (48 h), migração automática do formato antigo (a chave antiga fica como `...:backup-migrado`), retomada segura se o Redis cair (modo degradado, sem apagar nada, e funde quando volta) e salvamento forçado no desligamento (SIGTERM/erro fatal).
+- **Backup assinado (HMAC)**: o servidor entrega ao aparelho uma cópia COMPLETA do perfil; se o servidor perder o perfil, ela é restaurada na hora e o jogador aparece no ranking imediatamente. Adulterar a cópia é recusado. Backups antigos (sem assinatura) continuam aceitos; só os implausíveis (ex.: 6000 🏆 com 1 partida) são limitados e escondidos por 5 partidas. `ALLOW_LEGACY_BACKUPS=0` desliga os antigos depois da migração.
+- Painel `/admin` → aba **Dados**: status do Redis, quantas contas existem, **quantas aparecem no ranking e por que alguém não aparece**, baixar backup completo e restaurar (com cópia de segurança automática antes).
+
+## Variáveis no Render (obrigatório para não perder nada)
+`UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` (ou `KV_REST_API_URL`/`KV_REST_API_TOKEN`). Opcionais: `BACKUP_SECRET` (assinatura; se não existir é criado e guardado no próprio Redis), `STORE_REDIS_GAP_MS` (intervalo mínimo entre envios, padrão 12000), `ALLOW_LEGACY_BACKUPS`.
+Consumo no Upstash: ~1 comando a cada 12 s com atividade (cabe no plano grátis).
+
+## Ranqueada: tela própria e fila que não vira offline
+- Tela **RANQUEADA** (botão no trilho do lobby): emblema grande, Caminho de Ranks com prêmios coletáveis, Top 1000 global/região, partidas com replay e regras.
+- Antes, abaixo de 300 🏆 o servidor recusava a fila e o jogo caía em Batalha offline sem avisar. Agora o lobby bloqueia com a mensagem e, se o servidor recusar, o jogo volta ao lobby (a Ranqueada **nunca** vira offline).
+- Dentro do jogo: abertura com seu rank, selo "⚔ RANQUEADA · rank · RP" no HUD, borda dourada e resultado em RP com barra de progresso.
+- Corrigido bug de rede: resposta ilegível/cancelada era tratada como sucesso com `{}`.
+
+## Estrada e patamares repetíveis
+- **Estrada da Temporada** (itens): volta a cada temporada; "COLETAR TUDO".
+- **Marcos Eternos** (cosméticos): uma vez na vida da conta.
+- **Patamares da Ranqueada**: itens coletáveis assim que o rank é alcançado, toda temporada; cosméticos exclusivos chegam no fim da temporada.
+
+## Replay v2 (fiel à partida)
+Gravação de 2 amostras/s de posição, direção, vida, estado e abates de todos; cada golpe (quem, em quem, dano, tipo, local); cada morte; resultado oficial da sala. Quantização de 0,5 unidade (erro máx. ≈ 0,35) e diferença entre quadros + gzip (poucos KB). Marca **PARCIAL** se a partida foi interrompida. Testado: posições idênticas às enviadas, mortes, colocações e resultado iguais aos entregues aos jogadores.

@@ -1,8 +1,8 @@
 /* CyberArena · lobby v3: botões menores e mais espaço para o personagem; ARENA, CLUBE e PASSE nos trilhos.
    Unidade --u = 1px em 844×390 (paisagem). Carregado depois do ui2.css. */
-html body #lobby .l2-rail{top:calc(var(--u)*58)!important;gap:calc(var(--u)*5)!important;left:calc(var(--u)*10)!important}
+html body #lobby .l2-rail{top:calc(var(--u)*54)!important;gap:calc(var(--u)*4)!important;left:calc(var(--u)*10)!important}
 html body #lobby .l2-rail-r{left:auto!important;right:calc(var(--u)*10)!important}
-html body #lobby .l2-rail button{width:calc(var(--u)*44)!important;height:calc(var(--u)*44)!important;border-radius:calc(var(--u)*9)!important;gap:calc(var(--u)*1)!important}
+html body #lobby .l2-rail button{width:calc(var(--u)*42)!important;height:calc(var(--u)*42)!important;border-radius:calc(var(--u)*9)!important;gap:calc(var(--u)*1)!important}
 html body #lobby .l2-rail button .ic{width:calc(var(--u)*18)!important;height:calc(var(--u)*18)!important}
 html body #lobby .l2-rail button small{font-size:calc(var(--u)*7)!important;letter-spacing:.06em!important}
 html body #lobby .l2-rail button b:empty{display:none!important}
@@ -24,6 +24,6 @@ html body #lobby .l2-play .ic{font-size:calc(var(--u)*19)!important}
 html body #lobby .l2-acct{left:calc(var(--u)*62)!important;bottom:calc(var(--u)*10)!important;width:calc(var(--u)*300)!important;height:calc(var(--u)*42)!important}
 html body #lobby .l2-chars{width:calc(var(--u)*150)!important}
 /* telas Arena/Clube: ocupam a tela inteira sem o preenchimento padrão das telas simples */
-#ranking .screen-safe,#club .screen-safe{padding:0!important;overflow:hidden!important;inset:0!important}
-#arenaRoot,#clubRoot{position:absolute;inset:0}
+#ranking .screen-safe,#club .screen-safe,#ranked .screen-safe{padding:0!important;overflow:hidden!important;inset:0!important}
+#arenaRoot,#clubRoot,#rankedRoot{position:absolute;inset:0}
 @media (max-height:340px){html body #lobby .l2-rail button{height:calc(var(--u)*40)!important}}

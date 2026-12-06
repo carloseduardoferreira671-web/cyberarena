@@ -113,6 +113,7 @@ window.startGame = () => {
   if (hooks.beforePlay && hooks.beforePlay() === false) return;
   if (S.mode === 'ranked') {   // ranqueada = Batalha com fila separada, só RP; solo (sem grupo/sala por código)
     if (window.cyberOfflineMode) { toast('A Ranqueada precisa de internet.'); return; }
+    const have = (S.profile && S.profile.trophies) || 0; if (have < 300) { toast(`🔒 Ranqueada bloqueada: faltam ${300 - have} troféus na Batalha (precisa de 300).`); return; }
     if (S.party) { toast('A Ranqueada é solo: saia do grupo para jogar.'); return; }
     if (S.code) { toast('Salas por código não valem na Ranqueada. Toque no ✕ da sala.'); return; }
     openWorld('battle', '&ranked=1', ''); return;
@@ -124,6 +125,7 @@ window.startTraining = m => openWorld(m === 'solo' ? 'train' : 'battle', m === '
 addEventListener('message', e => {
   if (!e.data) return;
   if (e.data.type === 'cyberarena:exit-world') { pauseHeroes(false); setTimeout(refreshProfile, 400); }
+  if (e.data.type === 'cyberarena:toast' && e.data.text) setTimeout(() => toast(String(e.data.text).slice(0, 160)), 500);
   if (e.data.type === 'cyberarena:match-result' && !(e.data.result && e.data.result.noprog) && !window.cyberOfflineMode) { const r = e.data.result; if (r && r.profile) { S.profile = r.profile; renderProfile(); } toast(`Partida: #${r.placement} · ${r.kills} abates · ${r.trophiesDelta >= 0 ? '+' : ''}${r.trophiesDelta} 🏆 · +${r.xpGain} XP`); }
 });
 
@@ -173,7 +175,9 @@ function renderProfile() {
   const p = S.profile; if (!p) return; const r = p.rank || rankOf(p.trophies), tier = ['', 'I', 'II', 'III'][r.tier] || '';
   if ($('mcRank')) $('mcRank').textContent = `🏆 ${p.trophies} · ${r.name} ${tier} · Nv ${p.level}`;
   if ($('mcRankBtn')) $('mcRankBtn').dataset.n = p.missionsReady > 0 ? String(p.missionsReady) : '';
-  if ($('arenaBadge')) $('arenaBadge').textContent = p.missionsReady > 0 ? String(p.missionsReady) : '';
+  if ($('arenaBadge')) $('arenaBadge').textContent = p.arenaReady > 0 ? String(p.arenaReady) : '';
+  if ($('rankedBadge')) $('rankedBadge').textContent = p.rankedReady > 0 ? String(p.rankedReady) : '';
+  if ($('clubBadge')) $('clubBadge').textContent = p.club && p.club.pending > 0 ? String(p.club.pending) : '';
   const set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcT', p.trophies); set('lcR', r.name + ' ' + tier); set('lcL', p.level); set('lcW', p.wins); set('lcK', p.kills); set('lcM', p.matches);
   if ($('lcXp')) $('lcXp').style.width = (p.levelXp / p.levelNext * 100) + '%'; set('lcXpT', `${p.levelXp} / ${p.levelNext} XP para o nível ${p.level + 1}` + (p.offline ? ' · offline' : ''));

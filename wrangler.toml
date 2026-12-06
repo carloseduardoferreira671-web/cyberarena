@@ -2,6 +2,7 @@ name = "cyberarena-server"
 main = "online-server/worker.mjs"
 compatibility_date = "2026-06-01"
 compatibility_flags = ["nodejs_compat"]
+keep_vars = true   # mantém as variáveis/segredos do painel (Redis) a cada deploy pelo GitHub
 
 [[durable_objects.bindings]]
 name = "GAME_HUB"

@@ -53,8 +53,9 @@ export class CyberArenaHub extends DurableObject {
     this.remoteReady = false; this.remoteBusy = false; this.remoteDirty = false;
     this.lastClean = 0; this.lastSave = 0; this.lastModTick = 0;
     this.TR_CACHE = new Map();
-    this.RURL = (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL || '').replace(/\/$/, '');
-    this.RTOK = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN || '';
+    const clean = v => String(v || '').trim().replace(/^["']+|["']+$/g, '').trim();   // tira espaços, quebras de linha e aspas coladas por engano
+    this.RURL = clean(env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL).replace(/\/+$/, '');
+    this.RTOK = clean(env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN);
     this.RKEY = env.REDIS_KEY || 'cyberarena:players';
     this.remoteOn = !!(this.RURL && this.RTOK);
     this.initPromise = this.init();
@@ -341,7 +342,7 @@ export class CyberArenaHub extends DurableObject {
 
     try {
       if (route === 'status' && request.method === 'GET') {   // diagnóstico: abra /api/status no navegador
-        return this.json(200, { ok: true, redis: { configurado: this.remoteOn, conectado: this.remoteReady, ultimoErro: this.lastError || null, ultimoSalvamento: this.lastSaveOk ? new Date(this.lastSaveOk).toISOString() : null, ultimaLeitura: this.lastLoadOk ? new Date(this.lastLoadOk).toISOString() : null }, jogadores: this.players.size, salas: this.rooms.size });
+        return this.json(200, { ok: true, redis: { configurado: this.remoteOn, endereco: (() => { try { return new URL(this.RURL).host; } catch { return 'INVÁLIDO: ' + String(this.RURL).slice(0, 4) + '…'; } })(), tokenTamanho: this.RTOK.length, conectado: this.remoteReady, ultimoErro: this.lastError || null, ultimoSalvamento: this.lastSaveOk ? new Date(this.lastSaveOk).toISOString() : null, ultimaLeitura: this.lastLoadOk ? new Date(this.lastLoadOk).toISOString() : null }, jogadores: this.players.size, salas: this.rooms.size });
       }
       if (route === 'translate' && request.method === 'GET') {
         const sl = url.searchParams.get('sl') || 'auto', tl = url.searchParams.get('tl') || '', q = (url.searchParams.get('q') || '').slice(0, 3500);

@@ -7,7 +7,7 @@ import { createClubs } from './clubs.mjs';
 import { createReplays, REPLAY_TTL } from './replays.mjs';
 import adminHtml from './admin.html';
 
-const MAX_PLAYERS = 16, BATTLE_MS = 6 * 60 * 1000;
+const MAX_PLAYERS = 16, BATTLE_MS = 8 * 60 * 1000;
 const TROPHY_TABLE = [0, 32, 24, 18, 13, 8, 8, 4, 4, 0, 0, -4, -4, -7, -7, -10, -10];
 const CORS = {
   'access-control-allow-origin': '*',
@@ -353,6 +353,30 @@ export class CyberArenaHub extends DurableObject {
         const j = await r.json(), text = j[0].map(s => s[0]).join('');
         if (this.TR_CACHE.size > 30000) this.TR_CACHE.delete(this.TR_CACHE.keys().next().value); this.TR_CACHE.set(key, text);
         return this.json(200, { text });
+      }
+      if (route.startsWith('cloud/') && request.method === 'POST') {   // Cyber Account na nuvem: guarda o progresso no Redis para restaurar em qualquer aparelho / depois de limpar os dados
+        if (!this.remoteOn) throw new HttpError(503, 'Redis desligado');
+        const body = await request.json().catch(() => ({})), sub = route.slice(6);
+        const id = String(body.id || '').toUpperCase().trim(), ph = String(body.ph || '');
+        if (!/^CA-[A-Z0-9]{6}$/.test(id)) throw new HttpError(400, 'id inválido');
+        if (!/^[a-f0-9]{64}$/.test(ph)) throw new HttpError(400, 'senha inválida');
+        const sha = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('');
+        const key = this.RKEY + ':acct:' + id, raw = await this.redisCmd(['GET', key]); let acc = raw ? JSON.parse(raw) : null;
+        const dataStr = JSON.stringify(body.data || {}); if (dataStr.length > 700000) throw new HttpError(413, 'dados grandes demais');
+        if (sub === 'register') {
+          if (acc) throw new HttpError(409, 'exists');
+          const salt = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+          acc = { id, name: String(body.name || '').slice(0, 24), salt, h: await sha(salt + ph), data: body.data || {}, created: Date.now(), updated: Date.now() };
+          await this.redisCmd(['SET', key, JSON.stringify(acc)]); return this.json(200, { ok: true });
+        }
+        if (!acc) throw new HttpError(404, 'not_found');
+        this.cloudFail = this.cloudFail || new Map(); const f = this.cloudFail.get(id) || { n: 0, t: Date.now() };
+        if (Date.now() - f.t > 600000) { f.n = 0; f.t = Date.now(); }
+        if (f.n >= 8) throw new HttpError(429, 'muitas tentativas, aguarde alguns minutos');
+        if (await sha(acc.salt + ph) !== acc.h) { f.n++; this.cloudFail.set(id, f); throw new HttpError(401, 'wrong_password'); }
+        if (sub === 'login') return this.json(200, { ok: true, name: acc.name, data: acc.data, updated: acc.updated });
+        if (sub === 'save') { acc.data = body.data || {}; acc.updated = Date.now(); await this.redisCmd(['SET', key, JSON.stringify(acc)]); return this.json(200, { ok: true, updated: acc.updated }); }
+        throw new HttpError(404, 'rota');
       }
       if (route.startsWith('admin/')) {
         const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim();

@@ -209,6 +209,7 @@ function mates(a, b) {
 const enemiesOf = a => [...actors.values()].filter(b => b !== a && b.alive && !b.drop && !mates(a, b));
 
 /* ===================================================== estado da partida ===================================================== */
+const BATTLE_LEN = 480000;   // duração da Batalha de 16 (8 min)
 const G = { phase: 'loading', room: null, startAt: 0, endAt: 0, seed: 1, deadSet: new Set(), placement: 0, killer: null, specIdx: 0, spec: null, kits: [], orbs: [], zone: null, zoneDmgT: 0, started: false, ended: false, result: null, shake: 0, humansAtStart: [], adapt: 0, lastZonePhase: -1 };
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const now = () => net.serverNow();
@@ -1747,7 +1748,7 @@ class Brain {
   }
   decide(S) {
     const a = this.a, zone = G.zone && G.phase === 'live' ? G.zone.at(battleSec()) : null;
-    const vis = enemiesOf(a).filter(b => { const d = Math.hypot(b.x - a.x, b.z - a.z); return d < 34 && (d < 7 || !envOf(a).rayBlocked(a.x, a.y + 1.8, a.z, b.x, b.y + 1.6, b.z)); });
+    const vis = enemiesOf(a).filter(b => { const d = Math.hypot(b.x - a.x, b.z - a.z); return d < 46 && (d < 7 || !envOf(a).rayBlocked(a.x, a.y + 1.8, a.z, b.x, b.y + 1.6, b.z)); });
     // não amontoar: no máximo 2 bots no mesmo humano
     const focus = new Map(); for (const b of actors.values()) if (b.brain && b !== a && b.brain.target) focus.set(b.brain.target.id, (focus.get(b.brain.target.id) || 0) + 1);
     let best = null, bs = 1e9; for (const b of vis) { const d = Math.hypot(b.x - a.x, b.z - a.z); let s = d + (hpPct(b) / 100) * 8 * S; if (b === this.hurtBy) s -= 8; if (b.kind !== 'bot' && (focus.get(b.id) || 0) >= 2 && b !== this.target) s += 25; if (b.kind !== 'bot' && hpPct(b) < 30 && G.adapt < 0) s += 10; if (s < bs) { bs = s; best = b; } }
@@ -1759,6 +1760,10 @@ class Brain {
       this.melee = (d < 5 && (S > .5 || a.charges < 1)) || (hpPct(best) < 30 && d < 8) || a.charges < 1 && d < 10; this.pref = 8 + (1 - S) * 6 + (hpPct(a) < 50 ? 4 : 0); return; }
     this.target = null;
     if (a.energy < 100 && Math.random() < .5) { const o = nearestItem(G.orbs, a, 30); if (o) { this.mode = 'loot'; this.goal = [o.x, o.z]; return; } }
+    if (!zone && MODE === 'battle' && (!this.goal || this.mode !== 'hunt' || Math.random() < .08)) {   // sem zona: caça o oponente mais próximo (bots lutam entre si, não só contra o jogador)
+      const prey = enemiesOf(a).filter(b => b.alive !== false).map(b => [Math.hypot(b.x - a.x, b.z - a.z), b]).sort((p, q) => p[0] - q[0]).slice(0, 4);
+      if (prey.length && Math.random() < .85) { const [, pb] = prey[Math.floor(Math.random() * prey.length)]; const gx = pb.x + (Math.random() - .5) * 8, gz = pb.z + (Math.random() - .5) * 8; if (world.isFree(gx, gz, 1)) { this.mode = 'hunt'; this.goal = [clamp(gx, -WD.HX + 4, WD.HX - 4), clamp(gz, -WD.HZ + 4, WD.HZ - 4)]; return; } }
+    }
     if (!this.goal || Math.random() < .05) { this.mode = 'roam'; const zc = zone || { x: 0, z: 0, r: 230 }; for (let k = 0; k < 10; k++) { const ang = Math.random() * TAU, dd = Math.random() * zc.r * .7, x = zc.x + Math.cos(ang) * dd, z = zc.z + Math.sin(ang) * dd; if (world.isFree(x, z, 1)) { this.goal = [clamp(x, -WD.HX + 4, WD.HX - 4), clamp(z, -WD.HZ + 4, WD.HZ - 4)]; break; } } }
   }
 }
@@ -1960,7 +1965,7 @@ function updateHud(dt) {
   if (MODE === 'battle') {
     $('tAlive').textContent = G.phase === 'waiting' ? (G.room ? G.room.players.length : 1) : aliveCount();
     if (G.phase === 'waiting') { $('tTimeL').textContent = 'INÍCIO'; $('tTime').textContent = fmt((G.startAt - now()) / 1000); }
-    else if (!G.zone) { const left = Math.max(0, (G.startAt + 360000 - now()) / 1000); $('tTimeL').textContent = 'TEMPO'; $('tTime').textContent = fmt(left); $('zoneVig').style.opacity = 0; $('zoneMsg').classList.add('hidden');
+    else if (!G.zone) { const left = Math.max(0, (G.startAt + BATTLE_LEN - now()) / 1000); $('tTimeL').textContent = 'TEMPO'; $('tTime').textContent = fmt(left); $('zoneVig').style.opacity = 0; $('zoneMsg').classList.add('hidden');
       if (left <= 0 && G.started && !G.ended) { G.ended = true; G.placement = me.alive ? aliveCount() : (G.placement || aliveCount()); G.phase = 'over'; showResults(); } }
     else if (G.zone) { const z = G.zone.at(battleSec()); $('tTimeL').textContent = z.shrinking ? 'ZONA FECHANDO' : 'PRÓX. ZONA'; $('tTime').textContent = z.r <= 0.01 ? '0:00' : fmt(z.tNext);
       const out = me.alive && Math.hypot(me.x - z.x, me.z - z.z) > z.r; $('zoneVig').style.opacity = out ? .8 : 0;

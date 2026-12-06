@@ -15,6 +15,7 @@ const API = (() => {
   return inApp || /\.pages\.dev$/.test(location.hostname) ? DEFAULT_API : '/api/';
 })();
 export const API_URL = API;
+try { window.CYBERARENA_API_URL = API; } catch (_) { }
 
 const PLATFORM = location.hostname === 'appassets.androidplatform.net' ? 'apk' : 'web';   // APK e site entram nas MESMAS salas (cross-play)
 const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
@@ -82,7 +83,7 @@ export class Net {
       catch (e) { if (!e.status) this.online = false; else throw e; }
     }
     const now = Date.now();
-    this.room = { roomId: 'local', mode, seed: (Math.random() * 2147483647) | 0, startAt: now + (mode === 'battle' ? 3000 : 0), endAt: mode === 'battle' ? now + 3000 + 360000 : null, serverNow: now, hostId: this.id.playerId, code: null, players: [{ id: this.id.playerId, name: this.id.name, skin: this.id.skin, trophies: localProfile(this.id).trophies }], offline: true };
+    this.room = { roomId: 'local', mode, seed: (Math.random() * 2147483647) | 0, startAt: now + (mode === 'battle' ? 3000 : 0), endAt: mode === 'battle' ? now + 3000 + 480000 : null, serverNow: now, hostId: this.id.playerId, code: null, players: [{ id: this.id.playerId, name: this.id.name, skin: this.id.skin, trophies: localProfile(this.id).trophies }], offline: true };
     this.offset = 0; this.host = true; return this.room;
   }
   isHost() { return !this.room || this.room.offline || this.host; }

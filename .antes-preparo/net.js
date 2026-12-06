@@ -6,14 +6,13 @@ const API = (() => {
   let o = ''; try { o = localStorage.getItem('cyberarena.api') || ''; } catch (_) { }
   if (/^https?:\/\//.test(o)) return o.replace(/\/*$/, '/');
   // dentro de um app (APK/WebView/Capacitor/file://) não existe /api no próprio app: usa o servidor padrão (troque a linha abaixo ou use o campo "Servidor" no jogo)
-  const DEFAULT_API = 'https://cyberarena.carloseduardoferreira671.workers.dev/api/
-';   // TROQUE pela URL do seu servidor (Worker/Render) terminando em /api/
+  const DEFAULT_API = 'https://cyberarena.carloseduardoferreira671.workers.dev/api/';
   const w = window.CYBERARENA_API;
   if (typeof w === 'string' && w.trim()) return w.replace(/\/?$/, '/');
   const m = document.querySelector('meta[name="cyberarena-api"]');
   if (m && m.content) return m.content.trim().replace(/\/?$/, '/');
   const inApp = location.hostname === 'appassets.androidplatform.net' || !/^https?:$/.test(location.protocol) || (location.hostname === 'localhost' && !location.port);
-  return inApp ? DEFAULT_API : (/\.pages\.dev$/.test(location.hostname) ? DEFAULT_API : '/api/');
+  return inApp || /\.pages\.dev$/.test(location.hostname) ? DEFAULT_API : '/api/';
 })();
 export const API_URL = API;
 

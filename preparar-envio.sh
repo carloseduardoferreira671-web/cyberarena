@@ -1,25 +1,18 @@
 #!/usr/bin/env bash
 # Prepara a pasta do projeto para enviar ao GitHub/Cloudflare/Render. Pode rodar quantas vezes quiser.
-#  1) mundo/js/net.js: site no Cloudflare (pages.dev) fala com o servidor do Render
+#  1) mundo/js/net.js: só confere (o servidor é o Worker da Cloudflare)
 #  2) online-server/server.mjs: compressão da API + redirecionamento (SITE_URL)
 #  3) recomprime texturas .webp acima de 24 MB (originais em ~/originais_4k)
 #  4) mundo/packs.json: atualiza tamanhos e códigos
 # Uso (dentro da pasta do projeto):  bash preparar-envio.sh
-RENDER_API='https://cyberarena-jr3i.onrender.com/api/'
 NET=mundo/js/net.js; SRV=online-server/server.mjs; PK=mundo/packs.json
 for f in "$NET" "$SRV" "$PK"; do [ -f "$f" ] || { echo "Não achei $f. Rode dentro da pasta do projeto."; exit 1; }; done
 command -v node >/dev/null || { echo "Falta o node."; exit 1; }
 mkdir -p .antes-preparo; for f in "$NET" "$SRV" "$PK"; do cp -n "$f" ".antes-preparo/$(basename $f)" 2>/dev/null; done
 FALHA=0
 echo "1/4 net.js"
-node - "$NET" "$RENDER_API" <<'JS' || FALHA=1
-const fs=require('fs'),[f,api]=[process.argv[2],process.argv[3]];let s=fs.readFileSync(f,'utf8');
-if(/pages\\?\.dev/.test(s)&&s.includes('onrender.com')){console.log('  ✓ já estava certo');process.exit(0)}
-const a="return inApp ? DEFAULT_API : '/api/';";
-if(!s.includes(a)){console.log("  ✗ não achei o ponto no net.js (me mande a foto: sed -n 9,12p mundo/js/net.js)");process.exit(2)}
-s=s.replace(a,()=>"return inApp ? DEFAULT_API : (/\\.pages\\.dev$/.test(location.hostname) ? '"+api+"' : '/api/');");
-fs.writeFileSync(f,s);console.log('  ✓ ajustado');
-JS
+# (o script NÃO altera mais o net.js: o servidor agora é o Worker da Cloudflare, já definido no próprio arquivo)
+if grep -q "workers.dev/api/" "$NET" && node --check "$NET" 2>/dev/null; then echo "  ✓ net.js ok (Worker da Cloudflare)"; else echo "  ✗ net.js sem o endereço do Worker ou com erro. Veja: sed -n 9,15p $NET"; FALHA=1; fi
 echo "2/4 servidor"
 node - "$SRV" <<'JS' || FALHA=1
 const fs=require('fs'),f=process.argv[2];let s=fs.readFileSync(f,'utf8'),ok=true,ch=false;const say=m=>console.log('  '+m);

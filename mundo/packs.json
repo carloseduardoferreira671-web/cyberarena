@@ -705,8 +705,8 @@
         },
         {
           "path": "assets/map/4k/concreto_rachado/normal.webp",
-          "bytes": 16681102,
-          "sha256": "90e900fa0f055851a128ebc66d7b74751361fe43f2f84fbbe5b90308334f064b"
+          "bytes": 16391778,
+          "sha256": "6260988927881a5c488a68641eb2df91ed542e6e1b7c870af18cba314a5eb5e2"
         },
         {
           "path": "assets/map/4k/folha/color.webp",
@@ -755,8 +755,8 @@
         },
         {
           "path": "assets/map/4k/piso_circular/normal.webp",
-          "bytes": 17149914,
-          "sha256": "cde80884b2f4a0c9f2b34770a31be0abf36fbd8f34d5789d465512de774de575"
+          "bytes": 16966822,
+          "sha256": "f84227bb21071e6bc0b26d9c3773033bc1a314973bbd716523fcb376cc12e8d2"
         },
         {
           "path": "assets/map/4k/piso_losango/color.webp",
@@ -795,11 +795,11 @@
         },
         {
           "path": "assets/map/4k/tronco_corte/normal.webp",
-          "bytes": 22464884,
-          "sha256": "c1122359bca2e22482a02be5c6f8e0d715e9b3df9991547f2290974d4e09bfa6"
+          "bytes": 22290742,
+          "sha256": "aae87cf632920496fa3285a399b0385d77b097ee481978a9700a7ff514242d4e"
         }
       ],
-      "bytes": 261910742
+      "bytes": 261264184
     }
   ]
 }

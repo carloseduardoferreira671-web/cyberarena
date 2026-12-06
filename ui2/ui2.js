@@ -90,7 +90,7 @@
     el.classList.add('u2-down'); const up = () => { el.classList.remove('u2-down'); window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); };
     window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true);
     /* onda de toque */
-    try { const r = el.getBoundingClientRect(); if (r.width > 24 && r.height > 18 && !el.matches('input,select,textarea')) { const s = document.createElement('i'); s.className = 'u2-rip'; const d = Math.max(r.width, r.height) * 1.6; s.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`; if (getComputedStyle(el).position === 'static') el.style.position = 'relative'; el.appendChild(s); setTimeout(() => s.remove(), 520); } } catch (_) { }
+    try { const r = el.getBoundingClientRect(); if (r.width > 24 && r.height > 18 && r.width < 420 && r.height < 300 && !el.matches('input,select,textarea') && el.querySelectorAll(':scope>.u2-rip').length < 2) { const s = document.createElement('i'); s.className = 'u2-rip'; const d = Math.max(r.width, r.height) * 1.6; s.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`; if (getComputedStyle(el).position === 'static') el.style.position = 'relative'; el.appendChild(s); setTimeout(() => s.remove(), 520); } } catch (_) { }
   }, { capture: true, passive: true });
   /* o main.js já escuta o toque e chama classifyUIButton → playUISound/vibrateUI: aqui só trocamos a classificação (os sons já são os novos) */
   window.classifyUIButton = el => (el && el.matches && kindOf(el)) || 'none';

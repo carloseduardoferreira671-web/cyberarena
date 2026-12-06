@@ -2,10 +2,10 @@
    Arena clara em tela cheia, logo grosso com contorno, peças com física (ui2/gatefx.js), texto de toque sem caixa, barra de carregamento grossa,
    janela de aviso no estilo dos jogos de celular. Sobrepõe boot.css/net.css. */
 #startGate.sg2{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;background:#0a1030;overflow:hidden;--ol:#07112e}
-.sg2 .sg2-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 60%;filter:brightness(1.25) saturate(1.25) contrast(1.05);animation:sg3push 14s ease-in-out infinite alternate;transform-origin:50% 70%}
+.sg2 .sg2-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 60%;animation:sg3push 14s ease-in-out infinite alternate;transform-origin:50% 70%;will-change:transform}
 @keyframes sg3push{from{transform:scale(1)}to{transform:scale(1.07)}}
 .sg2 .sg2-vig{display:none}
-.sg2 .sg2-rays{position:absolute;left:50%;top:26%;width:240vmax;height:240vmax;margin:-120vmax 0 0 -120vmax;background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.1) 0 7deg,rgba(255,255,255,0) 7deg 22deg);-webkit-mask-image:radial-gradient(circle,#000 0,rgba(0,0,0,.5) 14%,transparent 34%);mask-image:radial-gradient(circle,#000 0,rgba(0,0,0,.5) 14%,transparent 34%);animation:sg3rot 90s linear infinite;mix-blend-mode:screen;pointer-events:none}
+.sg2 .sg2-rays{position:absolute;left:50%;top:26%;width:130vmax;height:130vmax;margin:-65vmax 0 0 -65vmax;will-change:transform;background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.1) 0 7deg,rgba(255,255,255,0) 7deg 22deg);-webkit-mask-image:radial-gradient(circle,#000 0,rgba(0,0,0,.5) 14%,transparent 34%);mask-image:radial-gradient(circle,#000 0,rgba(0,0,0,.5) 14%,transparent 34%);animation:sg3rot 90s linear infinite;pointer-events:none}
 @keyframes sg3rot{to{transform:rotate(360deg)}}
 .sg2 .sg2-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,10,40,.5) 0,rgba(6,10,40,0) 30%,rgba(6,10,40,0) 62%,rgba(5,8,32,.78) 100%);pointer-events:none}
 .sg2 .sg2-fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}

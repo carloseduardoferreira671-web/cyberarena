@@ -418,7 +418,43 @@ export class CyberArenaHub extends DurableObject {
         const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
         const actor = this.mod.adminAuth(request.headers.get('x-admin-token'), ip);
         const sub = route.slice(6);
-        if (sub === 'persist') return this.json(200, { mode: this.remoteOn ? 'redis (Cloudflare Worker)' : 'só memória', durable: this.remoteOn && !!this.remoteReady, redis: this.remoteOn, redisOk: !!this.remoteReady, degraded: false, lastFlushAt: this.lastSaveOk || 0, lastRedisAt: this.lastSaveOk || 0, redisCommands: 0, records: { jogadores: this.players.size }, warnings: this.remoteOn ? [] : ['Redis não configurado: nada é guardado.'], rank: this.ranking.diagnostics() });
+        if (sub === 'persist') return this.json(200, { mode: this.remoteOn ? 'redis (Cloudflare Worker)' : 'só memória', durable: this.remoteOn && !!this.remoteReady, redis: this.remoteOn, redisOk: !!this.remoteReady, degraded: false, lastFlushAt: this.lastSaveOk || 0, lastRedisAt: this.lastSaveOk || 0, redisCommands: 0, loadedFrom: { jogadores: this.remoteOn ? 'redis' : 'memória' }, records: { jogadores: this.players.size }, warnings: this.remoteOn ? [] : ['Redis não configurado: nada é guardado.'], rank: this.ranking.diagnostics() });
+        if (sub === 'players' || sub === 'player' || sub === 'cyber-reset') {   // SUPORTE: achar jogador, ver perfil/histórico/chat e recuperar Cyber Account
+          const sp = Object.fromEntries(url.searchParams), shaHex = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('');
+          const pub = p => ({ sid: String(p.id).slice(0, 8), id: p.id, nome: p.name, char: p.char, trofeus: p.trophies, xp: p.xp, vitorias: p.wins, abates: p.kills, partidas: p.matches, melhor: p.best_placement, regiao: p.region || '' });
+          const accList = async () => {
+            if (!this.remoteOn) return [];
+            const out = []; let cur = '0';
+            for (let i = 0; i < 30; i++) {
+              const r = await this.redisCmd(['SCAN', cur, 'MATCH', this.RKEY + ':acct:*', 'COUNT', '200']); cur = String(r[0]);
+              for (const k of r[1]) { try { const a = JSON.parse(await this.redisCmd(['GET', k])); let pid = ''; try { pid = JSON.parse((a.data && a.data.online && a.data.online['cyberarena.identity']) || '{}').playerId || ''; } catch { } out.push({ id: a.id, name: a.name, created: a.created, updated: a.updated, resetAt: a.resetAt || 0, playerId: pid }); } catch { } }
+              if (cur === '0') break;
+            }
+            return out;
+          };
+          if (sub === 'players') {
+            const q = String(sp.q || '').trim(), ql = q.toLowerCase(), off = Math.max(0, +sp.off || 0);
+            let arr = [...this.players.values()].filter(p => !ql || String(p.name || '').toLowerCase().includes(ql) || String(p.id).toLowerCase().startsWith(ql));
+            arr.sort((a, b) => (b.trophies || 0) - (a.trophies || 0) || (b.matches || 0) - (a.matches || 0));
+            const accounts = ql ? (await accList()).filter(a => a.id.toLowerCase().includes(ql) || String(a.name || '').toLowerCase().includes(ql) || (a.playerId && a.playerId.toLowerCase().startsWith(ql))) : [];
+            return this.json(200, { total: arr.length, off, players: arr.slice(off, off + 30).map(pub), accounts });
+          }
+          if (sub === 'player') {
+            const x = String(sp.id || ''); let p = this.players.get(x); if (!p && x.length >= 6) p = [...this.players.values()].find(v => String(v.id).startsWith(x));
+            if (!p) throw new HttpError(404, 'Jogador não encontrado');
+            const m = p.mod || {}, acc = (await accList()).filter(a => a.playerId === p.id);
+            return this.json(200, { ...pub(p), restoredFrom: p.restoredFrom || '', oculto: !!(p.hide_until_m && p.matches < p.hide_until_m), club: p.club || null, hist: (p.hist || []).slice(0, 25), chat: (m.chat || []).slice(-40), sanctions: (m.sanctions || []).slice(-10).map(z => ({ kind: z.kind, cat: z.cat, status: z.status, until: z.until, reason: z.reason, t: z.t })), strikes: (m.strikes || []).length, contas: acc });
+          }
+          if (sub === 'cyber-reset') {   // suporte: define uma senha NOVA (a antiga nunca é visível, só existe como hash)
+            if (!this.remoteOn) throw new HttpError(503, 'Redis desligado');
+            const rb = request.method === 'POST' ? await request.json().catch(() => ({})) : {}, id = String(rb.id || '').toUpperCase().trim(), pw = String(rb.password || '');
+            if (!/^CA-[A-Z0-9]{6}$/.test(id)) throw new HttpError(400, 'ID inválido'); if (pw.length < 6 || pw.length > 32) throw new HttpError(400, 'A senha nova precisa ter de 6 a 32 caracteres');
+            const key = this.RKEY + ':acct:' + id, raw = await this.redisCmd(['GET', key]); if (!raw) throw new HttpError(404, 'Conta não encontrada na nuvem (só contas que já sincronizaram aparecem)');
+            const acc = JSON.parse(raw), salt = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+            acc.salt = salt; acc.h = await shaHex(salt + await shaHex(pw)); acc.resetAt = Date.now(); if (this.cloudFail) this.cloudFail.delete(id);
+            await this.redisCmd(['SET', key, JSON.stringify(acc)]); return this.json(200, { ok: true, id, name: acc.name });
+          }
+        }
         if (sub === 'backup') return new Response(JSON.stringify({ v: 1, at: Date.now(), players: [...this.players.values()], clubs: this.clubs.snapshot(), mod: this.mod.snapshot() }), { status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="cyberarena-backup.json"', 'cache-control': 'no-store', ...CORS } });
         if (sub === 'restore') {
           const rb = request.method === 'POST' ? await request.json().catch(() => ({})) : {}, b = rb.bundle;

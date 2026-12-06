@@ -220,13 +220,15 @@ let cyberAccounts={};
 let activeCyberAccountId='';
 /* Identidade online por Cyber Account: cada conta (e o modo convidado) guarda a sua própria identidade/perfil/backup.
    Ao trocar de conta, as chaves ativas do jogo são guardadas na conta que saiu e restauradas da que entrou (nada é apagado). */
-function syncOnlineScope(){try{const K=['cyberarena.identity','cyberarena.localProfile','cyberarena.profileBackup'],cur=(accountMode==='account'&&activeCyberAccountId)?activeCyberAccountId:'',old0=localStorage.getItem('cyberarena.scope'),old=old0||'';if(old0===null){localStorage.setItem('cyberarena.scope',cur);return;}if(old===cur)return;   /* primeira vez: a identidade que já existe passa a pertencer à conta ativa, nada é perdido */
- 
- for(const k of K){const v=localStorage.getItem(k);if(v!==null)localStorage.setItem('cyberarena.s.'+old+'.'+k,v);const n=localStorage.getItem('cyberarena.s.'+cur+'.'+k);if(n!==null)localStorage.setItem(k,n);else localStorage.removeItem(k);}
- localStorage.setItem('cyberarena.scope',cur);
- if(!syncOnlineScope._r){syncOnlineScope._r=1;setTimeout(()=>location.reload(),1000);}}catch(_){}}   // recarrega para que o online (Net) e o lobby passem a usar a identidade da conta nova
+function syncOnlineScope(user){try{const K=['cyberarena.identity','cyberarena.localProfile','cyberarena.profileBackup'],cur=(accountMode==='account'&&activeCyberAccountId)?activeCyberAccountId:'',old0=localStorage.getItem('cyberarena.scope'),old=old0||'';let swapped=false;
+ if(old0===null){localStorage.setItem('cyberarena.scope',cur);}   /* primeira vez: a identidade que já existe passa a pertencer à conta ativa, nada é perdido */
+ else if(old!==cur){for(const k of K){const v=localStorage.getItem(k);if(v!==null)localStorage.setItem('cyberarena.s.'+old+'.'+k,v);const n=localStorage.getItem('cyberarena.s.'+cur+'.'+k);if(n!==null)localStorage.setItem(k,n);else localStorage.removeItem(k);}
+  localStorage.setItem('cyberarena.scope',cur);swapped=true;}
+ if((user||swapped)&&!syncOnlineScope._r){let last=0;try{last=+sessionStorage.getItem('cyberarena.rl')||0;}catch(_){}
+  if(Date.now()-last>5000){syncOnlineScope._r=1;   /* criar/entrar/trocar de conta reinicia o jogo UMA vez (espera o envio à nuvem); nunca em loop */
+   Promise.race([typeof cloudPushNow==='function'?cloudPushNow():0,new Promise(r=>setTimeout(r,3000))]).catch(()=>{}).then(()=>setTimeout(()=>{try{sessionStorage.setItem('cyberarena.rl',String(Date.now()));}catch(_){}location.reload();},300));}}}catch(_){}}   // recarrega para que o online (Net) e o lobby passem a usar a identidade da conta nova
 
-let accountMode='guest';syncOnlineScope();
+let accountMode='guest';
 
 /* ===== Cyber Account na nuvem (Redis via Worker): o progresso e a identidade online da conta ficam no servidor,
    então voltam ao entrar com ID + senha em qualquer aparelho ou depois de limpar os dados. ===== */
@@ -236,7 +238,8 @@ async function cloudCall(sub,payload){const r=await fetch(cloudBase()+'cloud/'+s
 function cloudPack(acc){const online={};for(const k of CLOUD_KEYS){try{const v=localStorage.getItem(k);if(v!==null)online[k]=v;}catch(_){ }}return {player:acc.data,online};}
 let cloudTimer=null,cloudBusy=false;
 function cloudPushSoon(ms=6000){if(cyberRemoteMode||accountMode!=='account'||!activeCyberAccountId)return;clearTimeout(cloudTimer);cloudTimer=setTimeout(cloudPushNow,ms);}
-async function cloudPushNow(){const id=activeCyberAccountId,acc=cyberAccounts[id];if(cloudBusy||cyberRemoteMode||accountMode!=='account'||!acc||!acc.passwordHash)return;cloudBusy=true;
+let cloudP=null;function cloudPushNow(){if(cloudBusy&&cloudP)return cloudP;cloudP=cloudPushRun();return cloudP;}
+async function cloudPushRun(){const id=activeCyberAccountId,acc=cyberAccounts[id];if(cloudBusy||cyberRemoteMode||accountMode!=='account'||!acc||!acc.passwordHash)return;cloudBusy=true;
  try{const payload={id,ph:acc.passwordHash,name:acc.name,data:cloudPack(acc)};try{await cloudCall('save',payload);}catch(e){if(e.status===404)await cloudCall('register',payload);else throw e;}}catch(_){}finally{cloudBusy=false;}}
 async function cloudRestore(id,password){try{const ph=await hashSecret(password);const r=await cloudCall('login',{id,ph});const d=r.data||{};
   cyberAccounts[id]={id,name:r.name||id,passwordHash:ph,createdAt:Date.now(),data:d.player||legacyPlayerSnapshot(),banned:false};localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));
@@ -276,25 +279,25 @@ async function createCyberAccount(){
    if(password.length<8){setAccountMessage('No servidor, use uma senha com pelo menos 8 caracteres.');return;}
    try{
      const r=await cyberApi('/auth/register',{method:'POST',body:JSON.stringify({name,password})});
-     const a=r.account; activeCyberAccountId=a.id;accountMode='account';syncOnlineScope();cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};
+     const a=r.account; activeCyberAccountId=a.id;accountMode='account';syncOnlineScope(true);cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};
      localStorage.setItem('cyberArenaAccountOnboardingDone','1');saveGame();playUISound('open');vibrateUI('open');$('accountGate')?.classList.add('account-success');setAccountMessage(`CYBER ACCOUNT ${a.id} criada.`);setTimeout(()=>{$('accountGate')?.classList.remove('account-success');hideAccountGate();renderAll();updateAccountUI();},900);return;
    }catch(e){setAccountMessage(e.message==='account_exists'?'Essa Cyber Account já existe.':e.message==='server_error'?'Erro no servidor. Tente novamente.':'Não foi possível criar a conta.');return;}
  }
  const id=makeCyberId(); const data=legacyPlayerSnapshot(); data.player_name=name;
  const passwordHash=await hashSecret(password); cyberAccounts[id]={id,name,passwordHash,createdAt:Date.now(),data,banned:false}; delete cyberAccounts[id].password;
- localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));localStorage.setItem('cyberArenaActiveAccount',id);localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaPlayer');activeCyberAccountId=id;accountMode='account';syncOnlineScope();player=normalizePlayer(data);saveGame();cloudPushNow();playUISound('open');vibrateUI('open');$('accountGate')?.classList.add('account-success');setAccountMessage(`CYBER ACCOUNT ${id} criada.`);setTimeout(()=>{$('accountGate')?.classList.remove('account-success');hideAccountGate();renderAll();updateAccountUI();},900);
+ localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));localStorage.setItem('cyberArenaActiveAccount',id);localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaPlayer');activeCyberAccountId=id;accountMode='account';syncOnlineScope(true);player=normalizePlayer(data);saveGame();cloudPushNow();playUISound('open');vibrateUI('open');$('accountGate')?.classList.add('account-success');setAccountMessage(`CYBER ACCOUNT ${id} criada.`);setTimeout(()=>{$('accountGate')?.classList.remove('account-success');hideAccountGate();renderAll();updateAccountUI();},900);
 }
 async function loginCyberAccount(){
  const id=($('loginCyberIdInput')?.value||'').trim().toUpperCase(); const password=$('loginPasswordInput')?.value||'';
  if(await detectCyberServer()){
-   try{const r=await cyberApi('/auth/login',{method:'POST',body:JSON.stringify({cyberId:id,password})});const a=r.account;activeCyberAccountId=a.id;accountMode='account';syncOnlineScope();cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};localStorage.setItem('cyberArenaAccountOnboardingDone','1');resetDaily();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');restartToStartGate();return;}catch(e){setAccountMessage(e.message==='account_banned'?'Esta Cyber Account está bloqueada.':e.message==='invalid_credentials'?'Cyber Account ou senha incorretos.':'Não foi possível entrar agora.');return;}
+   try{const r=await cyberApi('/auth/login',{method:'POST',body:JSON.stringify({cyberId:id,password})});const a=r.account;activeCyberAccountId=a.id;accountMode='account';syncOnlineScope(true);cyberRemoteOwner=!!a.isOwner;cyberRemoteVersion=Number(a.version||1);player=normalizePlayer(a.state);player.player_name=a.name;cyberAccounts={[a.id]:{id:a.id,name:a.name,data:player,banned:false,isOwner:cyberRemoteOwner}};localStorage.setItem('cyberArenaAccountOnboardingDone','1');resetDaily();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');restartToStartGate();return;}catch(e){setAccountMessage(e.message==='account_banned'?'Esta Cyber Account está bloqueada.':e.message==='invalid_credentials'?'Cyber Account ou senha incorretos.':'Não foi possível entrar agora.');return;}
  }
  if(!cyberAccounts[id]&&id&&await cloudRestore(id,password)){setAccountMessage('Conta restaurada da nuvem.');switchToAccount(id);return;}
- const acc=cyberAccounts[id];if(!acc){setAccountMessage('Cyber Account ou senha incorretos.');return;}if(acc.banned){setAccountMessage('Esta Cyber Account está bloqueada.');return;}const hash=await hashSecret(password);if(acc.passwordHash){if(hash!==acc.passwordHash){setAccountMessage('Cyber Account ou senha incorretos.');return;}}else if(acc.password){if(acc.password!==password){setAccountMessage('Cyber Account ou senha incorretos.');return;}acc.passwordHash=hash;delete acc.password;localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));}activeCyberAccountId=id;accountMode='account';syncOnlineScope();player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');
+ const acc=cyberAccounts[id];if(!acc){setAccountMessage('Cyber Account ou senha incorretos.');return;}if(acc.banned){setAccountMessage('Esta Cyber Account está bloqueada.');return;}const hash=await hashSecret(password);if(acc.passwordHash){if(hash!==acc.passwordHash){setAccountMessage('Cyber Account ou senha incorretos.');return;}}else if(acc.password){if(acc.password!==password){setAccountMessage('Cyber Account ou senha incorretos.');return;}acc.passwordHash=hash;delete acc.password;localStorage.setItem('cyberArenaAccounts',JSON.stringify(cyberAccounts));}activeCyberAccountId=id;accountMode='account';syncOnlineScope(true);player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();renderAll();hideAccountGate();playUISound('open');vibrateUI('open');
 }
 async function enterGuest(){
  if(cyberRemoteMode){try{await cyberApi('/auth/logout',{method:'POST',body:'{}'});}catch(_){} }
- activeCyberAccountId='';accountMode='guest';syncOnlineScope();player=legacyPlayerSnapshot();resetDaily();localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaActiveAccount');hideAccountGate();renderAll();playUISound('open');vibrateUI('open');
+ activeCyberAccountId='';accountMode='guest';syncOnlineScope(true);player=legacyPlayerSnapshot();resetDaily();localStorage.setItem('cyberArenaAccountOnboardingDone','1');localStorage.removeItem('cyberArenaActiveAccount');hideAccountGate();renderAll();playUISound('open');vibrateUI('open');
 }
 
 function openAccountSwitcher(){
@@ -304,7 +307,7 @@ function openAccountSwitcher(){
 }
 
 function switchToAccount(id){
- const acc=cyberAccounts[id];if(!acc || acc.banned)return;activeCyberAccountId=id;accountMode='account';syncOnlineScope();player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();
+ const acc=cyberAccounts[id];if(!acc || acc.banned)return;activeCyberAccountId=id;accountMode='account';syncOnlineScope(true);player=normalizePlayer(acc.data);localStorage.setItem('cyberArenaActiveAccount',id);resetDaily();saveGame();
  hideAccountGate();playUISound('open');vibratePattern([45,70,95,70,45],1.15);restartToStartGate();
 }
 function restartToStartGate(){

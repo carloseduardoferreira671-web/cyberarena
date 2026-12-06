@@ -190,12 +190,13 @@
 
   /* ---- bônus do Passe: assistir anúncio = avançar 1 patamar ---- */
   function passBtn() {
-    const host = document.querySelector('#pass .pass-progress'); if (!host) return;
-    let b = $('passAdBtn'); if (!b) { b = document.createElement('button'); b.id = 'passAdBtn'; b.className = 'pass-adbtn bx-go'; host.insertAdjacentElement('afterend', b); b.onclick = passAd; }
+    const b = $('passAdBtn'); if (!b) return;   // o botão fica na barra do topo do Passe (ui2/pass2.js), junto de TOTAIS / COLETAR TUDO
     const left = passLeft(), full = typeof PASS_LEVELS !== 'undefined' && player.pass_level >= PASS_LEVELS;
     b.disabled = left <= 0 || full;
-    b.textContent = full ? 'PASSE NO MÁXIMO' : left > 0 ? '▶ AVANÇAR 1 PATAMAR · ANÚNCIO  (' + left + '/' + DAILY_PASS + ')' : 'VOLTE AMANHÃ';
+    b.textContent = full ? 'PASSE NO MÁXIMO' : left > 0 ? '▶ +1 PATAMAR · ANÚNCIO (' + left + '/' + DAILY_PASS + ')' : 'ANÚNCIOS: VOLTE AMANHÃ';
   }
+  window.__passBtn = passBtn;
+  window.__passAd = () => passAd();
   async function passAd() {
     if (passLeft() <= 0 || !window.AdManager || (typeof PASS_LEVELS !== 'undefined' && player.pass_level >= PASS_LEVELS)) return;
     let tk = null;

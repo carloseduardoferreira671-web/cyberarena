@@ -25,7 +25,7 @@ addEventListener('message',e=>{
 function defs(){
   const s=stats(), m=(typeof player!=='undefined'&&player.missions)||{}, mc=jget(K_MC,{}), remote=!!(typeof cyberRemoteMode!=='undefined'&&cyberRemoteMode);
   const L=[
-   {id:'character',grp:'INICIAIS',ic:'i-hero',t:'Crie seu personagem',d:'Entre no jogo e escolha seu lutador.',cur:m.character_created?1:0,max:1,rw:'+100 XP · +100 gemas',claimed:!!m.character_claimed,srv:1},
+   {id:'character',grp:'INICIAIS',ic:'i-hero',t:'Crie seu personagem',d:'Entre no jogo e escolha seu lutador.',cur:m.character_created?1:0,max:1,rw:'+100 XP · +20 gemas',claimed:!!m.character_claimed,srv:1},
    {id:'first_match',grp:'INICIAIS',ic:'i-sword',t:'Primeira partida',d:'Jogue uma Batalha até o fim.',cur:m.first_match?1:0,max:1,rw:'+100 XP',claimed:!!m.first_match_claimed,srv:1}
   ];
   if(!remote){
@@ -34,6 +34,10 @@ function defs(){
    {id:'k5',grp:'DESAFIOS',ic:'i-sword',t:'Caçador',d:'Elimine 5 jogadores no total.',cur:Math.min(5,s.kills),max:5,rw:'+200 moedas · +50 XP',coins:200,xp:50,claimed:!!mc.k5},
    {id:'w1',grp:'DESAFIOS',ic:'i-trophy',t:'Campeão',d:'Vença uma Batalha (1º lugar).',cur:Math.min(1,s.wins),max:1,rw:'+10 gemas · +100 XP',gems:10,xp:100,claimed:!!mc.w1},
    {id:'t3',grp:'DESAFIOS',ic:'i-trophy',t:'Pódio',d:'Termine no Top 3 cinco vezes.',cur:Math.min(5,s.top3),max:5,rw:'+300 moedas',coins:300,claimed:!!mc.t3},
+   {id:'p15',grp:'DESAFIOS',ic:'i-target',t:'Presença',d:'Jogue 15 partidas.',cur:Math.min(15,s.matches),max:15,rw:'+400 moedas · +100 XP',coins:400,xp:100,claimed:!!mc.p15},
+   {id:'w5',grp:'DESAFIOS',ic:'i-trophy',t:'Dominante',d:'Vença 5 Batalhas (1º lugar).',cur:Math.min(5,s.wins),max:5,rw:'+40 gemas · +250 XP',gems:40,xp:250,claimed:!!mc.w5},
+   {id:'k100',grp:'DESAFIOS',ic:'i-sword',t:'Lenda das Arenas',d:'Elimine 100 jogadores no total.',cur:Math.min(100,s.kills),max:100,rw:'+60 gemas · +400 XP',gems:60,xp:400,claimed:!!mc.k100},
+   {id:'t15',grp:'DESAFIOS',ic:'i-trophy',t:'Rei do Pódio',d:'Termine no Top 3 quinze vezes.',cur:Math.min(15,s.top3),max:15,rw:'+800 moedas · +20 gemas',coins:800,gems:20,claimed:!!mc.t15},
    {id:'k25',grp:'DESAFIOS',ic:'i-sword',t:'Exterminador',d:'Elimine 25 jogadores no total.',cur:Math.min(25,s.kills),max:25,rw:'+20 gemas · +150 XP',gems:20,xp:150,claimed:!!mc.k25});
   }
   L.forEach(x=>{x.done=x.cur>=x.max});

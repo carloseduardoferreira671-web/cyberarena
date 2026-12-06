@@ -66,3 +66,6 @@ html body .p2c-i img{width:calc(var(--u)*38)!important;height:calc(var(--u)*38)!
 .p2-pages button{height:calc(var(--u)*26);padding:0 calc(var(--u)*12);border:0;border-radius:calc(var(--u)*6);background:rgba(255,255,255,.1);color:#fff;font:900 calc(var(--u)*10)/1 var(--fh);letter-spacing:.08em;box-shadow:inset 0 0 0 calc(var(--u)*1.5) rgba(120,170,255,.5)}.p2-pages button:disabled{opacity:.35}
 .p2-board.one .p2col{grid-template-rows:1fr calc(var(--u)*28)}
 html body .p2c.ready{padding-bottom:calc(var(--u)*20)}
+/* botão de anúncio na barra do topo do Passe */
+html body .p2 .p2-b.p2-ad{background:linear-gradient(180deg,#34e0a0,#12a06a)!important;color:#02221a!important;box-shadow:0 calc(var(--u)*3) 0 #0a6b47;font-size:calc(var(--u)*9.5);padding:0 calc(var(--u)*10)}
+html body .p2 .p2-b.p2-ad:disabled{animation:none}

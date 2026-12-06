@@ -220,9 +220,11 @@ let cyberAccounts={};
 let activeCyberAccountId='';
 /* Identidade online por Cyber Account: cada conta (e o modo convidado) guarda a sua própria identidade/perfil/backup.
    Ao trocar de conta, as chaves ativas do jogo são guardadas na conta que saiu e restauradas da que entrou (nada é apagado). */
-function syncOnlineScope(){try{const K=['cyberarena.identity','cyberarena.localProfile','cyberarena.profileBackup'],cur=(accountMode==='account'&&activeCyberAccountId)?activeCyberAccountId:'',old=localStorage.getItem('cyberarena.scope')||'';if(old===cur)return;
+function syncOnlineScope(){try{const K=['cyberarena.identity','cyberarena.localProfile','cyberarena.profileBackup'],cur=(accountMode==='account'&&activeCyberAccountId)?activeCyberAccountId:'',old0=localStorage.getItem('cyberarena.scope'),old=old0||'';if(old0===null){localStorage.setItem('cyberarena.scope',cur);return;}if(old===cur)return;   /* primeira vez: a identidade que já existe passa a pertencer à conta ativa, nada é perdido */
+ 
  for(const k of K){const v=localStorage.getItem(k);if(v!==null)localStorage.setItem('cyberarena.s.'+old+'.'+k,v);const n=localStorage.getItem('cyberarena.s.'+cur+'.'+k);if(n!==null)localStorage.setItem(k,n);else localStorage.removeItem(k);}
- localStorage.setItem('cyberarena.scope',cur);}catch(_){}}
+ localStorage.setItem('cyberarena.scope',cur);
+ if(!syncOnlineScope._r){syncOnlineScope._r=1;setTimeout(()=>location.reload(),1000);}}catch(_){}}   // recarrega para que o online (Net) e o lobby passem a usar a identidade da conta nova
 
 let accountMode='guest';syncOnlineScope();
 let accountGateTimer=null;

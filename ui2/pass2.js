@@ -53,6 +53,7 @@ function renderPass2(force){
   r.innerHTML=`<div class="p2-top"><div class="p2-lv"><div class="p2-hex"><span>NÍVEL</span><b>${L}</b></div></div>
     <div class="p2-xp"><small>TEMPORADA · TRIPLE XP</small><div class="p2-bar"><u style="width:${pct}%"></u><em>${player.pass_xp||0} / ${PASS_XP} XP</em></div></div>
     <button class="p2-b ghost" onclick="showPassTotals()">TOTAIS</button>
+    <button id="passAdBtn" class="p2-b gold p2-ad" onclick="window.__passAd&&window.__passAd()">▶ ANÚNCIO</button>
     <button class="p2-b gold" ${freeN+premN?'':'disabled'} onclick="mxPassAll()">COLETAR TUDO${freeN+premN?' ('+(freeN+premN)+')':''}</button>
     ${prem?'<span class="p2-vip on">★ PREMIUM ATIVO</span>':`<button class="p2-b vip" onclick="buyPremiumPass()">★ PREMIUM · ${typeof PREMIUM_PRICE!=='undefined'?PREMIUM_PRICE:100} <img src="${IMG.gem}" alt=""></button>`}</div>
    <div class="p2-board"><div class="p2-side"><div class="p2-lab free"><b>GRÁTIS</b><small>todos</small></div><button class="p2-lab mid p2-me" title="Ir para o meu nível">⌖ MEU NÍVEL</button><div class="p2-lab prem"><b>PREMIUM</b><small>${prem?'ativo':'★ bloqueado'}</small></div></div>
@@ -62,6 +63,7 @@ function renderPass2(force){
   r.querySelector('.p2-nav.l').onclick=()=>sc.scrollBy({left:-step(),behavior:'smooth'});r.querySelector('.p2-nav.r').onclick=()=>sc.scrollBy({left:step(),behavior:'smooth'});
   r.querySelector('.p2-me').onclick=()=>jump(sc,Math.max(1,L),true);
   if(keep===null)setTimeout(()=>jump(sc,Math.max(1,L),false),30);else sc.scrollLeft=keep;
+  try{window.__passBtn&&window.__passBtn();}catch(_){}
 }
 
 /* ================= PROGRESSÃO ================= */

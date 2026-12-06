@@ -83,16 +83,16 @@ export class CyberArenaHub extends DurableObject {
           if (!l || (p.matches || 0) >= (l.matches || 0)) this.players.set(p.id, p);
         }
       }
-      this.remoteReady = true;
-    } catch (e) { console.error('Redis load error:', e.message); }
+      this.remoteReady = true; this.lastLoadOk = Date.now(); this.lastError = '';
+    } catch (e) { this.lastError = 'load: ' + e.message; console.error('Redis load error:', e.message); }
   }
 
   async saveRemote(force = false) {
     if (!this.remoteOn || !this.remoteReady || (this.remoteBusy && !force)) return;
     if (!this.dirty && !this.remoteDirty && !force) return;
     this.dirty = false; this.remoteDirty = false; this.remoteBusy = true;
-    try { await this.redisCmd(['SET', this.RKEY, JSON.stringify([...this.players.values()])], 8000); }
-    catch { this.remoteDirty = true; }
+    try { await this.redisCmd(['SET', this.RKEY, JSON.stringify([...this.players.values()])], 8000); this.lastSaveOk = Date.now(); }
+    catch (e) { this.remoteDirty = true; this.lastError = 'save: ' + e.message; }
     finally { this.remoteBusy = false; }
   }
 
@@ -129,6 +129,8 @@ export class CyberArenaHub extends DurableObject {
 
   async flushBackground() {
     const t = Date.now();
+    if (this.remoteOn && !this.remoteReady && t - (this.lastLoadTry || 0) > 15000) { this.lastLoadTry = t; await this.loadRemote(); }   // se o Redis falhou ao ligar, tenta de novo (sem isso nada era gravado até reiniciar)
+    try { await this.ctx.storage.setAlarm(t + 10000); } catch (_) { }   // garante um último salvamento ~10 s depois da última requisição, mesmo que a sala fique parada
     if (t - this.lastSave >= 8000) {
       this.lastSave = t;
       this.ctx.waitUntil(Promise.all([this.saveRemote(), this.mod.save(), this.clubs.save(), this.replays.saveIdx()]).catch(() => {}));
@@ -324,6 +326,12 @@ export class CyberArenaHub extends DurableObject {
     return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS } });
   }
 
+  async alarm() {
+    await this.initPromise;
+    if (this.remoteOn && !this.remoteReady) await this.loadRemote();
+    await Promise.all([this.saveRemote(true), this.mod.save(), this.clubs.save(), this.replays.saveIdx()]).catch(() => { });
+  }
+
   async fetch(request) {
     await this.initPromise;
     await this.flushBackground();
@@ -332,11 +340,14 @@ export class CyberArenaHub extends DurableObject {
     const route = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
 
     try {
+      if (route === 'status' && request.method === 'GET') {   // diagnóstico: abra /api/status no navegador
+        return this.json(200, { ok: true, redis: { configurado: this.remoteOn, conectado: this.remoteReady, ultimoErro: this.lastError || null, ultimoSalvamento: this.lastSaveOk ? new Date(this.lastSaveOk).toISOString() : null, ultimaLeitura: this.lastLoadOk ? new Date(this.lastLoadOk).toISOString() : null }, jogadores: this.players.size, salas: this.rooms.size });
+      }
       if (route === 'translate' && request.method === 'GET') {
         const sl = url.searchParams.get('sl') || 'auto', tl = url.searchParams.get('tl') || '', q = (url.searchParams.get('q') || '').slice(0, 3500);
         if (!/^[A-Za-z-]{2,8}$/.test(tl) || !/^[A-Za-z-]{2,8}$/.test(sl) || !q) return this.json(400, { error: 'parâmetros' });
         const key = sl + '|' + tl + '|' + q, hit = this.TR_CACHE.get(key); if (hit) return this.json(200, { text: hit, cached: true });
-        const r = await fetch('https://googleapis.com' + sl + '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(8000) });
+        const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl + '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(8000) });
         if (!r.ok) return this.json(502, { error: 'tradutor ' + r.status });
         const j = await r.json(), text = j[0].map(s => s[0]).join('');
         if (this.TR_CACHE.size > 30000) this.TR_CACHE.delete(this.TR_CACHE.keys().next().value); this.TR_CACHE.set(key, text);

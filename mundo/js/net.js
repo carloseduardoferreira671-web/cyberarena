@@ -64,7 +64,37 @@ export class Net {
     this.offset = 0; this.hasOffset = false; this.outbox = []; this.timer = 0; this.inflight = false; this.fails = 0; this.host = false; this.running = false; this.last = null;
     addEventListener('pagehide', () => this._beaconLeave());
   }
+  _wsUrl() { return API.replace(/^http/, 'ws').replace(/\/?$/, '/') + 'ws'; }
+  _wsOpen() {   // abre a conexão contínua (uma vez); se falhar, o jogo segue pelo HTTP e tenta de novo depois
+    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
+    if (!/^https?:/.test(API) || typeof WebSocket === 'undefined' || Date.now() < (this.wsRetry || 0)) return;
+    try {
+      const ws = new WebSocket(this._wsUrl()); this.ws = ws; this.wsPend = new Map(); this.wsSeq = 0;
+      ws.onmessage = ev => { try { const m = JSON.parse(ev.data), q = this.wsPend.get(m.i); if (q) { this.wsPend.delete(m.i); q(m); } } catch (_) { } };
+      const drop = () => { if (this.ws === ws) { this.ws = null; this.wsRetry = Date.now() + 20000; } for (const q of this.wsPend.values()) q(null); this.wsPend.clear(); };
+      ws.onclose = drop; ws.onerror = drop;
+    } catch (_) { this.ws = null; this.wsRetry = Date.now() + 20000; }
+  }
+  _wsCall(path, body) {   // devolve a resposta ou null (então quem chamou usa o HTTP)
+    const ws = this.ws; if (!ws || ws.readyState !== 1) return Promise.resolve(null);
+    return new Promise(res => {
+      const i = ++this.wsSeq, to = setTimeout(() => { this.wsPend.delete(i); res(null); }, 4000);
+      this.wsPend.set(i, m => { clearTimeout(to); res(m); });
+      try { ws.send(JSON.stringify({ i, p: path, b: body })); } catch (_) { clearTimeout(to); this.wsPend.delete(i); res(null); }
+    });
+  }
+  _wsClose() { const w = this.ws; this.ws = null; try { if (w) w.close(); } catch (_) { } }
   async _post(path, body) {
+    if (path === 'room/sync' && this.ws && this.ws.readyState === 1) {
+      const t0 = Date.now(), m = await this._wsCall(path, Object.assign({ playerId: this.id.playerId, secret: this.id.secret, name: this.id.name, skin: this.id.skin, char: this.id.char, platform: PLATFORM, backup: backupForServer(path), tz: TZ }, body || {}));
+      if (m) {
+        let data = null; try { data = JSON.parse(m.b); } catch (_) { }
+        if (m.s >= 400) { const e = new Error((data && data.error) || ('HTTP ' + m.s)); e.status = m.s; throw e; }
+        if (data === null || typeof data !== 'object') throw new Error('Resposta inválida do servidor');
+        if (data.serverNow) { const est = data.serverNow + (Date.now() - t0) / 2 - Date.now(); this.offset = this.hasOffset ? this.offset * .8 + est * .2 : est; this.hasOffset = true; }
+        return data;
+      }   // sem resposta pela conexão contínua: cai para o HTTP abaixo
+    }
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
     try {
       const t0 = Date.now();
@@ -91,7 +121,7 @@ export class Net {
   async queue({ mode, code, party, ranked }) {
     this.mode = mode;
     if (this.online) {
-      try { const r = await this._post('mm/queue', { mode, code: code || null, party: party || null, ranked: ranked === true }); this.room = r; this.since = 0; this.host = r.hostId === this.id.playerId; return r; }
+      try { const r = await this._post('mm/queue', { mode, code: code || null, party: party || null, ranked: ranked === true }); this.room = r; this.since = 0; if (!r.offline) this._wsOpen(); this.host = r.hostId === this.id.playerId; return r; }
       catch (e) { if (!e.status) this.online = false; else throw e; }
     }
     const now = Date.now();
@@ -142,7 +172,7 @@ export class Net {
     }
     return Object.assign(res, { profile: p, offline: true });
   }
-  async leave() { this.running = false; clearTimeout(this.timer); if (this.room && !this.offline) { try { await this._post('room/leave', { roomId: this.room.roomId }); } catch (_) { } } this.room = null; }
+  async leave() { this.running = false; clearTimeout(this.timer); this._wsClose(); if (this.room && !this.offline) { try { await this._post('room/leave', { roomId: this.room.roomId }); } catch (_) { } } this.room = null; }
   _beaconLeave() { if (this.room && !this.offline && navigator.sendBeacon) navigator.sendBeacon(API + 'room/leave', new Blob([JSON.stringify({ playerId: this.id.playerId, secret: this.id.secret, roomId: this.room.roomId })], { type: 'application/json' })); }
   async onlineCount() { if (!this.online) return null; try { const r = await fetch(API + 'online'); return r.ok ? await r.json() : null; } catch (_) { return null; } }
   async leaderboard() { if (!this.online) return null; try { const r = await fetch(API + 'leaderboard'); return r.ok ? (await r.json()).players : null; } catch (_) { return null; } }

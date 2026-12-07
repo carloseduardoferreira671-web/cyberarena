@@ -1840,6 +1840,17 @@ function makeBot(i, slot, sk, passive) {
   const a = addActor('b' + i, name, skin, 'bot', ch); a.simulated = true; a.brain = new Brain(a, clamp(sk + (r() - .5) * .25, .25, .95), passive); a.lvl = clamp(Math.round(1 + sk * 9 + (r() - .5) * 2), 1, 12); a.maxHp = CS.hpAt(a.char, a.lvl); a.hp = a.maxHp; if (slot) placeAt(a, slot);
   return a;
 }
+/* sala de espera: os "jogadores" entram aos poucos, andam pela praça, pulam e fazem mortal */
+function lobbyMove(a, dt) {
+  const L = a._lb || (a._lb = { goal: null, wait: Math.random() * 2, jumpT: 2 + Math.random() * 5, flipT: 6 + Math.random() * 12, mx: 0, mz: 0, jump: false }), P = CW.PLAZA;
+  L.jump = false; L.wait -= dt; L.jumpT -= dt; L.flipT -= dt;
+  if (L.goal) { const dx = L.goal[0] - a.x, dz = L.goal[1] - a.z, d = Math.hypot(dx, dz); if (d < .8) { L.goal = null; L.wait = .6 + Math.random() * 2.5; L.mx = L.mz = 0; } else { L.mx = dx / d; L.mz = dz / d; } }
+  else if (L.wait <= 0) { const ang = Math.random() * TAU, dd = 1.5 + Math.random() * 7; L.goal = [P.x + Math.cos(ang) * dd, P.z + 4 + Math.sin(ang) * dd]; }
+  else L.mx = L.mz = 0;
+  if (L.jumpT <= 0) { L.jumpT = 3 + Math.random() * 8; L.jump = true; }
+  if (L.flipT <= 0) { L.flipT = 8 + Math.random() * 14; try { a.play('emote_flip'); } catch (_) { } }
+  return L;
+}
 function respawnDummy(a) { a.alive = true; a.hp = a.maxHp; if (a.brain && a.brain.home && MODE === 'space') { a.x = a.brain.home[0]; a.z = a.brain.home[1]; a.y = envOf(a).groundAt(a.x, a.z) + .1; a.vx = a.vz = a.vy = 0; } a.play('revive'); G.deadSet.delete(a.id); }
 
 /* ===================================================== nascimento ===================================================== */
@@ -2163,7 +2174,7 @@ function onSync(r) {
   }
   if (MODE === 'battle' && G.phase === 'waiting' && r.status === 'running') beginBattle(r.players);
 }
-function botSkill() { const hs = G.room && G.room.players ? G.room.players : []; const avg = hs.length ? hs.reduce((s, p) => s + (p.trophies || 0), 0) / hs.length : 0; return clamp(.42 + avg / 3200, .4, .9); }
+function botSkill() { if (G.room && G.room.bm) return .36; const hs = G.room && G.room.players ? G.room.players : []; const avg = hs.length ? hs.reduce((s, p) => s + (p.trophies || 0), 0) / hs.length : 0; return clamp(.42 + avg / 3200, .4, .9); }
 
 /* ===================================================== fluxo da partida ===================================================== */
 function beginBattle(players) {
@@ -2172,7 +2183,7 @@ function beginBattle(players) {
   for (const a of [...actors.values()]) if (a.kind === 'remote' && !humans.includes(a.id)) removeActor(a.id);
   const S = slots(G.seed); placeAt(me, S[humans.indexOf(myId) % 16], true); me.lvl = ME_BUFF.lvl; me.maxHp = CS.hpAt(me.char, me.lvl); me.hp = me.maxHp; me.energy = 0; me.charges = 3;
   for (const a of actors.values()) if (a.kind === 'remote') { const i = humans.indexOf(a.id); if (i >= 0) a.drop = 1; }
-  if (net.isHost()) { const nb = 16 - humans.length, sk = botSkill(); for (let i = 0; i < nb; i++) makeBot(i, null, sk); [...actors.values()].filter(a => a.kind === 'bot').forEach((a, i) => placeAt(a, S[(humans.length + i) % 16], true)); }
+  if (net.isHost()) { const nb = 16 - humans.length, sk = botSkill(); for (let i = 0; i < nb; i++) if (!actors.has('b' + i)) makeBot(i, null, sk); for (const a of actors.values()) if (a.kind === 'bot') { a.lobby = 0; a.alive = true; } [...actors.values()].filter(a => a.kind === 'bot').forEach((a, i) => placeAt(a, S[(humans.length + i) % 16], true)); }
   $('mmk').classList.add('hidden'); $('count').classList.add('hidden'); $('emotes').classList.add('hidden'); sfx('go'); banner('A BATALHA COMEÇOU! · seja o último de pé', 2600);
   camS.yaw = Math.atan2(-me.x, -me.z); camS.pitch = .35;
   if (TUT) { tut = initTutMatch({ banner, sfx, getMe: () => me, actors, getCam: () => camS, placeAt, enemiesOf }); tut.begin(); }
@@ -2510,8 +2521,9 @@ function tick(dt) {
   }
   // countdown de matchmaking
   if (MODE === 'battle' && G.phase === 'waiting') {
-    const left = (G.startAt - now()) / 1000; const n = G.room && G.room.players ? G.room.players.length : 1;
-    const tTxt = left > 0 ? `Começa em ${Math.ceil(left)}s` : 'Iniciando…', sTxt = `${n} jogador${n > 1 ? 'es' : ''} online · ${16 - n} bots completam a sala` + (CODE ? ` · sala ${CODE}` : '');
+    const left = (G.startAt - now()) / 1000; const n = (G.room && G.room.players ? G.room.players.length : 1) + (G.lobbyN | 0);
+    if (G.lobbyBots) { const el = (now() - G.lobbyT0) / 1000; while (G.lobbyBots.length && G.lobbyBots[0].at <= el) { const j = G.lobbyBots.shift(); try { const a = makeBot(j.i, plazaSpot(j.i + 2), botSkill()); a.lobby = 1; G.lobbyN = (G.lobbyN | 0) + 1; } catch (e) { console.warn('lobbybot', e); } } }
+    const tTxt = left > 0 ? `Começa em ${Math.ceil(left)}s` : 'Iniciando…', sTxt = (G.room && G.room.bm) ? `${n} jogadores online` : `${n} jogador${n > 1 ? 'es' : ''} online · ${16 - n} bots completam a sala` + (CODE ? ` · sala ${CODE}` : '');
     if (G._mk !== tTxt + sTxt) { G._mk = tTxt + sTxt; $('mmkT').textContent = tTxt; $('mmkS').textContent = sTxt; $('mmkP').innerHTML = Array.from({ length: 16 }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join(''); }
     if (left <= 3.2 && left > 0) { const c = Math.ceil(left); if ($('count').textContent !== String(c)) { $('count').textContent = c; $('count').classList.remove('hidden'); sfx('count'); } }
     if (left <= 0 && (net.offline || left < -2.5)) beginBattle(G.room ? G.room.players : null);
@@ -2537,7 +2549,8 @@ function tick(dt) {
             if (a._brainFrames >= PERF_POLICY.distantBotEvery) { a.brain.update(a._brainAccum); a._brainAccum = 0; a._brainFrames = 0; }
           } else { a._brainAccum = 0; a._brainFrames = 0; a.brain.update(dt); }
         }
-        const b = a.brain; stepActor(a, fdt(a, dt), b && canFightBots() ? b.mx : 0, b && canFightBots() ? b.mz : 0, b ? Math.hypot(b.mx, b.mz) : 0, b ? b.jump : false);
+        if (a.lobby && G.phase === 'waiting') { const L = lobbyMove(a, dt); stepActor(a, fdt(a, dt), L.mx, L.mz, Math.hypot(L.mx, L.mz) * .6, L.jump); }
+        else { const b = a.brain; stepActor(a, fdt(a, dt), b && canFightBots() ? b.mx : 0, b && canFightBots() ? b.mz : 0, b ? Math.hypot(b.mx, b.mz) : 0, b ? b.jump : false); }
       }
       else interp(a, dt);
     }
@@ -2726,7 +2739,8 @@ async function start() {
     soccer = createSoccer(sapi); sapi.setKeeper(kp); sapi.setKeeper2(makeKeeper()); soccer.start('train'); window.__soccer = soccer;
     if (!net.offline) { $('players').classList.remove('hidden'); } chatLine('', 'Futebol · ' + realm.V.name + (net.offline ? ': treine chutes, passes, cruzamentos e pênaltis (offline).' : ': você entrou na sala com quem já está aqui. Veja os outros jogadores, converse e treine chutes, passes e pênaltis.'), true); banner(realm.V.name.toUpperCase() + ' · TREINO', 2200); }
   else if (MODE === 'train') { G.phase = 'train'; G.started = true; $('pAlive').classList.add('hidden'); for (let i = 0; i < 4; i++) { const b = makeBot(i, null, .3, true); placeAt(b, world.randomSpot(mulberry32(i * 7 + 3), { cx: sp[0] + (i - 1.5) * 6, cz: sp[1] + 10, r: 5 })); b.brain.home = [b.x, b.z]; b.maxHp = 150 * CS.NORM; b.hp = b.maxHp; } chatLine('', 'Treino: bonecos de treino nascem de novo após 3 s.', true); }
-  else { G.phase = 'waiting'; $('mmk').classList.remove('hidden'); $('emotes').classList.remove('hidden'); if (net.offline) { G.startAt = now() + 4000; chatLine('', 'Sem conexão: partida offline contra 15 bots.', true); } }
+  else { G.phase = 'waiting'; $('mmk').classList.remove('hidden'); $('emotes').classList.remove('hidden'); if (net.offline) { G.startAt = now() + 4000; chatLine('', 'Sem conexão: partida offline contra 15 bots.', true); if (params.get('debug') && params.get('bm')) { G.room.bm = true; G.startAt = now() + 20000; } }
+    G.lobbyN = 0; G.lobbyBots = null; if (G.room && G.room.bm && net.isHost()) { const w = Math.max(3, (G.startAt - now()) / 1000 - 3); G.lobbyT0 = now(); G.lobbyBots = Array.from({ length: 15 }, (_, i) => ({ i, at: 1 + Math.random() * (w - 1) })).sort((x, y) => x.at - y.at); } }
   if (!net.offline) net.start({ getState: () => { const s0 = packState(me); if (soccer) soccer.x1Pack(s0); return s0; }, getBots: () => MODE === 'battle' && G.started ? [...actors.values()].filter(a => a.kind === 'bot' && a.simulated).map(a => ({ id: a.id, name: a.name, skin: a.skin, s: packState(a) })) : null, onSync, onOffline: () => { chatLine('', 'Conexão instável… tentando reconectar.', true); } });
   else net.h = { onSync };
   $('load').classList.add('hidden'); $('hud').classList.remove('hidden'); G.phase === 'loading' && (G.phase = 'open'); ctlEd.ready();

@@ -116,7 +116,8 @@ function matchCard(x, n) {
 const hashN = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 function botProfile(e) {   // perfil de bot: gerado a partir do nome (sempre o mesmo), identificado como BOT
   const h = hashN(e[0]), ch = CH[e[1]] ? e[1] : 'cyber', matches = 60 + h % 640, wins = Math.round(matches * (.05 + (h >> 4) % 10 / 100)), kills = Math.round(matches * (1.4 + (h >> 7) % 20 / 10)), tr = 80 + (h >> 3) % 620, lvl = 4 + h % 36;
-  return { id: '', bot: true, name: e[0], frame: null, banner: null, color: null, title: { n: 'BOT', c: '#7fa0ff' }, level: lvl, regionName: 'CyberArena', club: null, tier: { label: 'Bot da arena', color: '#7fa0ff' }, trophies: tr, pos: { global: 0, region: 0 }, peakAll: tr + 40 + (h >> 9) % 120, ranked: null,
+  const dis = !!e[2];   // e[2]=1 numa partida de reforço: o perfil sai como o de qualquer jogador
+  return { id: '', bot: !dis, name: e[0], frame: null, banner: null, color: null, title: dis ? null : { n: 'BOT', c: '#7fa0ff' }, level: lvl, regionName: 'CyberArena', club: null, tier: dis ? (tr >= 500 ? { label: 'Ouro', color: '#ffd24a' } : tr >= 200 ? { label: 'Prata', color: '#c9d3e3' } : { label: 'Bronze', color: '#d08a4a' }) : { label: 'Bot da arena', color: '#7fa0ff' }, trophies: tr, pos: { global: 0, region: 0 }, peakAll: tr + 40 + (h >> 9) % 120, ranked: null,
     stats: { matches, wins, winRate: wins / matches, kpm: Math.round(kills / matches * 10) / 10, avgPlace: Math.round((4 + (h >> 11) % 80 / 10) * 10) / 10 }, recent: [], mastery: [{ char: ch, level: 1 + h % 8, trophies: Math.round(tr / 2) }], badges: [], seasonsLog: [] };
 }
 function matchSheet(x) {

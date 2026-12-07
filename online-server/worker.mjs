@@ -46,7 +46,19 @@ const profileOut = p => ({
   bestPlacement: p.best_placement ?? null, rank: rankOf(p.trophies),
 });
 
+const WS_ROUTES = new Set(['room/sync', 'room/leave', 'match/finish', 'support/ping']);
 export class CyberArenaHub extends DurableObject {
+  /* Cada mensagem do cliente é {i, p, b} (id, rota, corpo) e usa EXATAMENTE a mesma lógica do HTTP: a resposta volta como {i, s, b}. */
+  async webSocketMessage(ws, message) {
+    let m = null; try { m = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message)); } catch (_) { return; }
+    if (!m || typeof m.p !== 'string' || !WS_ROUTES.has(m.p)) { try { ws.send(JSON.stringify({ i: m && m.i, s: 400, b: '{"error":"rota inválida"}' })); } catch (_) { } return; }
+    try {
+      const res = await this.fetch(new Request('https://ws.local/api/' + m.p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(m.b || {}) }));
+      ws.send(JSON.stringify({ i: m.i, s: res.status, b: await res.text() }));
+    } catch (e) { try { ws.send(JSON.stringify({ i: m.i, s: 500, b: '{"error":"interno"}' })); } catch (_) { } }
+  }
+  webSocketClose(ws) { try { ws.close(); } catch (_) { } }
+  webSocketError() { }
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx; this.env = env;
@@ -207,16 +219,16 @@ export class CyberArenaHub extends DurableObject {
   }
   hostOf(r) { const h = [...r.members.values()].filter(m => this.live(m, 4000)).sort((a, b) => a.joined_at - b.joined_at)[0]; return h ? h.pid : null; }
   roomInfo(r, hostId, pl) {
-    return { roomId: r.id, mode: r.mode, ranked: !!r.ranked, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: Date.now(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) };
+    return { bm: !!r.bm, roomId: r.id, mode: r.mode, ranked: !!r.ranked, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: Date.now(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) };
   }
   pushEvent(r, from, type, data) { r.events.push({ id: ++this.eventSeq, from, type, data, t: Date.now() }); if (r.events.length > 600) r.events.splice(0, r.events.length - 600); }
 
   /* HISTÓRICO estilo Brawl Stars: ao fim da partida, guarda em cada jogador humano a lista dos 16 participantes (jogadores e bots) com colocação e abates. */
   attachRoster(r) {
     r.rosterDone = true; const ents = [];
-    const add = (key, n, c, human) => { const sc = (r.scores || {})[key] || {}; ents.push({ n: String(n || key).slice(0, 16), c: String(c || '').slice(0, 10), h: human ? 1 : 0, p: human ? String(key).slice(0, 8) : '', pl: sc.p | 0, k: sc.k | 0 }); };
+    const add = (key, n, c, human, fake) => { const sc = (r.scores || {})[key] || {}; ents.push({ n: String(n || key).slice(0, 16), c: String(c || '').slice(0, 10), h: human || fake ? 1 : 0, p: human ? String(key).slice(0, 8) : '', pl: sc.p | 0, k: sc.k | 0 }); };
     for (const m of r.members.values()) { const pl = this.players.get(m.pid); add(m.pid, pl && pl.name, (m.state && m.state.ch) || (pl && pl.char), true); }
-    for (const b of (r.bots || [])) if (b && b.id != null) add(String(b.id), b.name, (b.s && b.s.ch) || b.ch, false);
+    for (const b of (r.bots || [])) if (b && b.id != null) add(String(b.id), b.name, (b.s && b.s.ch) || b.ch, false, !!r.bm);
     ents.filter(e => !e.pl).sort((a, b) => b.k - a.k).forEach((e, i) => { e.pl = i + 1; });
     const ro = ents.sort((a, b) => a.pl - b.pl || b.k - a.k).slice(0, MAX_PLAYERS).map(e => e.p ? [e.n, e.c, e.h, e.pl, e.k, e.p] : [e.n, e.c, e.h, e.pl, e.k]), rm = r.id.slice(0, 8);
     for (const m of r.members.values()) { const p = this.players.get(m.pid); if (!p || !p.hist) continue; const h = p.hist.slice(0, 4).find(x => x.rm === rm); if (h) { h.ro = ro; for (let i = 15; i < p.hist.length; i++) delete p.hist[i].ro; this.dirty = true; } }
@@ -256,9 +268,11 @@ export class CyberArenaHub extends DurableObject {
     const pr = this.social.roomFor(p.id, partyId, mode, code);
     const prOk = pr && (mode !== 'battle' ? this.activeCount(pr, 10000) < MAX_PLAYERS : pr.start_at > t + 1000 && this.activeCount(pr, 8000) < MAX_PLAYERS);
     if (prOk) room = pr;
+    /* PARTIDA DE REFORÇO (estilo Brawl Stars): depois de 3 derrotas seguidas na Batalha comum, a próxima é só você contra bots mais fracos, sala privada que começa rápido. */
+    if (!room && mode === 'battle' && !ranked && !code && !partyId && (p.lossRun | 0) >= 3) { room = this.makeRoom('battle', '', t + 14000 + Math.floor(Math.random() * 8000)); room.bm = true; p.lossRun = 0; this.dirty = true; }
     if (!room && mode === 'battle') {
       for (const r of this.rooms.values()) {
-        if (r.mode !== 'battle' || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked) continue;
+        if (r.mode !== 'battle' || r.bm || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked) continue;
         const n = this.activeCount(r, 8000); if (n >= MAX_PLAYERS) continue;
         if (!code && !this.bracketOk(r, p, t)) continue;
         if (n > best || (n === best && room && r.start_at < room.start_at)) { best = n; room = r; }
@@ -326,7 +340,7 @@ export class CyberArenaHub extends DurableObject {
     const events = r.events.filter(e => e.id > since && t - e.t < 20000).slice(0, 200);
     const status = r.mode !== 'battle' ? 'open' : r.ended_at ? 'ended' : t < r.start_at ? 'waiting' : 'running';
     return {
-      serverNow: Date.now(), status, startAt: r.start_at, endAt: isBattle ? r.start_at + BATTLE_MS : null, hostId: host,
+      bm: !!r.bm, serverNow: Date.now(), status, startAt: r.start_at, endAt: isBattle ? r.start_at + BATTLE_MS : null, hostId: host,
       players: this.membersOf(r), bots: r.bots, events: events.map(e => ({ id: e.id, from: e.from, type: e.type, data: e.data })),
       cursor: events.length ? events[events.length - 1].id : since, scores: r.scores, alive: MAX_PLAYERS - r.deaths, sd: r.sd || null,
     };
@@ -355,12 +369,13 @@ export class CyberArenaHub extends DurableObject {
     const x = this.ranking.onMatch(p, {
       ranked: !!r.ranked, placement, kills, base, xpBase,
       humans: Math.max(1, this.activeCount(r, 20000)),
-      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), md: r.ranked ? 'ranked' : (r.code ? 'code' : 'battle'), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
+      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), md: r.ranked ? 'ranked' : (r.code ? 'code' : 'battle'), ...(r.bm ? { hb: 1 } : {}), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
     });
     this.clubs.onMatch(p, { placement, kills });
     if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: Date.now() + REPLAY_TTL };
     p.xp += x.xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
     p.best_placement = Math.min(p.best_placement ?? 99, placement); this.dirty = true;
+    if (!r.ranked && !r.bm && !r.code) p.lossRun = placement > 8 ? Math.min(3, (p.lossRun | 0) + 1) : 0;   // derrota = ficar na metade de baixo
     const result = { placement, kills, trophiesDelta: x.trophiesDelta, xpGain: x.xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady, ...(r.ranked ? { ranked: x.ranked } : {}) };
     m.rewarded = true; m.result = result; m.left = true;
     this.ctx.waitUntil(this.saveRemote(true).catch(() => {}));
@@ -394,6 +409,10 @@ export class CyberArenaHub extends DurableObject {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(request.url);
     const route = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
+    if (route === 'ws' && request.headers.get('Upgrade') === 'websocket' && typeof WebSocketPair !== 'undefined') {   // conexão contínua: mensagens que o servidor envia são grátis; as do jogador contam 20:1
+      const pair = new WebSocketPair(); this.ctx.acceptWebSocket(pair[1]);
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
 
     try {
       if (route === 'status' && request.method === 'GET') {   // diagnóstico: abra /api/status no navegador

@@ -306,5 +306,5 @@ export function createModeration({ players, markDirty, sid, persist, now = () =>
     throw new Bad('Rota não encontrada', 404);
   }
   const publicHandle = (route, p, body) => { switch (route) { case 'mod/report': return report(p, body || {}); case 'mod/status': return status(p); case 'mod/ack': return ack(p, body || {}); case 'mod/appeal': return appeal(p, body || {}); } throw new Bad('Rota não encontrada', 404); };
-  return { start, load, save, snapshot, restore, tick, report, gate, touch, summary, isMuted, rankFrozen, logChat, publicHandle, adminAuth, adminHandle, adminOn, Bad, state: S, find, DET, nameProblem, analyze, decide, M, CATS };
+  return { audit, start, load, save, snapshot, restore, tick, report, gate, touch, summary, isMuted, rankFrozen, logChat, publicHandle, adminAuth, adminHandle, adminOn, Bad, state: S, find, DET, nameProblem, analyze, decide, M, CATS };
 }

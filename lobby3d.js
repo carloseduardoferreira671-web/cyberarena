@@ -81,7 +81,12 @@ if (center) {
   import('./modes.js').then(m => m.initModes({ S, renderMode, play: () => window.startGame() })).catch(e => console.warn('modos', e));
   refreshOnline(); setInterval(() => { if (!document.hidden) refreshOnline(); }, 10000);
 }
+const rankedLocked = () => !(S.profile && S.profile.trophies >= 300);
+window.__rankedLocked = rankedLocked;
+window.__rankedToast = rankedToast;
+function rankedToast() { const have = (S.profile && S.profile.trophies) || 0; try { document.querySelectorAll('.ax-toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'ax-toast'; t.textContent = `🔒 Ranqueada bloqueada: faltam ${Math.max(0, 300 - have)} troféus na Batalha (libera com 300).`; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); } catch (_) { } }
 function renderMode() {
+  if (S.mode === 'ranked' && rankedLocked()) { S.mode = 'battle'; try { localStorage.setItem('cyberarena.mode', 'battle'); } catch (_) { } }
   document.querySelectorAll('.mc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
   const d = $('mcDesc'); if (d) d.textContent = S.mode === 'ranked' ? 'Partida ranqueada: só valem Pontos Ranqueados (RP), fila separada por nível e prêmios exclusivos de temporada.' : S.mode === 'space' ? 'Só você no mundo espacial com 4 bots que não atacam. Teste à vontade a habilidade, o super e os poderes novos: a energia recarrega rápido e não há recarga longa.' : S.mode === 'battle' ? 'Batalha até o último de pé (sem zona, 6 minutos): troféus e XP. Se faltar gente, bots inteligentes completam os 16.' : 'Explore o Vale Esmeralda com até 16 jogadores, converse no chat e use emotes. Sem combate, entre e saia quando quiser.';
   const c = $('mcCode'); if (c) c.innerHTML = S.code ? `Sala: <b>${esc(S.code)}</b> <button class="mc-x" id="mcLeave">✕</button>` : '<span style="opacity:.6">Partida pública</span>';
@@ -120,7 +125,7 @@ window.startGame = () => {
   }
   openWorld(S.mode);
 };
-window.startRanked = () => { S.mode = 'ranked'; localStorage.setItem('cyberarena.mode', 'ranked'); renderMode(); window.startGame(); };
+window.startRanked = () => { if (rankedLocked()) { rankedToast(); return; } S.mode = 'ranked'; localStorage.setItem('cyberarena.mode', 'ranked'); renderMode(); window.startGame(); };
 window.startTraining = m => openWorld(m === 'solo' ? 'train' : 'battle', m === 'solo' ? '' : '&offline=1');
 addEventListener('message', e => {
   if (!e.data) return;
@@ -176,7 +181,9 @@ function renderProfile() {
   if ($('mcRank')) $('mcRank').textContent = `🏆 ${p.trophies} · ${r.name} ${tier} · Nv ${p.level}`;
   if ($('mcRankBtn')) $('mcRankBtn').dataset.n = p.missionsReady > 0 ? String(p.missionsReady) : '';
   if ($('arenaBadge')) $('arenaBadge').textContent = p.arenaReady > 0 ? String(p.arenaReady) : '';
-  if ($('rankedBadge')) $('rankedBadge').textContent = p.rankedReady > 0 ? String(p.rankedReady) : '';
+  { const n = p.supportReady | 0, sb = $('supBadge'); if (sb) { sb.textContent = n ? String(n) : ''; sb.classList.toggle('hidden', !n); } window.__supBadge = (k, force) => { const e = $('supBadge'); if (e && force) { e.textContent = ''; e.classList.add('hidden'); } };
+    if (n && !window.__supToast) { window.__supToast = 1; try { const t = document.createElement('div'); t.className = 'ax-toast'; t.textContent = '💬 O Suporte respondeu ao seu pedido. Abra Configurações → Suporte.'; document.body.appendChild(t); setTimeout(() => t.remove(), 5000); } catch (_) { } } }
+  { const lk = !(p.trophies >= 300), rb = $('railRanked'); if (rb) { rb.classList.toggle('rk-locked', lk); rb.title = lk ? 'Libera com 300 troféus' : ''; } if ($('rankedBadge')) $('rankedBadge').textContent = !lk && p.rankedReady > 0 ? String(p.rankedReady) : ''; }
   if ($('clubBadge')) $('clubBadge').textContent = p.club && p.club.pending > 0 ? String(p.club.pending) : '';
   const set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcT', p.trophies); set('lcR', r.name + ' ' + tier); set('lcL', p.level); set('lcW', p.wins); set('lcK', p.kills); set('lcM', p.matches);

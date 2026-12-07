@@ -5,6 +5,7 @@ import { createRanking, RANKED_UNLOCK } from './ranking.mjs';
 import { createModeration } from './moderation.mjs';
 import { createClubs } from './clubs.mjs';
 import { createReplays, REPLAY_TTL } from './replays.mjs';
+import { createSupport } from './support.mjs';
 import adminHtml from './admin.html';
 
 const MAX_PLAYERS = 16, BATTLE_MS = 8 * 60 * 1000;
@@ -127,16 +128,18 @@ export class CyberArenaHub extends DurableObject {
       this.mod.logChat(p, text, 'grupo');
     };
     this.social = createSocial({ players: this.players, rooms: this.rooms, live, rankOf, levelOf, markDirty, HttpError, cleanText, cleanCode, chatGuard });
-    await this.mod.load(); await this.clubs.load(); await this.replays.load();
+    this.support = createSupport({ players: this.players, redis: { on: () => this.remoteOn, cmd: (c, ms) => this.redisCmd(c, ms) }, key: this.RKEY, audit: (a, b, c) => this.mod.audit(a, b, c), HttpError });
+    await this.mod.load(); await this.clubs.load(); await this.replays.load(); await this.support.load();
   }
 
   async flushBackground() {
     const t = Date.now();
-    if (this.remoteOn && !this.remoteReady && t - (this.lastLoadTry || 0) > 15000) { this.lastLoadTry = t; await this.loadRemote(); if (this.remoteReady && !this.bkOk) await this.loadBackupSecret(); }   // se o Redis falhou ao ligar, tenta de novo (sem isso nada era gravado até reiniciar)
+    if (this.remoteOn && !this.remoteReady && t - (this.lastLoadTry || 0) > 15000) { this.lastLoadTry = t; await this.loadRemote(); if (this.remoteReady && !this.bkOk) await this.loadBackupSecret(); }
+    if (this.remoteOn && this.support && !this.support.isReady() && t - (this.lastSupTry || 0) > 15000) { this.lastSupTry = t; this.support.load(); }   // se o Redis falhou ao ligar, tenta de novo (sem isso nada era gravado até reiniciar)
     try { await this.ctx.storage.setAlarm(t + 10000); } catch (_) { }   // garante um último salvamento ~10 s depois da última requisição, mesmo que a sala fique parada
     if (t - this.lastSave >= 8000) {
       this.lastSave = t;
-      this.ctx.waitUntil(Promise.all([this.saveRemote(), this.mod.save(), this.clubs.save(), this.replays.saveIdx()]).catch(() => {}));
+      this.ctx.waitUntil(Promise.all([this.saveRemote(), this.mod.save(), this.clubs.save(), this.replays.saveIdx(), this.support.save()]).catch(() => {}));
     }
     if (t - this.lastModTick >= 10 * 60 * 1000) { this.lastModTick = t; try { this.mod.tick(); } catch {} }
   }
@@ -208,10 +211,21 @@ export class CyberArenaHub extends DurableObject {
   }
   pushEvent(r, from, type, data) { r.events.push({ id: ++this.eventSeq, from, type, data, t: Date.now() }); if (r.events.length > 600) r.events.splice(0, r.events.length - 600); }
 
+  /* HISTÓRICO estilo Brawl Stars: ao fim da partida, guarda em cada jogador humano a lista dos 16 participantes (jogadores e bots) com colocação e abates. */
+  attachRoster(r) {
+    r.rosterDone = true; const ents = [];
+    const add = (key, n, c, human) => { const sc = (r.scores || {})[key] || {}; ents.push({ n: String(n || key).slice(0, 16), c: String(c || '').slice(0, 10), h: human ? 1 : 0, p: human ? String(key).slice(0, 8) : '', pl: sc.p | 0, k: sc.k | 0 }); };
+    for (const m of r.members.values()) { const pl = this.players.get(m.pid); add(m.pid, pl && pl.name, (m.state && m.state.ch) || (pl && pl.char), true); }
+    for (const b of (r.bots || [])) if (b && b.id != null) add(String(b.id), b.name, (b.s && b.s.ch) || b.ch, false);
+    ents.filter(e => !e.pl).sort((a, b) => b.k - a.k).forEach((e, i) => { e.pl = i + 1; });
+    const ro = ents.sort((a, b) => a.pl - b.pl || b.k - a.k).slice(0, MAX_PLAYERS).map(e => e.p ? [e.n, e.c, e.h, e.pl, e.k, e.p] : [e.n, e.c, e.h, e.pl, e.k]), rm = r.id.slice(0, 8);
+    for (const m of r.members.values()) { const p = this.players.get(m.pid); if (!p || !p.hist) continue; const h = p.hist.slice(0, 4).find(x => x.rm === rm); if (h) { h.ro = ro; for (let i = 15; i < p.hist.length; i++) delete p.hist[i].ro; this.dirty = true; } }
+  }
   cleanup() {
     const t = Date.now(); if (t - this.lastClean < 15000) return; this.lastClean = t;
     for (const [id, r] of this.rooms) {
       r.events = r.events.filter(e => t - e.t < 120000);
+      if (r.mode === 'battle' && !r.rosterDone && ((r.ended_at && t - r.ended_at > 20000) || t - r.start_at > 1140000)) { try { this.attachRoster(r); } catch (e) { console.error('roster', e.message); } }
       if (r.mode === 'battle' && !r.replayDone && ((r.ended_at && t - r.ended_at > 25000) || t - r.start_at > 1150000)) this.replays.finalize(r);
       const anySeen = [...r.members.values()].some(m => t - m.last_seen < 600000);
       if ((r.ended_at && t - r.ended_at > 600000) || (r.mode !== 'battle' && !anySeen) || (r.mode === 'battle' && t - r.start_at > 1200000)) this.rooms.delete(id);
@@ -302,14 +316,19 @@ export class CyberArenaHub extends DurableObject {
         const s = JSON.stringify(d); if (s.length < 400) this.pushEvent(r, p.id, 'fx', d);
       }
     }
-    if (isBattle && !r.ended_at && t >= r.start_at && (t > r.start_at + BATTLE_MS + 15000 || MAX_PLAYERS - r.deaths <= 1)) { this.replays.sample(r, t, nameOfPid, true); r.ended_at = t; }
+    if (isBattle && !r.ended_at && t >= r.start_at + BATTLE_MS) {   // fim dos 8 min: prorrogação ou morte súbita na Cúpula (≤6 vivos)
+      const al = MAX_PLAYERS - r.deaths; if (!r.sd) r.sd = { sq: t, dome: 0 };
+      if (!r.sd.dome && al <= 6) r.sd.dome = t + 400;
+    }
+    const SD_END = r.start_at + BATTLE_MS + 6 * 60000 + 15000;
+    if (isBattle && !r.ended_at && t >= r.start_at && (t > SD_END || MAX_PLAYERS - r.deaths <= 1)) { this.replays.sample(r, t, nameOfPid, true); r.ended_at = t; }
     const since = Math.max(0, Math.floor(Number(body.since) || 0));
     const events = r.events.filter(e => e.id > since && t - e.t < 20000).slice(0, 200);
     const status = r.mode !== 'battle' ? 'open' : r.ended_at ? 'ended' : t < r.start_at ? 'waiting' : 'running';
     return {
       serverNow: Date.now(), status, startAt: r.start_at, endAt: isBattle ? r.start_at + BATTLE_MS : null, hostId: host,
       players: this.membersOf(r), bots: r.bots, events: events.map(e => ({ id: e.id, from: e.from, type: e.type, data: e.data })),
-      cursor: events.length ? events[events.length - 1].id : since, scores: r.scores, alive: MAX_PLAYERS - r.deaths,
+      cursor: events.length ? events[events.length - 1].id : since, scores: r.scores, alive: MAX_PLAYERS - r.deaths, sd: r.sd || null,
     };
   }
 
@@ -336,7 +355,7 @@ export class CyberArenaHub extends DurableObject {
     const x = this.ranking.onMatch(p, {
       ranked: !!r.ranked, placement, kills, base, xpBase,
       humans: Math.max(1, this.activeCount(r, 20000)),
-      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
+      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), md: r.ranked ? 'ranked' : (r.code ? 'code' : 'battle'), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
     });
     this.clubs.onMatch(p, { placement, kills });
     if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: Date.now() + REPLAY_TTL };
@@ -366,7 +385,7 @@ export class CyberArenaHub extends DurableObject {
   async alarm() {
     await this.initPromise;
     if (this.remoteOn && !this.remoteReady) await this.loadRemote();
-    await Promise.all([this.saveRemote(true), this.mod.save(), this.clubs.save(), this.replays.saveIdx()]).catch(() => { });
+    await Promise.all([this.saveRemote(true), this.mod.save(), this.clubs.save(), this.replays.saveIdx(), this.support.save()]).catch(() => { });
   }
 
   async fetch(request) {
@@ -452,7 +471,7 @@ export class CyberArenaHub extends DurableObject {
             const key = this.RKEY + ':acct:' + id, raw = await this.redisCmd(['GET', key]); if (!raw) throw new HttpError(404, 'Conta não encontrada na nuvem (só contas que já sincronizaram aparecem)');
             const acc = JSON.parse(raw), salt = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
             acc.salt = salt; acc.h = await shaHex(salt + await shaHex(pw)); acc.resetAt = Date.now(); if (this.cloudFail) this.cloudFail.delete(id);
-            await this.redisCmd(['SET', key, JSON.stringify(acc)]); return this.json(200, { ok: true, id, name: acc.name });
+            await this.redisCmd(['SET', key, JSON.stringify(acc)]); this.mod.audit(actor, 'conta:redefinir-senha', { id, nome: acc.name }); return this.json(200, { ok: true, id, name: acc.name });
           }
         }
         if (sub === 'backup') return new Response(JSON.stringify({ v: 1, at: Date.now(), players: [...this.players.values()], clubs: this.clubs.snapshot(), mod: this.mod.snapshot() }), { status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="cyberarena-backup.json"', 'cache-control': 'no-store', ...CORS } });
@@ -466,6 +485,7 @@ export class CyberArenaHub extends DurableObject {
           return this.json(200, { ok: true, players: this.players.size });
         }
         const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+        const sres = this.support.admin(sub, body, Object.fromEntries(url.searchParams), actor); if (sres !== undefined) return this.json(200, sres);
         const out = this.mod.adminHandle(sub, body, Object.fromEntries(url.searchParams), actor);
         if (sub === 'overview' && out && typeof out === 'object') { out.persist = { mode: this.remoteOn ? 'redis' : 'memória', durable: this.remoteOn && !!this.remoteReady, redis: this.remoteOn, redisOk: !!this.remoteReady, records: { jogadores: this.players.size } }; out.rank = this.ranking.diagnostics(); }
         return this.json(200, out);
@@ -505,11 +525,12 @@ export class CyberArenaHub extends DurableObject {
       this.mod.touch(p);
       const blocked = this.mod.gate(p, route);
       if (blocked) return this.json(403, blocked);
+      if (route.startsWith('support/')) return this.json(200, this.support.handle(route, p, body));
       if (route.startsWith('mod/')) return this.json(200, this.mod.publicHandle(route, p, body));
       if (route.startsWith('club/')) return this.json(200, this.clubs.handle(route, p, body));
       if (route.startsWith('rank/')) return this.json(200, this.ranking.handle(route, p, body));
       switch (route) {
-        case 'profile': return this.json(200, { ...profileOut(p), region: p.region, tierInfo: this.ranking.tierOf(p.trophies), streak: p.streak, missionsReady: this.ranking.readyCount(p), arenaReady: this.ranking.arenaReady(p), rankedReady: this.ranking.rtReady(p), mod: this.mod.summary(p), club: this.clubs.summary(p), season: this.ranking.seasonInfo() , bk: this.makeBackup(p) });
+        case 'profile': return this.json(200, { ...profileOut(p), region: p.region, tierInfo: this.ranking.tierOf(p.trophies), streak: p.streak, missionsReady: this.ranking.readyCount(p), supportReady: this.support.unreadOf(p), arenaReady: this.ranking.arenaReady(p), rankedReady: this.ranking.rtReady(p), mod: this.mod.summary(p), club: this.clubs.summary(p), season: this.ranking.seasonInfo() , bk: this.makeBackup(p) });
         case 'mm/queue': return this.json(200, this.queue(p, body));
         case 'room/sync': return this.json(200, this.sync(p, body));
         case 'room/leave': { const r = isId(body.roomId) ? this.rooms.get(body.roomId) : null; const m = r?.members.get(p.id); if (m) m.left = true; return this.json(200, { ok: true }); }

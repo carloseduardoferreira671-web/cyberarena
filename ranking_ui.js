@@ -56,8 +56,8 @@ function drawBoard(host, b, list, more = 'more') {
   const pin = `<div class="ax-pin"><div class="ax-row me"><span class="ax-pos">${mp.pos ? '#' + mp.pos : '—'}</span>${avatar(me.name, me.equipped.frame ? me.cosmetics.find(c => c.k === 'frame' && c.id === me.equipped.frame) : null)}<span class="ax-nm"><b>${esc(me.name)} (você)</b><small>${mp.pos ? (mp.inTop ? 'Dentro do Top ' + b.size : `Fora do Top ${b.size} · Top ${mp.pct}%`) : 'Jogue uma partida para entrar'} · ${b.total} jogadores</small></span><span class="ax-tr2">${unit} ${mp.trophies}</span></div></div>`;
   host.innerHTML = pod + rows + (canMore ? `<button class="ax-more" data-a="${more}">CARREGAR MAIS</button>` : `<div class="ax-note">${st.off >= b.size && b.size > 100 ? `Fim do Top ${b.size}` : 'Fim da lista'}</div>`) + pin;
 }
-async function openPlayer(id) {
-  const p = await net.publicPlayer(id); if (!p) { toast('Jogador não encontrado'); return; }
+async function openPlayer(id, preset) {
+  const p = preset || await net.publicPlayer(id); if (!p) { toast('Jogador não encontrado'); return; }
   const s = p.stats;
   const sh = sheet(`<button class="ax-x" data-x="1">✕</button><div class="ax-ban" style="background:${p.banner ? css(p.banner.c) : 'linear-gradient(120deg,#0a1a38,#14305e)'}">${avatar(p.name, p.frame, 54)}<div style="min-width:0"><div style="font:900 20px BigShoulders,Outfit;${p.color ? 'color:' + css(p.color.c) : ''}">${esc(p.name)}</div><div style="font-size:11px">${p.title ? `<span ${nameStyle(p.title)}>${esc(p.title.n)}</span> · ` : ''}Nv ${p.level} · ${esc(p.regionName)}${p.club ? ' · 🛡️ ' + esc(p.club.name) : ''}</div><div style="font-size:12px;color:${css(p.tier.color)};font-weight:900">${esc(p.tier.label)} · 🏆 ${p.trophies}</div></div></div>
   <div class="ax-chips" style="margin-bottom:7px"><span class="ax-chip">🌍 ${p.pos.global ? '#' + p.pos.global : '—'}</span><span class="ax-chip">📍 ${p.pos.region ? '#' + p.pos.region : '—'}</span><span class="ax-chip">Recorde 🏆 ${p.peakAll}</span>${p.ranked ? `<span class="ax-chip" style="color:${css(p.ranked.color)}">⚔️ ${esc(p.ranked.label)} · ${p.ranked.rp} RP</span>` : ''}</div>
@@ -65,7 +65,7 @@ async function openPlayer(id) {
   <div class="ax-2c"><div><div class="ax-h"><b>ÚLTIMAS PARTIDAS</b><small>média #${s.avgPlace ?? '—'}</small></div><div class="ax-form">${formDots(p.recent.map(x => x.pl))}</div>
   <div class="ax-h" style="margin-top:8px"><b>MAESTRIA</b></div><div class="ax-badges">${p.mastery.map(m => `<span class="ax-it" style="color:${CH[m.char][1]}">${CH[m.char][0]} Nv ${m.level} · 🏆 ${m.trophies}</span>`).join('')}</div></div>
   <div>${p.badges.length ? `<div class="ax-h"><b>EMBLEMAS</b></div><div class="ax-badges">${p.badges.map(b => `<span class="ax-it r-${esc(b.r)}">${esc(b.n)}</span>`).join('')}</div>` : ''}${p.seasonsLog.length ? `<div class="ax-h" style="margin-top:8px"><b>TEMPORADAS</b></div>${p.seasonsLog.slice(0, 3).map(l => `<div class="ax-hi" style="grid-template-columns:1fr auto"><span><b>Temporada ${l.s}</b><br><small>${esc(l.tier)}${l.gpos && l.gpos <= 1000 ? ' · Top ' + l.gpos : ''}</small></span><span class="ax-d">🏆 ${l.peak}</span></div>`).join('')}` : ''}</div></div>
-  ${p.id !== st.me.id ? `<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="ax-btn r" data-a="report" data-id="${esc(p.id)}" data-n="${esc(p.name)}">🚩 DENUNCIAR</button>${p.club ? `<button class="ax-btn s" data-a="viewclub" data-tag="${esc(p.club.tag)}">VER CLUBE</button>` : ''}</div>` : ''}`);
+  ${p.bot ? '<p style="margin-top:10px;font-size:11px;opacity:.7">🤖 Este é um bot da arena, controlado pelo jogo.</p>' : p.id !== st.me.id ? `<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="ax-btn r" data-a="report" data-id="${esc(p.id)}" data-n="${esc(p.name)}">🚩 DENUNCIAR</button>${p.club ? `<button class="ax-btn s" data-a="viewclub" data-tag="${esc(p.club.tag)}">VER CLUBE</button>` : ''}</div>` : ''}`);
   sh.addEventListener('click', e => { const r = e.target.closest('[data-a=report]'); if (r) import('./moderation_ui.js').then(m => m.reportDialog(net, { id: r.dataset.id, name: r.dataset.n })); const c = e.target.closest('[data-a=viewclub]'); if (c) { sh.remove(); window.__clubOpen = c.dataset.tag; window.openScreen('club'); } });
 }
 
@@ -98,7 +98,40 @@ async function tHist() {
   ui.body().innerHTML = '<div class="ax-note">Carregando…</div>'; const h = await call('history', { lim: 50 }); if (!h) return; const s = h.stats;
   ui.body().innerHTML = `<div class="ax-stats"><div><b>${s.matches}</b><small>PARTIDAS</small></div><div><b>${s.wins}</b><small>VITÓRIAS</small></div><div><b>${Math.round(s.winRate * 100)}%</b><small>TAXA VIT.</small></div><div><b>${s.kpm}</b><small>ABATES/PART.</small></div></div>
   <div class="ax-card"><div class="ax-ms"><span class="t">Forma recente</span><span style="font-size:10px;opacity:.7">média #${s.avgPlace ?? '—'} · melhor #${s.best ?? '—'} · 🔥 ${st.me.bestStreak} seq.</span></div><div class="ax-form">${formDots(s.form)}</div></div>
-  <div class="ax-h"><b>ÚLTIMAS PARTIDAS</b><small>${h.total} salvas · replays ficam 7 dias</small></div>` + (h.matches.length ? h.matches.map(x => `<div class="ax-hi"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${x.rk ? '⚔️ ' : ''}${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl}</b> <small style="color:${CH[x.ch] ? CH[x.ch][1] : '#fff'}">${CH[x.ch] ? CH[x.ch][0] : ''}</small><br><small>${x.k} abates · +${x.xp} XP · ${ago(x.t)} atrás${x.h > 1 ? ' · ' + x.h + ' jogadores reais' : ''}${x.b ? ' · ' + [x.b.streak ? '🔥+' + x.b.streak : '', x.b.tpBoost ? '🏆boost +' + x.b.tpBoost : '', x.b.shield ? '🛡️' + x.b.shield : '', x.b.xpBoost ? '⚡XP' : '', x.b.golden ? '⏰+' + x.b.golden : ''].filter(Boolean).join(' ') : ''}</small></span>${x.rep ? `<button class="ax-btn s" data-a="replay" data-id="${esc(x.rep)}">▶ REPLAY</button>` : '<span></span>'}<span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d}<small>${x.rk ? 'RP ' + x.tr : '🏆 ' + x.tr}</small></span></div>`).join('') : '<div class="ax-note">Nenhuma partida registrada ainda. Jogue uma Batalha!</div>');
+  <div class="ax-h"><b>HISTÓRICO DE PARTIDAS</b><small>${h.total} salvas · toque numa partida para ver todos os jogadores · replays ficam 7 dias</small></div>` + (h.matches.length ? h.matches.map((x, n) => matchCard(x, n)).join('') : '<div class="ax-note">Nenhuma partida registrada ainda. Jogue uma Batalha!</div>');
+  st.hist = h.matches;
+}
+
+
+/* ---------- HISTÓRICO: cartões, detalhes da partida e perfil de bot ---------- */
+const MODES = { ranked: ['⚔️', 'RANQUEADA', 'Fila competitiva solo · 16 jogadores · vale Pontos Ranqueados (RP)'], battle: ['🏟️', 'BATALHA', 'Battle Royale · 16 jogadores · vale troféus'], code: ['🔑', 'SALA COM CÓDIGO', 'Partida privada com código · amigos e bots · vale troféus'], train: ['🎯', 'TREINO', 'Mapa de treino · não vale troféus'] };
+const modeOf = x => MODES[x.md] || (x.rk ? MODES.ranked : MODES.battle);
+const hum = x => x.ro ? x.ro.filter(e => e[2]).length : (x.h || 1);
+const dur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+const bonusText = b => b ? [b.streak ? '🔥+' + b.streak : '', b.tpBoost ? '🏆boost +' + b.tpBoost : '', b.shield ? '🛡️' + b.shield : '', b.xpBoost ? '⚡XP' : '', b.golden ? '⏰+' + b.golden : ''].filter(Boolean).join(' ') : '';
+function matchCard(x, n) {
+  const m = modeOf(x), ch = CH[x.ch];
+  return `<div class="ax-hi hx" data-a="match" data-n="${n}" style="cursor:pointer"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${m[0]} ${m[1]}</b> <small style="color:${ch ? ch[1] : '#fff'}">${ch ? ch[0] : ''}</small><br><small>${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl} de 16 · ${x.k} abates · +${x.xp} XP · ${ago(x.t)} atrás${x.dur ? ' · ' + dur(x.dur) : ''}${hum(x) > 1 ? ' · ' + hum(x) + ' jogadores reais' : ' · você e bots'}</small></span>${x.rep ? `<button class="ax-btn s" data-a="replay" data-id="${esc(x.rep)}">▶ REPLAY</button>` : '<span></span>'}<span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d}<small>${x.rk ? 'RP ' + x.tr : '🏆 ' + x.tr}</small></span></div>`;
+}
+const hashN = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+function botProfile(e) {   // perfil de bot: gerado a partir do nome (sempre o mesmo), identificado como BOT
+  const h = hashN(e[0]), ch = CH[e[1]] ? e[1] : 'cyber', matches = 60 + h % 640, wins = Math.round(matches * (.05 + (h >> 4) % 10 / 100)), kills = Math.round(matches * (1.4 + (h >> 7) % 20 / 10)), tr = 80 + (h >> 3) % 620, lvl = 4 + h % 36;
+  return { id: '', bot: true, name: e[0], frame: null, banner: null, color: null, title: { n: 'BOT', c: '#7fa0ff' }, level: lvl, regionName: 'CyberArena', club: null, tier: { label: 'Bot da arena', color: '#7fa0ff' }, trophies: tr, pos: { global: 0, region: 0 }, peakAll: tr + 40 + (h >> 9) % 120, ranked: null,
+    stats: { matches, wins, winRate: wins / matches, kpm: Math.round(kills / matches * 10) / 10, avgPlace: Math.round((4 + (h >> 11) % 80 / 10) * 10) / 10 }, recent: [], mastery: [{ char: ch, level: 1 + h % 8, trophies: Math.round(tr / 2) }], badges: [], seasonsLog: [] };
+}
+function matchSheet(x) {
+  const m = modeOf(x), when = new Date(x.t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), ro = x.ro, me = st.me.id;
+  const rows = ro ? ro.map(e => { const c = CH[e[1]], you = e[5] && e[5] === me; return `<div class="ax-hi mr ${you ? 'you' : ''}" data-a="prof" data-bot="${e[2] ? '' : '1'}" data-i="${ro.indexOf(e)}" style="cursor:pointer;grid-template-columns:34px 1fr auto"><span class="ax-pl ${e[3] === 1 ? 'w' : e[3] <= 3 ? 't' : ''}">#${e[3]}</span><span>${avatar(e[0], null, 24)} <b style="font-size:12px">${esc(e[0])}</b>${you ? ' <small style="color:#38f2ff">(você)</small>' : ''} <small style="color:${c ? c[1] : '#fff'}">${c ? c[0] : ''}</small><br><small>${e[2] ? '👤 JOGADOR' : '🤖 BOT'}</small></span><span class="ax-d">${e[4]} ⚔️</span></div>`; }).join('') : '<div class="ax-note">Os jogadores desta partida não foram guardados (partida antiga ou servidor reiniciado).</div>';
+  const sh = sheet(`<button class="ax-x" data-x="1">✕</button><h3 style="margin:0 0 2px;font:900 20px BigShoulders,Outfit">${m[0]} ${m[1]}</h3><p style="margin:0 0 8px;font-size:12px;opacity:.8">${esc(m[2])}</p>
+   <div class="ax-stats"><div><b>#${x.pl}</b><small>COLOCAÇÃO</small></div><div><b>${x.k}</b><small>ABATES</small></div><div><b>${x.d >= 0 ? '+' : ''}${x.d}</b><small>${x.rk ? 'RP' : 'TROFÉUS'}</small></div><div><b>+${x.xp}</b><small>XP</small></div></div>
+   <p style="margin:6px 0;font-size:11px;opacity:.75">${when}${x.dur ? ' · duração ' + dur(x.dur) : ''} · ${hum(x) > 1 ? hum(x) + ' jogadores reais' : 'só você de jogador real'}${bonusText(x.b) ? ' · ' + bonusText(x.b) : ''}</p>
+   ${x.rep ? `<button class="ax-btn y" data-a="replay" data-id="${esc(x.rep)}" style="width:100%;margin-bottom:8px">▶ ASSISTIR REPLAY DA PARTIDA</button>` : '<p style="font-size:11px;opacity:.6;margin:0 0 8px">Replay indisponível (expira em 7 dias).</p>'}
+   <div class="ax-h"><b>JOGADORES DA PARTIDA</b><small>toque para ver o perfil</small></div><div style="display:grid;gap:5px">${rows}</div>`);
+  sh.addEventListener('click', e => {
+    const r = e.target.closest('[data-a=replay]'); if (r) { sh.remove(); return import('./replay_ui.js').then(m => m.openReplay(net, r.dataset.id)); }
+    const p = e.target.closest('[data-a=prof]'); if (!p || !ro) return; const en = ro[+p.dataset.i]; if (!en) return;
+    if (en[2] && en[5]) openPlayer(en[5]); else openPlayer('', botProfile(en));
+  });
 }
 
 /* ---------- PRÊMIOS ---------- */
@@ -124,6 +157,7 @@ async function onClick(e) {
   if (a === 'key') { st.key = b.dataset.k; return tRank(); }
   if (a === 'more') { b.textContent = 'Carregando…'; return loadBoard(true); }
   if (a === 'player') return openPlayer(b.dataset.id);
+  if (a === 'match') { const x = (st.hist || [])[+b.dataset.n]; if (x) matchSheet(x); return; }
   if (a === 'gotoranked') { window.openScreen('ranked'); return; }
   if (a === 'replay') { const m = await import('./replay_ui.js'); return m.openReplay(net, b.dataset.id); }
   if (a === 'account') return import('./moderation_ui.js').then(m => m.accountStatus(net));

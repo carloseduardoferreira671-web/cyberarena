@@ -224,6 +224,72 @@ function makeZone(seed) {
   }
   return { steps, total: t, at(sec) { let s = steps[0], i = 0; for (let k = 1; k < steps.length; k++) if (sec >= steps[k].wait0) { s = steps[k]; i = k; } const k = clamp((sec - s.t0) / Math.max(1e-3, s.t1 - s.t0), 0, 1); return { x: lerp(s.c0[0], s.c1[0], k), z: lerp(s.c0[1], s.c1[1], k), r: lerp(s.r0, s.r1, k), next: { x: s.c1[0], z: s.c1[1], r: s.r1 }, dps: s.dps, phase: i, shrinking: sec >= s.t0 && sec < s.t1, tNext: sec < s.t0 ? s.t0 - sec : sec < s.t1 ? s.t1 - sec : 0 }; } };
 }
+
+/* ===================== ZONA DA BATALHA + PRORROGAÇÃO + MORTE SÚBITA NA CÚPULA =====================
+   • A zona fecha BEM devagar, sempre em direção à Cúpula, e para quando chega a ZONE_R_FINAL (≈24 m): dali em diante todos são empurrados a lutar.
+   • Fim do tempo (8:00): com até DOME_CAP (6) vivos → MORTE SÚBITA: todos são teleportados para dentro da Cúpula (animação, portas fecham, ninguém se mexe),
+     lutam até sobrar 1 e uma perda lenta de vida (fraca) garante o fim. Com mais de 6 vivos → PRORROGAÇÃO: a zona final fecha mais um pouco até sobrarem 6.
+   • Online, quem decide é o servidor (G.sd vem em cada sync) para todos verem a mesma coisa ao mesmo tempo. */
+const ZONE_R_FINAL = 24, ZONE_GRACE = 45, ZONE_STOP = 400, DOME_CAP = 6, SD_FREEZE = 4.6, DOME_CLAMP = 16.5;
+const domeInfo = () => world.temple || { x: CW.LAYOUT.temple.x, z: CW.LAYOUT.temple.z, topY: 0 };
+function makeBattleZone() {
+  const T = domeInfo(), R0 = Math.max(...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => Math.hypot(sx * WD.HX - T.x, sz * WD.HZ - T.z))) + 10, span = R0 - ZONE_R_FINAL;
+  return { x: T.x, z: T.z, R0, at(sec) {
+    const total = BATTLE_LEN / 1000; let r = R0, phase = 0, label = 'ZONA FECHA EM', tNext = 0, shrinking = false, dps = 1.2;
+    if (sec < ZONE_GRACE) { tNext = ZONE_GRACE - sec; }
+    else if (sec < ZONE_STOP) { const k = (sec - ZONE_GRACE) / (ZONE_STOP - ZONE_GRACE); r = R0 - span * k; phase = 1; label = 'ZONA FECHANDO · FINAL EM'; tNext = ZONE_STOP - sec; shrinking = true; dps = 1.2 + 5 * k * k; }
+    else if (sec < total) { r = ZONE_R_FINAL; phase = 2; label = 'ZONA FINAL · FIM EM'; tNext = total - sec; dps = 6.5; }
+    else { phase = 3; const sd = G.sd; if (sd && sd.dome) { r = ZONE_R_FINAL; label = 'MORTE SÚBITA'; dps = 0; } else { const k = sd && sd.sq ? clamp((now() - sd.sq) / 60000, 0, 1) : 0; r = lerp(ZONE_R_FINAL, 12, k); label = 'PRORROGAÇÃO'; shrinking = k < 1; dps = 9; } }
+    return { x: T.x, z: T.z, r, next: { x: T.x, z: T.z, r: ZONE_R_FINAL }, dps, phase, shrinking, tNext, label };
+  } };
+}
+let domeDoors = null;
+function buildDomeDoors() {
+  if (domeDoors) return domeDoors; const TF = globalThis.CW && globalThis.CW.TF; if (!TF) return null;
+  const T = domeInfo(), AW = (world.w && world.w.AW) || 18.5, dir = [TF.s, TF.c], tan = [TF.c, -TF.s], ry = Math.atan2(TF.s, TF.c);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x2b3340, metalness: .7, roughness: .35, emissive: 0x6a3dff, emissiveIntensity: .45 });
+  const leaves = [-1, 1].map(sd => { const m = new THREE.Mesh(new THREE.BoxGeometry(2.75, 6.3, .5), mat); m.rotation.y = ry; m.castShadow = true; scene.add(m); return { m, sd }; });
+  const place = k => { const e = k * k * (3 - 2 * k), off = lerp(3.95, 1.36, e); for (const l of leaves) l.m.position.set(T.x + dir[0] * (AW + .8) + tan[0] * off * l.sd, T.topY + 3.15, T.z + dir[1] * (AW + .8) + tan[1] * off * l.sd); };
+  place(0); return (domeDoors = { place });
+}
+const hash01 = str => { let h = 2166136261; for (const c of String(str)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
+function sdTeleport() {
+  const T = domeInfo();
+  for (const a of actors.values()) {
+    if (!a.alive || (!a.simulated && a !== me)) continue;   // cada aparelho move o que ele mesmo simula; humanos remotos se movem sozinhos
+    const ang = hash01(a.id) * TAU, rad = 4 + hash01(a.id + 'r') * 9, x = T.x + Math.cos(ang) * rad, z = T.z + Math.sin(ang) * rad;
+    try { fx.ring(a.x, a.y + .3, a.z, 0xb07bff, 7, .7, .2); fx.flash({ x: a.x, y: a.y + 1.2, z: a.z }, 0xd6b8ff, 6, .35); } catch (_) { }
+    a.x = x; a.z = z; a.y = world.groundAt(x, z, T.topY + 4) + .05; a.vx = a.vz = a.vy = 0; a.grounded = true; a.drop = 0; a.yaw = Math.atan2(T.x - x, T.z - z);
+    if (a.brain) { a.brain.goal = null; a.brain.target = null; a.brain.mode = 'fight'; }
+    try { fx.ring(x, a.y + .3, z, 0xb07bff, 7, .7, .2); fx.flash({ x, y: a.y + 1.2, z }, 0xd6b8ff, 6, .35); } catch (_) { }
+  }
+}
+function sdTick(dt) {
+  if (MODE !== 'battle' || !G.started || G.ended || G.phase === 'waiting') { G.frozen = false; return; }
+  const sec = battleSec(), total = BATTLE_LEN / 1000; if (sec < total) return;
+  const al = aliveCount();
+  if (net.offline || (!G.sd && sec > total + 4)) {   // offline (ou servidor antigo): o aparelho decide
+    if (!G.sd) G.sd = { sq: now(), dome: al <= DOME_CAP ? now() : 0, local: 1 }; else if (G.sd.local && !G.sd.dome && al <= DOME_CAP) G.sd.dome = now();
+  }
+  const sd = G.sd; if (!sd) return;
+  if (!sd.dome) { if (!G.otBanner) { G.otBanner = 1; banner('PRORROGAÇÃO · A ZONA FINAL FECHA MAIS', 3200); sfx('zone'); } return; }
+  const D = G.sdDome || (G.sdDome = { t0: sd.dome, tele: false, fight: false });
+  if (!D.start) { D.start = 1; banner('MORTE SÚBITA', 2600); sfx('zone'); try { powers.screenFlash('rgba(190,150,255,.85)', 1.3, .9); } catch (_) { } G.shake = Math.max(G.shake, 1.2); }
+  const el = (now() - D.t0) / 1000; if (el < 0) return;
+  G.frozen = el < SD_FREEZE;
+  if (!D.tele && el >= 1.5) { D.tele = true; sdTeleport(); try { powers.screenFlash('rgba(255,255,255,.9)', .9, .95); } catch (_) { } G.shake = Math.max(G.shake, 1.6); }
+  if (D.tele) { const dd = buildDomeDoors(); if (dd) dd.place(clamp((el - 1.7) / 2.4, 0, 1)); }
+  if (!D.fight && el >= SD_FREEZE) { D.fight = true; banner('LUTEM! ÚLTIMO DE PÉ VENCE', 2800); sfx('count'); }
+  if (!D.tele) return;
+  const T = domeInfo(), ts = Math.max(0, el - SD_FREEZE);
+  for (const a of actors.values()) {
+    if (!a.alive || (!a.simulated && a !== me)) continue;
+    const dx = a.x - T.x, dz = a.z - T.z, d = Math.hypot(dx, dz); if (d > DOME_CLAMP) { const k = DOME_CLAMP / d; a.x = T.x + dx * k; a.z = T.z + dz * k; }   // ninguém sai da Cúpula
+    if (!D.fight) continue;
+    const rate = .004 + .00028 * ts;   // perda de vida FRACA e crescente (fração da vida máxima por segundo)
+    a.hpDrain = (a.hpDrain || 0) + a.maxHp * rate * dt; if (a.hpDrain >= 1) { const m = Math.floor(a.hpDrain); a.hpDrain -= m; const keep = ts < 50 ? 1 : 0; a.hp = Math.max(keep, a.hp - m); a.lastHitT = world.time; if (a.hp <= 0) kill(a, null); }
+  }
+}
 let zoneMesh = null;
 function buildZoneMesh() {
   const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uTime: U.uTime },
@@ -416,7 +482,7 @@ const CS = globalThis.CYBER_STATS;   // mundo/js/charstats.js (carregado antes d
 const hpPct = a => a.maxHp ? a.hp / a.maxHp * 100 : a.hp;   // só para a IA/efeitos: vida como % da vida máxima
 const ME_BUFF = (() => { try { try { parent.__ensureSlot && parent.__ensureSlot(); } catch (_) { } const id = JSON.parse(localStorage.getItem('cyberarena.identity') || '{}'), c = JSON.parse(localStorage.getItem('cyberarena.chars.v1') || '{}'), ch = CS.idOf(id.char || 'nexus'); return { lvl: CS.clampL((c[ch] || {}).lvl) }; } catch (_) { return { lvl: 1 }; } })();
 
-function canFight() { return (MODE === 'battle' && G.phase === 'live') || TRAINLIKE; }
+function canFight() { return (MODE === 'battle' && G.phase === 'live' && !G.frozen) || TRAINLIKE; }
 function findTarget(a, range, cone, dir) {
   let best = null, bs = 1e9; const fx0 = dir ? dir[0] : Math.sin(a.yaw), fz0 = dir ? dir[1] : Math.cos(a.yaw);
   for (const b of enemiesOf(a)) { const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz); if (d > range || d < .01) continue; const ang = Math.acos(clamp((dx * fx0 + dz * fz0) / d, -1, 1)); if (ang > cone) continue; if (Math.abs(b.y - a.y) > 6) continue;
@@ -1748,7 +1814,8 @@ class Brain {
   }
   decide(S) {
     const a = this.a, zone = G.zone && G.phase === 'live' ? G.zone.at(battleSec()) : null;
-    const vis = enemiesOf(a).filter(b => { const d = Math.hypot(b.x - a.x, b.z - a.z); return d < 46 && (d < 7 || !envOf(a).rayBlocked(a.x, a.y + 1.8, a.z, b.x, b.y + 1.6, b.z)); });
+    const VIS = 46 + Math.min(44, battleSec() / 5);   // a visão dos bots cresce com o tempo: eles se encontram mais cedo e mais
+    const vis = enemiesOf(a).filter(b => { const d = Math.hypot(b.x - a.x, b.z - a.z); return d < VIS && (d < 7 || !envOf(a).rayBlocked(a.x, a.y + 1.8, a.z, b.x, b.y + 1.6, b.z)); });
     // não amontoar: no máximo 2 bots no mesmo humano
     const focus = new Map(); for (const b of actors.values()) if (b.brain && b !== a && b.brain.target) focus.set(b.brain.target.id, (focus.get(b.brain.target.id) || 0) + 1);
     let best = null, bs = 1e9; for (const b of vis) { const d = Math.hypot(b.x - a.x, b.z - a.z); let s = d + (hpPct(b) / 100) * 8 * S; if (b === this.hurtBy) s -= 8; if (b.kind !== 'bot' && (focus.get(b.id) || 0) >= 2 && b !== this.target) s += 25; if (b.kind !== 'bot' && hpPct(b) < 30 && G.adapt < 0) s += 10; if (s < bs) { bs = s; best = b; } }
@@ -1760,7 +1827,7 @@ class Brain {
       this.melee = (d < 5 && (S > .5 || a.charges < 1)) || (hpPct(best) < 30 && d < 8) || a.charges < 1 && d < 10; this.pref = 8 + (1 - S) * 6 + (hpPct(a) < 50 ? 4 : 0); return; }
     this.target = null;
     if (a.energy < 100 && Math.random() < .5) { const o = nearestItem(G.orbs, a, 30); if (o) { this.mode = 'loot'; this.goal = [o.x, o.z]; return; } }
-    if (!zone && MODE === 'battle' && (!this.goal || this.mode !== 'hunt' || Math.random() < .08)) {   // sem zona: caça o oponente mais próximo (bots lutam entre si, não só contra o jogador)
+    if (MODE === 'battle' && battleSec() > 15 && (!this.goal || this.mode !== 'hunt' || Math.random() < .08)) {   // sem zona: caça o oponente mais próximo (bots lutam entre si, não só contra o jogador)
       const prey = enemiesOf(a).filter(b => b.alive !== false).map(b => [Math.hypot(b.x - a.x, b.z - a.z), b]).sort((p, q) => p[0] - q[0]).slice(0, 4);
       if (prey.length && Math.random() < .85) { const [, pb] = prey[Math.floor(Math.random() * prey.length)]; const gx = pb.x + (Math.random() - .5) * 8, gz = pb.z + (Math.random() - .5) * 8; if (world.isFree(gx, gz, 1)) { this.mode = 'hunt'; this.goal = [clamp(gx, -WD.HX + 4, WD.HX - 4), clamp(gz, -WD.HZ + 4, WD.HZ - 4)]; return; } }
     }
@@ -1995,10 +2062,10 @@ function updateHud(dt) {
     if (G.phase === 'waiting') { $('tTimeL').textContent = 'INÍCIO'; $('tTime').textContent = fmt((G.startAt - now()) / 1000); }
     else if (!G.zone) { const left = Math.max(0, (G.startAt + BATTLE_LEN - now()) / 1000); $('tTimeL').textContent = 'TEMPO'; $('tTime').textContent = fmt(left); $('zoneVig').style.opacity = 0; $('zoneMsg').classList.add('hidden');
       if (left <= 0 && G.started && !G.ended) { G.ended = true; G.placement = me.alive ? aliveCount() : (G.placement || aliveCount()); G.phase = 'over'; showResults(); } }
-    else if (G.zone) { const z = G.zone.at(battleSec()); $('tTimeL').textContent = z.shrinking ? 'ZONA FECHANDO' : 'PRÓX. ZONA'; $('tTime').textContent = z.r <= 0.01 ? '0:00' : fmt(z.tNext);
-      const out = me.alive && Math.hypot(me.x - z.x, me.z - z.z) > z.r; $('zoneVig').style.opacity = out ? .8 : 0;
-      const zm = $('zoneMsg'); if (out) { zm.textContent = '⚠ FORA DA ZONA SEGURA · volte para dentro!'; zm.classList.add('warn'); zm.classList.remove('hidden'); } else if (z.shrinking) { zm.textContent = 'A zona está se fechando'; zm.classList.remove('warn'); zm.classList.remove('hidden'); } else zm.classList.add('hidden');
-      if (z.phase !== G.lastZonePhase && G.started) { G.lastZonePhase = z.phase; if (z.phase > 0) { sfx('zone'); banner('NOVA ZONA MARCADA NO MAPA', 2200); } } }
+    else if (G.zone) { const z = G.zone.at(battleSec()); $('tTimeL').textContent = z.label; $('tTime').textContent = z.phase >= 3 ? '—' : fmt(z.tNext);
+      const out = me.alive && z.phase < 4 && !(G.sdDome && G.sdDome.tele) && Math.hypot(me.x - z.x, me.z - z.z) > z.r; $('zoneVig').style.opacity = out ? .8 : 0;
+      const zm = $('zoneMsg'); if (out) { zm.textContent = '⚠ FORA DA ZONA SEGURA · volte para dentro!'; zm.classList.add('warn'); zm.classList.remove('hidden'); } else if (z.phase === 1) { zm.textContent = 'A zona está se fechando devagar rumo à Cúpula'; zm.classList.remove('warn'); zm.classList.remove('hidden'); } else if (z.phase === 2) { zm.textContent = 'Zona final: lutem pela vitória!'; zm.classList.remove('warn'); zm.classList.remove('hidden'); } else if (z.phase === 3) { zm.textContent = z.label === 'MORTE SÚBITA' ? 'Morte súbita: o último de pé vence' : 'Prorrogação: restam mais de 6, a zona fecha mais'; zm.classList.remove('warn'); zm.classList.remove('hidden'); } else zm.classList.add('hidden');
+      if (z.phase !== G.lastZonePhase && G.started) { G.lastZonePhase = z.phase; if (z.phase === 1) { sfx('zone'); banner('A ZONA COMEÇOU A FECHAR · RUMO À CÚPULA', 2600); } else if (z.phase === 2) { sfx('zone'); banner('ZONA FINAL · LUTEM!', 2600); } } }
   } else if (MODE === 'open') { $('tAlive').textContent = actors.size; $('tTimeL').textContent = 'MUNDO'; $('tTime').textContent = 'ABERTO'; }
   else { $('tTimeL').textContent = 'TREINO'; $('tTime').textContent = '∞'; }
   if (MODE === 'open' || ((MODE === 'train' || MODE === 'soccer') && !net.offline)) { const hs = [...actors.values()].filter(a => (a.kind === 'me' || a.kind === 'remote') && !a.apart), list = hs.map(a => (a.speaking ? '🎧 ' : '') + esc(a.name) + (a === me ? ' (você)' : '')); $('players').innerHTML = `<b>${hs.length}/16 ONLINE</b><br>` + list.slice(0, 8).join('<br>') + (list.length > 8 ? '<br>…' : ''); }
@@ -2064,6 +2131,7 @@ function onSync(r) {
   for (const a of [...actors.values()]) if (a.kind === 'remote' && !seen.has(a.id)) { if (MODE === 'battle' && G.started && a.alive) { G.deadSet.add(a.id); feed('Desconectou', a.name, false); checkEnd(); } if (MODE !== 'battle') chatLine('', a.name + (MODE === 'soccer' ? ' saiu do estádio' : ' saiu do mundo'), true); removeActor(a.id); }
   // bots: anfitrião simula; os outros interpolam
   const host = r.hostId === myId;
+  if (r.sd) G.sd = r.sd;
   if (MODE === 'battle' && G.started) {
     for (const b of r.bots || []) { let a = actors.get(b.id); if (!a) { a = addActor(b.id, b.name, b.skin, 'bot', b.s && b.s.ch); a.simulated = false; if (b.s) { a.x = b.s.x; a.y = b.s.y; a.z = b.s.z; } } if (!a.simulated) applyRemote(a, b.s, t); }
     if (host) for (const a of actors.values()) if (a.kind === 'bot' && !a.simulated) { a.simulated = true; a.brain = new Brain(a, botSkill(), false); a.buf = []; if (!a.alive) a.hp = 0; }
@@ -2099,7 +2167,7 @@ function botSkill() { const hs = G.room && G.room.players ? G.room.players : [];
 
 /* ===================================================== fluxo da partida ===================================================== */
 function beginBattle(players) {
-  if (G.started) return; G.started = true; G.phase = 'live'; G.zone = null; buildItems(G.seed); /* zona segura removida da batalha de 16 */
+  if (G.started) return; G.started = true; G.phase = 'live'; G.sd = null; G.sdDome = null; G.frozen = false; G.otBanner = 0; G.lastZonePhase = -1; if (MODE === 'battle') { G.zone = makeBattleZone(); if (!zoneMesh) buildZoneMesh(); zoneMesh.visible = true; } else G.zone = null; buildItems(G.seed);
   const humans = (players && players.length ? players.map(p => p.id) : [myId]); if (!humans.includes(myId)) humans.push(myId); humans.sort(); G.humansAtStart = humans;
   for (const a of [...actors.values()]) if (a.kind === 'remote' && !humans.includes(a.id)) removeActor(a.id);
   const S = slots(G.seed); placeAt(me, S[humans.indexOf(myId) % 16], true); me.lvl = ME_BUFF.lvl; me.maxHp = CS.hpAt(me.char, me.lvl); me.hp = me.maxHp; me.energy = 0; me.charges = 3;
@@ -2427,6 +2495,7 @@ function frameInner(t) {
 let pushList = [], pushCtr = 0, hudFrameCtr = 0;
 const _frus = new THREE.Frustum(), _pvm = new THREE.Matrix4(), _cSph = new THREE.Sphere();
 function tick(dt) {
+  try { sdTick(dt); } catch (e) { console.warn('sd', e); }
   // jogador local
   if (me) {
     if (me.solarSequence) updateSolarSequence(me, dt);
@@ -2435,7 +2504,7 @@ function tick(dt) {
     else if (me.velocityDuel) updateVelocityDuel(me, dt);
     else if (!me.solarVictim && !me.atlasVictim && !me.velocityDuelBy) {
       if (awayBrain && me.alive && G.phase === 'live') { awayBrain.update(dt); const b = awayBrain; stepActor(me, fdt(me, dt), b.mx, b.mz, Math.hypot(b.mx, b.mz), b.jump); }
-      else { const [mx, mz, mag] = me.alive && !me.downed && G.phase !== 'over' ? readMove() : [0, 0, 0]; stepActor(me, fdt(me, dt), mx, mz, mag, input.jump && me.alive); } }
+      else { const [mx, mz, mag] = me.alive && !me.downed && G.phase !== 'over' && !G.frozen ? readMove() : [0, 0, 0]; stepActor(me, fdt(me, dt), mx, mz, mag, input.jump && me.alive && !G.frozen); } }
     input.jump = false;
     if (me && me.hero.atlasRig && buildEmotes.char !== me.char) buildEmotes();
   }
@@ -2592,7 +2661,7 @@ function makeFieldBot() {   // adversário de linha do 1x1 contra bot: ator comu
   const a = addActor('fb-' + Math.random().toString(36).slice(2, 6), 'BOT', 'cyber', 'bot', 'cyber'); a.simulated = true; a.lvl = 5; a.maxHp = CS.hpAt(a.char, a.lvl); a.hp = a.maxHp; a.team = 2;
   a.brain = { mx: 0, mz: 0, jump: false, passive: true, home: [0, 0], update() { } }; a.grounded = true; return a;
 }
-function canFightBots() { return TRAINLIKE || MODE === 'soccer' || (MODE === 'battle' && G.phase !== 'waiting'); }
+function canFightBots() { return TRAINLIKE || MODE === 'soccer' || (MODE === 'battle' && G.phase !== 'waiting' && !G.frozen); }
 
 /* ===================================================== início ===================================================== */
 const HINTS = ['Dica: toque no minimapa para abrir o mapa completo.', 'Dica: corra até uma janela ou cerca e aperte PULO para saltar por cima.', 'Dica: a habilidade mira sozinha no inimigo mais próximo à sua frente.', 'Dica: cause dano para carregar o SUPER.', 'Dica: sem zona segura: use o mapa para caçar os últimos jogadores.', 'Dica: kits médicos verdes curam 45 de vida.'];
@@ -2669,3 +2738,5 @@ async function start() {
 requestAnimationFrame(frame); start();
 /* depuração local (só com ?dbg=1): permite testar física e o Mundo Cristal sem andar até o portal */
 if (params.get('dbg') === '1') window.__cy = { me: () => me, cam: () => camS, R: () => realm, scene, camera, renderer, realm: () => { TP.shown = true; teleport(); }, world: () => world };
+
+if (window.__ca) { window.__ca.G = G; window.__ca.actors = actors; window.__ca.getMe = () => me; window.__ca.kill = kill; }

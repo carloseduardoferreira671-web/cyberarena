@@ -90,7 +90,29 @@
     return null;
   }
   let inited = null;
-  function initNative(p) { if (!inited) inited = Promise.resolve().then(() => p.initialize ? p.initialize({ initializeForTesting: USE_TEST_IDS }) : null).catch(() => { }); return inited; }
+  /* ---------- consentimento GDPR/UMP (obrigatório na Europa / Samsung Galaxy Store) ----------
+     Roda UMA vez, ANTES de inicializar o AdMob e de carregar o primeiro anúncio. Fora da UE o formulário nem aparece (status NOT_REQUIRED).
+     Se o formulário falhar ou o plugin não tiver UMP, o jogo segue (o AdMob simplesmente não serve anúncio personalizado sem consentimento). */
+  let consentP = null, consentInfo = null;
+  function ensureConsent(p) {
+    if (consentP) return consentP;
+    consentP = (async () => {
+      try {
+        if (typeof p.requestConsentInfo !== 'function') return null;
+        let info = await p.requestConsentInfo(DEV ? { debugGeography: 1, testDeviceIdentifiers: [] } : {});   // debugGeography 1 = simula UE só em modo de teste (?adtest=1)
+        consentInfo = info;
+        if (info && info.isConsentFormAvailable && info.status === 'REQUIRED' && typeof p.showConsentForm === 'function') {
+          info = await p.showConsentForm(); consentInfo = info;
+        }
+        return info;
+      } catch (_) { return null; }
+    })();
+    return consentP;
+  }
+  function initNative(p) {
+    if (!inited) inited = ensureConsent(p).then(() => p.initialize ? p.initialize({ initializeForTesting: USE_TEST_IDS }) : null).catch(() => { });
+    return inited;
+  }
 
   function showNative(p, placement, ssv) {
     return new Promise(async resolve => {
@@ -118,7 +140,7 @@
       const fin = r => { if (done) return; done = true; clearTimeout(g); try { delete window.__adReward; delete window.__adClosed; } catch (_) { } resolve({ rewarded, reason: r || (rewarded ? 'ok' : 'closed') }); };
       const g = setTimeout(() => fin('timeout'), 180000);
       window.__adReward = () => { rewarded = true; }; window.__adClosed = () => setTimeout(() => fin(), 50); window.__adFail = () => fin('failed');
-      try { b.showRewarded(idOf(placement), ssv ? String(ssv.userId || '') : '', ssv ? String(ssv.customData || '') : ''); } catch (_) { fin('error'); }
+      try { if (!window.__bridgeConsent) { window.__bridgeConsent = 1; if (typeof b.requestConsent === 'function') b.requestConsent(); } b.showRewarded(idOf(placement), ssv ? String(ssv.userId || '') : '', ssv ? String(ssv.customData || '') : ''); } catch (_) { fin('error'); }
     });
   }
 
@@ -147,6 +169,8 @@
     IDS: PROD_IDS, TEST: USE_TEST_IDS, onPauseCbs: [], onResumeCbs: [],
     _pause: setPaused, isPaused: () => paused, isBusy: () => busy,
     hasNative: () => !!(native() || bridge()),
+    consentInfo: () => consentInfo,
+    privacyOptions: async () => { const p = native(); try { if (p && p.showPrivacyOptionsForm) await p.showPrivacyOptionsForm(); } catch (_) { } },   // botão 'Privacidade dos anúncios' (exigido pelo UMP)
     available() { return !!(native() || bridge() || ALLOW_SIMULATED); },
     async show(placement, cb) {
       cb = cb || {};

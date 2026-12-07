@@ -161,7 +161,7 @@
   let proxyBad = 0;
   function apiBase() {
     try { const o = localStorage.getItem('cyberarena.api'); if (/^https?:\/\//.test(o || '')) return o.replace(/\/*$/, '/'); } catch (_) { }
-    const h = location.hostname; if (/\.pages\.dev$/.test(h)) return 'https://cyberarena-jr3i.onrender.com/api/';
+    const h = location.hostname; if (/\.pages\.dev$/.test(h)) return 'https://cyberarena.carloseduardoferreira671.workers.dev/api/';
     return /^https?:$/.test(location.protocol) && h !== 'localhost' ? '/api/' : null;
   }
   async function viaServer(texts, sl) {          // o servidor do jogo traduz (não depende de CORS do aparelho) e guarda cache

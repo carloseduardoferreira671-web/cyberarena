@@ -24,6 +24,8 @@ html body #lobby .l2-play .ic{font-size:calc(var(--u)*19)!important}
 html body #lobby .l2-acct{left:calc(var(--u)*62)!important;bottom:calc(var(--u)*10)!important;width:calc(var(--u)*300)!important;height:calc(var(--u)*42)!important}
 html body #lobby .l2-chars{width:calc(var(--u)*150)!important}
 /* telas Arena/Clube: ocupam a tela inteira sem o preenchimento padrão das telas simples */
-#ranking .screen-safe,#club .screen-safe,#ranked .screen-safe{padding:0!important;overflow:hidden!important;inset:0!important}
-#arenaRoot,#clubRoot,#rankedRoot{position:absolute;inset:0}
+#ranking .screen-safe,#club .screen-safe,#ranked .screen-safe,#support .screen-safe{padding:0!important;overflow:hidden!important;inset:0!important}
+#arenaRoot,#clubRoot,#rankedRoot,#supportRoot{position:absolute;inset:0}
 @media (max-height:340px){html body #lobby .l2-rail button{height:calc(var(--u)*40)!important}}
+
+#railRanked{position:relative}#railRanked.rk-locked{filter:grayscale(1);opacity:.55}#railRanked.rk-locked::after{content:"🔒";position:absolute;top:1px;right:3px;font-size:14px;filter:none}

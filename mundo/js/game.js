@@ -2002,9 +2002,9 @@ function updateTags() {
   for (const a of actors.values()) {
     const focusA = G.spec || me; const d = focusA ? Math.hypot(a.x - focusA.x, a.z - focusA.z) : 99; const show = a !== me && a.alive && d < 38 && a.hero.object.visible && (!spaceSt || spaceSt.ids.has(a.id));
     if (!show) { if (a.tag) a.tag.style.display = 'none'; continue; }
-    if (!a.tag) { a.tag = document.createElement('div'); a.tag.className = 'tag' + (MODE !== 'battle' || a.kind === 'remote' && MODE !== 'battle' || mates(me, a) ? ' friend' : ''); a.tag.innerHTML = `<span></span><div class="tb"><i></i></div>`; tagLayer.appendChild(a.tag); a.tag.firstChild.textContent = a.name; }
+    if (!a.tag) { a.tag = document.createElement('div'); a.tag.className = 'tag' + (MODE !== 'battle' || a.kind === 'remote' && MODE !== 'battle' || mates(me, a) ? ' friend' : ''); a.tag.innerHTML = `<span></span><div class="tb"><i></i></div>`; tagLayer.appendChild(a.tag); a.tag.firstChild.textContent = a.name; a.tag.classList.toggle('ally', !!(G.tm && me && mates(me, a))); }
     v.set(a.x, a.y + 3.45, a.z).project(camera); if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) { a.tag.style.display = 'none'; continue; }
-    a.tag.style.display = ''; a.tag.classList.toggle('speak', !!a.speaking); a.tag.style.left = (v.x * W2 + W2) + 'px'; a.tag.style.top = (-v.y * H2 + H2) + 'px'; a.tag.style.opacity = clamp(1.4 - d / 30, .3, 1);
+    a.tag.style.display = ''; a.tag.classList.toggle('speak', !!a.speaking); a.tag.classList.toggle('ally', !!(G.tm && me && mates(me, a))); a.tag.style.left = (v.x * W2 + W2) + 'px'; a.tag.style.top = (-v.y * H2 + H2) + 'px'; a.tag.style.opacity = clamp(1.4 - d / 30, .3, 1);
     a.tag.lastChild.style.display = MODE === 'open' || MODE === 'soccer' ? 'none' : ''; a.tag.lastChild.firstChild.style.width = clamp(hpPct(a), 0, 100) + '%';
   }
 }
@@ -2165,6 +2165,7 @@ function onSync(r) {
     else if (e.type === 'hit') { const tg = actors.get(d.target); const src = actors.get(d.by); if (!tg || mates(src, tg)) continue; if (tg === me || (tg.kind === 'bot' && tg.simulated)) applyDamage(tg, Math.min(20000, d.dmg), d.by, d.kind, { kx: d.x, kz: d.z, zone: d.zn || null, knock: d.kn || null, resist: !!d.rs, stun: d.st || 0 }); else tg.hero.hitFlash(); if (src && tg === me) { /* direção do dano já aplicada */ } }
     else if (e.type === 'death') { const v = actors.get(d.victim), k = actors.get(d.killer); if (d.killer === myId && !(v && v.kind === 'bot' && v.simulated)) { me.kills++; sfx('kill'); banner('ELIMINOU ' + String(d.name || 'inimigo').toUpperCase(), 1500); } if (v && v.alive) { v.alive = false; v.hp = 0; v.hero.play('death'); } if (!G.deadSet.has(d.victim)) { G.deadSet.add(d.victim); feed(d.kname || (k ? k.name : 'Zona'), d.name || (v ? v.name : '?'), d.killer === myId); } checkEnd(); }
     else if (e.type === 'fx') { const a = actors.get(d.a); if (!a || a === me || (a.kind === 'bot' && a.simulated)) continue;
+      if (d.kind === 'stk') { stockRecv(a, d); continue; }
       if (d.kind === 'laser' && d.o && d.d) fireLaser(a, new THREE.Vector3(...d.o), new THREE.Vector3(...d.d), false);
       else if (d.kind === 'super') { a.pending.push({ t: .56, fn: () => superHit(a, true) }); if (Math.hypot(me.x - a.x, me.z - a.z) < 8 && !mates(a, me)) cineStart(a, [{ k: 'low', w: .45, d0: 5, d1: 2.6, h0: .2, h1: 1, fov0: 62, fov1: 46 }, { k: 'face', w: .55, d0: 1.8, d1: 1.2, fov: 36, side: 1 }, { k: 'victim', d: .55, d0: 6, d1: 3.5, h: 1.2, fov: 44, side: -1 }, { k: 'orbit', d: .6, r: 7, a0: .4, a1: 2.2, h: 2, fov: 54 }], { pre: .56, tgt: me, victim: me, lock: true }); }
       else if (d.kind === 'sing') doSingularity(a, null, true);
@@ -2189,6 +2190,7 @@ function botSkill() { if (G.room && G.room.bm) return .36; const hs = G.room && 
 
 /* ===================================================== fluxo da partida ===================================================== */
 function beginBattle(players) {
+  G.stk = { k: 0, o: 0 }; G.stSel = 0; _stKey = '';
   if (G.started) return; G.started = true; G.phase = 'live'; G.sd = null; G.sdDome = null; G.frozen = false; G.otBanner = 0; G.lastZonePhase = -1; if (MODE === 'battle') { G.zone = makeBattleZone(); if (!zoneMesh) buildZoneMesh(); zoneMesh.visible = true; } else G.zone = null; buildItems(G.seed);
   const humans = (players && players.length ? players.map(p => p.id) : [myId]); if (!humans.includes(myId)) humans.push(myId); humans.sort(); G.humansAtStart = humans;
   for (const a of [...actors.values()]) if (a.kind === 'remote' && !humans.includes(a.id)) removeActor(a.id);
@@ -2302,9 +2304,16 @@ function adResultBonus(res, roomId) {
     });
   };
 }
+function teamBox() {   // v247: tela de resultado em equipe — lista os colegas de time
+  if (!G.tm || !me || G.tm[me.id] === undefined) return; let box = $('rTeam'); const note = $('rNote');
+  if (!box) { box = document.createElement('div'); box.id = 'rTeam'; box.style.cssText = 'margin:8px auto 0;width:min(320px,82vw);display:flex;flex-direction:column;gap:3px'; note.parentNode.insertBefore(box, note); }
+  box.textContent = ''; const h = document.createElement('div'); h.textContent = '👥 SUA EQUIPE'; h.style.cssText = 'font:900 11px Outfit,sans-serif;letter-spacing:.08em;color:#9fd2ff;text-align:center'; box.appendChild(h);
+  for (const a of actors.values()) if (G.tm[a.id] === G.tm[me.id]) { const r = document.createElement('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:8px;background:rgba(74,168,255,.12);border:1px solid rgba(74,168,255,.35);border-radius:8px;padding:4px 9px;font:800 12px Outfit,sans-serif'; const n = document.createElement('span'), k = document.createElement('span'); n.textContent = (a === me ? 'Você' : a.name); k.textContent = (a.alive ? '✔ vivo' : '✖ eliminado') + ' · ' + (a.kills || 0) + ' ab.'; k.style.opacity = '.85'; r.append(n, k); box.appendChild(r); }
+}
 async function showResults() {
   if (G.result) return; G.result = 'pending'; const roomId = net.room && !net.offline ? net.room.roomId : null; ['ovDeath', 'ovWin'].forEach(i => $(i).classList.add('hidden'));
   const placement = G.placement || aliveCount(); $('rTitle').textContent = placement === 1 ? 'VITÓRIA!' : 'Colocação #' + placement; $('rPl').textContent = '#' + placement; $('rK').textContent = me.kills; $('ovRes').classList.remove('hidden'); $('rNote').textContent = 'Calculando recompensas…';
+  try { teamBox(); } catch (e) { console.warn('teamBox', e); }
   const res = await net.finish({ placement, kills: me.kills }); G.result = res;
   $('rPl').textContent = '#' + res.placement; $('rK').textContent = res.kills; $('rT').textContent = (res.trophiesDelta >= 0 ? '+' : '') + res.trophiesDelta + ' 🏆'; $('rT').style.color = res.trophiesDelta >= 0 ? '#7cff9a' : '#ff8a8a'; $('rX').textContent = '+' + res.xpGain;
   if (res.ranked) { $('rT').textContent = (res.ranked.rpDelta >= 0 ? '+' : '') + res.ranked.rpDelta + ' RP'; $('rT').style.color = res.ranked.rpDelta >= 0 ? '#ffd34d' : '#ff8a8a'; }
@@ -2318,14 +2327,50 @@ async function showResults() {
 }
 
 /* ===================================================== itens (coleta) ===================================================== */
+/* ===== v247: fragmentos guardados (mapas de equipe) — até 5 de cura e 5 de poder; usar em si ou no aliado (sem contato) ou enviar ao aliado ===== */
+const STK_MAX = 5; G.stk = { k: 0, o: 0 }; G.stSel = 0;
+const stockOn = () => MODE === 'battle' && !!G.tm && !!me && G.tm[me.id] !== undefined;
+function allies() { const o = []; if (!stockOn()) return o; for (const a of actors.values()) if (a !== me && a.alive && G.tm[a.id] === G.tm[me.id]) o.push(a); return o; }
+function stockApply(t, orb) { if (orb) t.energy = Math.min(100, t.energy + 40); else t.healT = 1.6; fx.emit(t.x, t.y + 1.2, t.z, 22, { color: orb ? [.8, .5, 1] : [.4, 1, .6], speed: 3, up: 2.4, life: .7 }); }
+function stockAct(act, orb) {   // act: 'me' | 'ally' | 'give'
+  if (!me || !me.alive || !stockOn()) return; const have = orb ? G.stk.o : G.stk.k; if (have <= 0) { banner('SEM FRAGMENTO', 700); return; }
+  const al = allies(), t = act === 'me' ? me : al[G.stSel % Math.max(1, al.length)]; if (!t) { banner('SEM ALIADO VIVO', 900); return; }
+  if (act !== 'give') { if (orb ? t.energy >= 99.5 : hpPct(t) >= 99.5) { banner(orb ? 'ENERGIA JÁ ESTÁ CHEIA' : 'VIDA JÁ ESTÁ CHEIA', 900); return; } }
+  if (orb) G.stk.o--; else G.stk.k--; sfx('pickup');
+  if (act === 'give' && t.kind === 'remote' && !net.offline) { net.send('fx', { kind: 'stk', a: me.id, to: t.id, orb: orb ? 1 : 0, g: 1 }); banner('ENVIADO PARA ' + String(t.name).toUpperCase(), 1100); return; }
+  if (t === me || t.simulated || net.offline || t.kind === 'bot') { stockApply(t, orb); if (t !== me) banner((act === 'give' ? 'ENVIADO PARA ' : 'USADO EM ') + String(t.name).toUpperCase(), 1100); }
+  else { net.send('fx', { kind: 'stk', a: me.id, to: t.id, orb: orb ? 1 : 0, g: 0 }); banner('USADO EM ' + String(t.name).toUpperCase(), 1100); }
+}
+function stockRecv(from, d) {   // outro jogador usou/enviou um fragmento para alguém que eu controlo
+  const t = actors.get(d.to); if (!t || !from || !mates(from, t) || !(t === me || (t.kind === 'bot' && t.simulated))) return; const orb = !!d.orb;
+  if (d.g && t === me) { if ((orb ? G.stk.o : G.stk.k) < STK_MAX) { if (orb) G.stk.o++; else G.stk.k++; sfx('pickup'); banner(`${String(from.name).toUpperCase()} ENVIOU ${orb ? 'PODER' : 'CURA'}`, 1300); } else if (!d.b) net.send('fx', { kind: 'stk', a: me.id, to: from.id, orb: d.orb, g: 1, b: 1 }); return; }
+  if (!t.alive) return; stockApply(t, orb); if (t === me) { sfx('pickup'); banner(`${String(from.name).toUpperCase()} USOU ${orb ? 'PODER' : 'CURA'} EM VOCÊ`, 1300); }
+}
+let _stEl = null, _stKey = '';
+function ensureStock() {
+  if (_stEl) return _stEl; const el = document.createElement('div'); el.id = 'stock'; el.className = 'hidden';
+  el.innerHTML = `<div class="stAl" id="stAl"></div><div class="stRow">${[['k', '💚', 'CURA'], ['o', '🔮', 'PODER']].map(([t, ic, n]) => `<div class="stG ${t}"><div class="stN"><b>${ic}</b><span id="stN_${t}">0/5</span></div><button data-s="me" data-t="${t}">EU</button><button data-s="ally" data-t="${t}">ALIADO</button><button data-s="give" data-t="${t}">ENVIAR</button></div>`).join('')}</div>`;
+  el.addEventListener('click', e => { const b = e.target.closest('button,#stAl'); if (!b) return; if (b.id === 'stAl') { G.stSel++; _stKey = ''; return; } stockAct(b.dataset.s, b.dataset.t === 'o'); _stKey = ''; });
+  $('hud').appendChild(el); return (_stEl = el);
+}
+function updateStock() {
+  const on = stockOn() && me.alive && G.phase !== 'spectate'; const el = ensureStock(); const al = on ? allies() : [];
+  const nm = al.length ? String(al[G.stSel % al.length].name) : '';
+  const key = on + '|' + G.stk.k + '|' + G.stk.o + '|' + nm + '|' + al.length; if (key === _stKey) return; _stKey = key;
+  el.classList.toggle('hidden', !on); if (!on) return;
+  $('stN_k').textContent = G.stk.k + '/' + STK_MAX; $('stN_o').textContent = G.stk.o + '/' + STK_MAX;
+  $('stAl').textContent = al.length ? '👥 ' + nm + (al.length > 1 ? ' ⟳' : '') : '👥 sem aliado vivo';
+  for (const b of el.querySelectorAll('button')) { const t = b.dataset.t, n = t === 'o' ? G.stk.o : G.stk.k; b.disabled = n <= 0 || (b.dataset.s !== 'me' && !al.length); }
+}
 function updateItems(dt) {
   for (const list of [G.kits, G.orbs]) for (const k of list) {
     if (k.t > 0) { k.t -= dt; if (k.t <= 0) k.m.visible = true; continue; }
     k.m.rotation.y += dt * 1.6; k.m.position.y = world.groundAt(k.x, k.z) + 1 + Math.sin(world.time * 2 + k.i) * .15;
     for (const a of actors.values()) { if (!a.alive || !a.simulated || a.drop) continue; if (Math.hypot(a.x - k.x, a.z - k.z) > 1.5 || Math.abs(a.y + 1 - k.m.position.y) > 2) continue;
-      const orb = list === G.orbs; if (orb ? a.energy >= 100 : a.hp >= a.maxHp) continue;
-      if (orb) a.energy = Math.min(100, a.energy + 40); else a.healT = 1.6;
-      k.t = 40; k.m.visible = false; fx.emit(k.x, k.m.position.y, k.z, 24, { color: orb ? [.8, .5, 1] : [.4, 1, .6], speed: 4, up: 2, life: .6 }); if (a === me) { sfx('pickup'); banner(orb ? '+40 ENERGIA' : 'CURANDO +' + Math.round(a.maxHp * CS.RULES.kitPct), 1000); }
+      const orb = list === G.orbs, st = a === me && stockOn() && (orb ? G.stk.o : G.stk.k) < STK_MAX;   // em mapa de equipe os fragmentos ficam guardados (máx. 5 de cada)
+      if (!st && (orb ? a.energy >= 100 : a.hp >= a.maxHp)) continue;
+      if (st) { if (orb) G.stk.o++; else G.stk.k++; } else if (orb) a.energy = Math.min(100, a.energy + 40); else a.healT = 1.6;
+      k.t = 40; k.m.visible = false; fx.emit(k.x, k.m.position.y, k.z, 24, { color: orb ? [.8, .5, 1] : [.4, 1, .6], speed: 4, up: 2, life: .6 }); if (a === me) { sfx('pickup'); banner(st ? (orb ? '+1 FRAGMENTO DE PODER' : '+1 FRAGMENTO DE CURA') : orb ? '+40 ENERGIA' : 'CURANDO +' + Math.round(a.maxHp * CS.RULES.kitPct), 1000); }
       if (!net.offline) net.send('fx', { kind: 'pick', i: k.i, orb: orb ? 1 : 0, a: a.id }); break; }
   }
 }
@@ -2615,7 +2660,7 @@ function tick(dt) {
   if (pushCtr++ % 8 === 0) pushList = [...actors.values()].sort((p, q) => Math.hypot(p.x - camS.tx, p.z - camS.tz) - Math.hypot(q.x - camS.tx, q.z - camS.tz)).slice(0, 8);
   for (const a of pushList) { if (pi >= 8) break; if (actors.get(a.id) !== a) continue; push[pi++].set(a.x, a.y, a.z, .55 + Math.min(1, a.spd / 7) * .25); } for (; pi < 8; pi++) push[pi].set(0, -999, 0, 0);
   fx.update(dt, laserCollide); SOFTBODY.begin(); powers.update(dt); SOFTBODY.end();
-  updateItems(dt);
+  updateItems(dt); updateStock();
   if (tut) tut.update(dt);
   if (zoneMesh && zoneMesh.visible && G.zone) { const z = G.zone.at(battleSec()); zoneMesh.position.set(z.x, 20, z.z); zoneMesh.scale.set(Math.max(.01, z.r), 1, Math.max(.01, z.r)); }
   if (OPEN_LITE_ON) { applyOpenFar(); world.liteHold = tourOn || !!spaceSt || ENV.realmOn; world.setAnchors(me, focus); }

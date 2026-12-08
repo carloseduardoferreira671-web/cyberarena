@@ -119,9 +119,8 @@ window.startGame = () => {
   if (S.mode === 'ranked') {   // ranqueada = Batalha com fila separada, só RP; solo (sem grupo/sala por código)
     if (window.cyberOfflineMode) { toast('A Ranqueada precisa de internet.'); return; }
     const have = (S.profile && S.profile.trophies) || 0; if (have < 250) { toast(`🔒 Ranqueada bloqueada: faltam ${250 - have} troféus na Batalha (precisa de 250).`); return; }
-    if (S.party) { toast('A Ranqueada é solo: saia do grupo para jogar.'); return; }
     if (S.code) { toast('Salas por código não valem na Ranqueada. Toque no ✕ da sala.'); return; }
-    openWorld('battle', '&ranked=1&ts=' + (Number(localStorage.getItem('cyberarena.rts')) || 1), ''); return;
+    openWorld('battle', '&ranked=1&ts=' + ([2, 4].includes(Number(localStorage.getItem('cyberarena.rts'))) ? Number(localStorage.getItem('cyberarena.rts')) : 1), ''); return;
   }
   openWorld(S.mode);
 };

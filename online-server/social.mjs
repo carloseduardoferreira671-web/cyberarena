@@ -170,7 +170,7 @@ export function createSocial({ players, rooms, live, rankOf, levelOf, markDirty,
     const party = needLeader(p);
     if (isMode(body.mode)) party.mode = body.mode;           // o líder manda o modo/código junto, sem esperar o próximo sync
     if ('code' in body) party.code = cleanCode(body.code);
-    party.start = { n: ++party.startN, mode: party.mode, code: party.code, t: now() }; party.room = null;
+    party.start = { n: ++party.startN, mode: party.mode, code: party.code, t: now() }; if ([2, 4].includes(Number(body.rts)) && party.mode === 'battle') party.start.rts = Number(body.rts); party.room = null;
     return { ok: true };
   }
   function pushSig(party, from, s) {
@@ -237,5 +237,5 @@ export function createSocial({ players, rooms, live, rankOf, levelOf, markDirty,
     }
     throw new HttpError(404, 'Rota não encontrada');
   }
-  return { handle, roomFor, setRoom, ensure, stats: () => ({ parties: parties.size, inParty: partyOf.size }) };
+  return { handle, roomFor, partyOf: pid => partyOf.get(pid) || null, setRoom, ensure, stats: () => ({ parties: parties.size, inParty: partyOf.size }) };
 }

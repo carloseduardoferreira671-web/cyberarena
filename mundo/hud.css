@@ -232,3 +232,22 @@ body.cinematic-mode .hud-secondary,body.cinematic-mode #top,body.cinematic-mode 
 
 /* v212: poderes bloqueados por nível */
 .ab.locked{display:none!important}   /* poder ainda não liberado neste nível: o botão nem aparece */
+
+/* v247: vida do aliado azul + fragmentos guardados */
+body .tag.ally>span{color:#9fd2ff}
+body .tag.ally>span::before{content:"◆ ";color:#4aa8ff}
+body .tag.ally .tb i{background:linear-gradient(180deg,#7cc0ff,#1f6bff)}
+body .tag.ally .tb{box-shadow:0 0 0 1px rgba(74,168,255,.55)}
+#stock{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(64px + var(--sa-b));z-index:4;display:flex;flex-direction:column;align-items:center;gap:3px;pointer-events:auto}
+#stock.hidden{display:none}
+#stock .stAl{font:800 10px/1 "Segoe UI",system-ui;color:#9fd2ff;background:rgba(6,9,18,.72);border:1px solid rgba(74,168,255,.5);border-radius:99px;padding:3px 9px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stock .stRow{display:flex;gap:6px}
+#stock .stG{display:flex;align-items:center;gap:3px;background:rgba(6,9,18,.7);border:1px solid rgba(255,255,255,.2);border-radius:10px;padding:3px}
+#stock .stG.k{border-color:rgba(46,224,122,.55)}#stock .stG.o{border-color:rgba(200,130,255,.6)}
+#stock .stN{display:flex;flex-direction:column;align-items:center;min-width:30px;font:900 10px/1.1 "Segoe UI",system-ui;color:#fff}
+#stock .stN b{font-size:14px}
+#stock button{font:900 9px/1 "Segoe UI",system-ui;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:7px;min-width:34px;height:30px;padding:0 4px;touch-action:manipulation}
+#stock button:active{background:rgba(255,255,255,.35)}
+#stock button:disabled{opacity:.3}
+#stock .stG.k button[data-s=ally]{border-color:#4aa8ff}#stock .stG.o button[data-s=ally]{border-color:#4aa8ff}
+@media (max-height:430px){#stock{bottom:calc(54px + var(--sa-b));transform:translateX(-50%) scale(.9);transform-origin:bottom center}}

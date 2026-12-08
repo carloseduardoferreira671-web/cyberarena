@@ -103,6 +103,10 @@ export function initParty(C) {
     if (P.ownStart) { P.ownStart = false; return; }                    // fui eu (líder) que iniciei: já abri a partida
     if (worldOpen() || P.now - st.t > 20000) return;
     const mode = st.mode === 'open' ? 'open' : st.mode === 'space' ? 'space' : 'battle'; toast(`O líder iniciou: ${MODE_NAME[mode]}`);
+    if (st.rts > 1) {   // partida Ranqueada em grupo
+      const have = (S.profile && S.profile.trophies) || 0; if (have < 250) { toast('O líder iniciou a Ranqueada, mas você ainda não a liberou (250 🏆).'); return; }
+      openWorld('battle', '&ranked=1&ts=' + st.rts, ''); return;
+    }
     openWorld(mode, '', st.code || '');
   }
 
@@ -110,6 +114,17 @@ export function initParty(C) {
   hooks.beforePlay = () => {
     const pt = P.party; if (!pt || pt.members.length < 2) return true;   // sem grupo (ou sozinho): jogo normal
     if (pt.leader !== me()) { toast('Só o líder do grupo inicia a partida'); return false; }
+    if (S.mode === 'ranked') {   // Ranqueada em grupo: o grupo inteiro entra na mesma equipe (dupla / quarteto)
+      const ts = [2, 4].includes(Number(localStorage.getItem('cyberarena.rts'))) ? Number(localStorage.getItem('cyberarena.rts')) : 1;
+      if (window.cyberOfflineMode) { toast('A Ranqueada precisa de internet.'); return false; }
+      if (ts === 1) { toast('Solo é individual: escolha DUPLA ou QUARTETO para jogar com o grupo.'); return false; }
+      if (pt.members.length > ts) { toast(`O grupo tem ${pt.members.length} jogadores e a equipe cabe ${ts}. Escolha QUARTETO ou tire alguém do grupo.`); return false; }
+      if (S.code) { toast('Salas por código não valem na Ranqueada.'); return false; }
+      const have = (S.profile && S.profile.trophies) || 0; if (have < 250) { toast(`🔒 Ranqueada bloqueada: faltam ${250 - have} troféus.`); return false; }
+      P.ownStart = true;
+      act('party/start', { mode: 'battle', code: null, rts: ts }).then(r => { if (r) openWorld('battle', '&ranked=1&ts=' + ts, ''); else P.ownStart = false; });
+      return false;
+    }
     P.ownStart = true;
     act('party/start', { mode: S.mode, code: S.code || null }).then(r => { if (r) openWorld(S.mode); else P.ownStart = false; });
     return false;

@@ -240,7 +240,11 @@ export class CyberArenaHub extends DurableObject {
     const ts = r.ts || 1; if (ts <= 1 || r.tm) return;
     const hs = [...r.members.values()].filter(m => !m.left).map(m => m.pid), T = MAX_PLAYERS / ts, tm = {}, free = Array(T).fill(ts), TD = Math.max(1, Math.min(T, Math.ceil(hs.length / ts)));   // TD = equipes que recebem humanos (os times saem completos)
     if (r.bronze) for (const id of hs.slice(0, ts)) { tm[id] = 0; free[0]--; }
-    else hs.map(id => ({ id, s: this.skillIdx(this.players.get(id), true) })).sort((a, b) => b.s - a.s).forEach((h, k) => { const rd = Math.floor(k / TD), pos = k % TD, x = rd % 2 === 0 ? pos : TD - 1 - pos; tm[h.id] = x; free[x]--; });
+    else {   // unidades = grupos de amigos (ficam juntos) ou jogadores soltos; as maiores primeiro, cada uma vai para a equipe mais fraca que ainda tem vaga
+      const us = new Map(); for (const id of hs) { const g = (this.social.partyOf && this.social.partyOf(id)) || id; if (!us.has(g)) us.set(g, []); us.get(g).push(id); }
+      const units = [...us.values()].map(ids => ({ ids: ids.slice(0, ts), s: ids.reduce((a, id) => a + this.skillIdx(this.players.get(id), true), 0) })).sort((a, b) => b.ids.length - a.ids.length || b.s - a.s), sum = Array(T).fill(0);
+      for (const u of units) { let x = -1; for (let i = 0; i < TD; i++) if (free[i] >= u.ids.length && (x < 0 || sum[i] < sum[x])) x = i; if (x < 0) for (let i = 0; i < T; i++) if (free[i] >= u.ids.length) { x = i; break; } if (x < 0) x = 0; for (const id of u.ids) { tm[id] = x; free[x]--; } sum[x] += u.s; }
+    }
     const nb = MAX_PLAYERS - Object.keys(tm).length; let x = 0;
     for (let i = 0; i < nb; i++) { while (x < T - 1 && free[x] <= 0) x++; tm['b' + i] = x; free[x]--; }
     r.tm = tm;
@@ -283,15 +287,15 @@ export class CyberArenaHub extends DurableObject {
     for (const r of this.rooms.values()) { const m = r.members.get(p.id); if (m && !m.left) m.left = true; }
     let room = null, best = -1;
     const t = Date.now();
-    const partyId = !ranked && typeof body.party === 'string' && /^[A-Z0-9]{8}$/.test(body.party) ? body.party : null;
+    const partyId = typeof body.party === 'string' && /^[A-Z0-9]{8}$/.test(body.party) ? body.party : null;
     const pr = this.social.roomFor(p.id, partyId, mode, code);
-    const prOk = pr && (mode !== 'battle' ? this.activeCount(pr, 10000) < MAX_PLAYERS : pr.start_at > t + 1000 && this.activeCount(pr, 8000) < MAX_PLAYERS);
+    const prOk = pr && (mode === 'battle' && (!!pr.ranked !== ranked || (pr.ts || 1) !== (ranked && [2, 4].includes(Number(body.ts)) ? Number(body.ts) : 1)) ? false : mode !== 'battle' ? this.activeCount(pr, 10000) < MAX_PLAYERS : pr.start_at > t + 1000 && this.activeCount(pr, 8000) < MAX_PLAYERS);
     if (prOk) room = pr;
     /* PARTIDA DE REFORÇO (estilo Brawl Stars): depois de 3 derrotas seguidas na Batalha comum, a próxima é só você contra bots mais fracos, sala privada que começa rápido. */
     /* Ranqueada em equipe: ts = tamanho do time (1 solo, 2 dupla, 4 quarteto). No Bronze os adversários são sempre bots (os colegas de time podem ser jogadores); da Prata em diante os times são de jogadores. */
     const ts = ranked && [2, 4].includes(Number(body.ts)) ? Number(body.ts) : 1, bronze = ranked && this.ranking.rtierOf((p.rk && p.rk.rp) || 0).index === 0;
-    let cap = MAX_PLAYERS; if (mode === 'battle' && !code && !partyId) cap = !ranked ? HUMAN_CAP(p.trophies | 0) : (bronze ? ts : MAX_PLAYERS);
-    if (!room && mode === 'battle' && !code && !partyId && (cap === 1 || (p.lossRun | 0) >= 3)) { room = this.makeRoom('battle', '', t + 14000 + Math.floor(Math.random() * 8000)); room.bm = true; room.cap = 1; room.ranked = ranked; room.ts = ts; room.bronze = bronze; p.lossRun = 0; this.dirty = true; }
+    let cap = MAX_PLAYERS; if (mode === 'battle' && !code && (!partyId || ranked)) cap = !ranked ? HUMAN_CAP(p.trophies | 0) : (bronze ? ts : MAX_PLAYERS);
+    if (!room && mode === 'battle' && !code && (!partyId || ranked) && (cap === 1 || (p.lossRun | 0) >= 3)) { room = this.makeRoom('battle', '', t + 14000 + Math.floor(Math.random() * 8000)); room.bm = true; room.cap = 1; room.ranked = ranked; room.ts = ts; room.bronze = bronze; p.lossRun = 0; this.dirty = true; }
     if (!room && mode === 'battle') {
       for (const r of this.rooms.values()) {
         if (r.mode !== 'battle' || r.bm || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked || (r.ts || 1) !== ts || !!r.bronze !== bronze) continue;

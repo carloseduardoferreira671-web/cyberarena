@@ -117,6 +117,7 @@ export async function buildVegetation(ctx) {
         trees.push({ x, z, r: (o.t === 'pine' ? 2.6 : 3) * s });
         canopies.push({ x, y: y + (o.t === 'pine' ? 6 : 5.8) * s, z, r: (o.t === 'pine' ? 2 : 2.8) * s, oak: o.t === 'oak' });
         tit.sol = phys.add({ type: 'circle', x, z, r, y0: y - 1, y1: y + 9 * s });
+        tit.canopy = phys.add({ type: 'circle', x, z, r: (o.t === 'pine' ? 2.2 : 2.5) * s, y0: y + (o.t === 'pine' ? 2.5 : 3.1) * s, y1: y + 9 * s, noRay: true });   // v248: a copa também é sólida (folhas não atravessam); tiros passam
       } else if (o.t === 'bush') { if ((o.seed % 100) / 100 < bush3) bushes.push({ x, y: y - 0.05, z, s: o.s * 1.15, ry: (o.seed % 628) / 100 }); }
       else if (o.t === 'rock') { const s = o.s * 0.9 * S; const rit = { x, y: y - 0.25 * s, z, s, ry: (o.seed % 628) / 100, sy: 0.8 + (o.seed % 50) / 100, kind: 'rock' }; rocks.push(rit); const top = y + s * 0.6; rit.sol = phys.add({ type: 'circle', x, z, r: s * 0.85, y0: y - 1, y1: top, vault: top - y < 1.3, floor: true }); }
       else if (o.t === 'flowers') { const r = CW.mulberry32(o.seed); const pal = [[0.9, 0.2, 0.25], [0.95, 0.85, 0.2], [0.85, 0.85, 0.95], [0.6, 0.3, 0.9], [1, 0.5, 0.15]], col = pal[(r() * pal.length) | 0];
@@ -484,7 +485,7 @@ export async function buildVegetation(ctx) {
         let t = ((it.x - ax) * dx + (it.z - az) * dz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = ax + dx * t - it.x, ez = az + dz * t - it.z;
         if (ex * ex + ez * ez > rr * rr) continue;
         if (it.kind === 'rock' && it.s < 1.2) continue;            // pedrinhas ficam; só as grandes quebram
-        it.dead = true; if (it.sol) it.sol.dead = true;
+        it.dead = true; if (it.sol) it.sol.dead = true; if (it.canopy) it.canopy.dead = true;
         for (const { m, i } of REG.get(it)) {
           m.setMatrixAt(i, _m.makeScale(0, 0, 0)); m.instanceMatrix.needsUpdate = true;
           const pr = PROPS.find(p => p.m === m); if (pr) { for (const t2 of pr.attrs) if (t2.a === m.instanceMatrix) t2.src.set(m.instanceMatrix.array.subarray(i * 16, i * 16 + 16), i * 16); pr.mats.set(m.instanceMatrix.array.subarray(i * 16, i * 16 + 16), i * 16); pr.sig = -1; }

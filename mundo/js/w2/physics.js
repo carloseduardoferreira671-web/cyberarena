@@ -75,7 +75,7 @@ export class Physics {
     let best = maxDist; const steps = Math.ceil(maxDist / 6), tmp = this._rc || (this._rc = []), seen = new Set();
     for (let k = 0; k <= steps; k++) {
       const t = Math.min(maxDist, k * 6), x = o.x + dir.x * t, z = o.z + dir.z * t;
-      for (const s of this.near(x, z, 6, tmp)) { if (seen.has(s.id) || s.noCollide) continue; seen.add(s.id); const h = this.rayHit(s, o, dir, best); if (h < best) best = h; }
+      for (const s of this.near(x, z, 6, tmp)) { if (seen.has(s.id) || s.noCollide || s.noRay) continue; seen.add(s.id); const h = this.rayHit(s, o, dir, best); if (h < best) best = h; }
       if (t > best) break;
     }
     /* terreno: marcha + refinamento */

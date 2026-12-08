@@ -114,17 +114,43 @@ CW.slopeAt = function (x, z) { const e = .8, h = CW.heightAt(x, z); return Math.
 
 /* ---------- objetos espalhados (células de 3 blocos, determinísticos) ---------- */
 const CS = 3; CW.CS = CS;
+/* v248: alamedas — árvores em fileira dos dois lados das estradas/trilhas, espaçadas igualmente (determinístico) */
+let _AV = null;
+function avenue() {
+  if (_AV) return _AV; _AV = new Map();
+  for (const rd of CW.roads) {
+    const d = rd.d; let acc = 6, n = 0;
+    for (let i = 1; i < d.length - 1; i++) {
+      acc += Math.hypot(d[i][0] - d[i - 1][0], d[i][1] - d[i - 1][1]); if (acc < 10) continue; acc = 0; n++;
+      const tx = d[i + 1][0] - d[i - 1][0], tz = d[i + 1][1] - d[i - 1][1], l = Math.hypot(tx, tz) || 1, nx = -tz / l, nz = tx / l;
+      for (const sd of [-1, 1]) {
+        const hh = hash2(i * 7 + sd + 9, n + 31, 991); if (hh < .3) continue;
+        const off = rd.hw + 3.3 + hh * .5, x = d[i][0] + nx * off * sd, z = d[i][1] + nz * off * sd;
+        if (Math.abs(x) >= HX + EXT + 4 || Math.abs(z) >= HZ + EXT + 4 || CW.freeness(x, z) < .7) continue;
+        const y = CW.heightAt(x, z); if (y > 12 || CW.slopeAt(x, z) > .9) continue;
+        const k = Math.floor(x / CS) + ',' + Math.floor(z / CS); let a = _AV.get(k); if (!a) _AV.set(k, a = []);
+        a.push({ t: hh < .36 ? 'oak' : 'pine', x, z, y, s: .85 + hh * .12, seed: (hh * 1e9) | 0 });
+      }
+    }
+  }
+  return _AV;
+}
 CW.cellObjects = function (ix, iz) {
   const out = [], r = mulberry32((hash2(ix, iz, 777) * 4294967296) | 0), jx = () => (ix + r()) * CS, jz = () => (iz + r()) * CS;
   const inWorld = (x, z) => Math.abs(x) < HX + EXT + 4 && Math.abs(z) < HZ + EXT + 4;
-  for (let k = 0; k < 2; k++) {                                   // árvores
-    const x = jx(), z = jz(), roll = r(), kind = r(); if (!inWorld(x, z)) continue;
-    const fd = CW.forestDensity(x, z); if (roll > fd * .95) continue;
-    const fr = CW.freeness(x, z); if (fr < .55) continue;
-    const h = CW.heightAt(x, z); if (h > 12 || CW.slopeAt(x, z) > 1.0) continue;
-    const ri = CW.riverInfo(x, z), nearWater = ri && ri.d - ri.hw < 9;
-    const oak = kind < (nearWater ? .55 : .2) * (1.1 - fd * .5);
-    out.push({ t: oak ? 'oak' : 'pine', x, z, y: h, s: .8 + r() * .5, seed: (r() * 1e9) | 0 });
+  { /* árvores (v248): menos e organizadas — 1 por célula em fileiras alternadas (grade com pouca variação) + alamedas ao longo das trilhas */
+    const sh = (iz & 1) ? .5 : 0, x = (ix + .5 + sh + (r() - .5) * .3) * CS, z = (iz + .5 + (r() - .5) * .3) * CS, roll = r(), kind = r();
+    if (inWorld(x, z)) {
+      const fd = CW.forestDensity(x, z);
+      if (roll <= fd * .8 && CW.freeness(x, z) >= .55) {
+        const h = CW.heightAt(x, z);
+        if (h <= 12 && CW.slopeAt(x, z) <= 1.0) {
+          const ri = CW.riverInfo(x, z), nearWater = ri && ri.d - ri.hw < 9, oak = kind < (nearWater ? .55 : .2) * (1.1 - fd * .5);
+          out.push({ t: oak ? 'oak' : 'pine', x, z, y: h, s: .78 + r() * .3, seed: (r() * 1e9) | 0 });
+        }
+      }
+    }
+    const av = avenue().get(ix + ',' + iz); if (av) for (const o of av) out.push(o);
   }
   { const x = jx(), z = jz(), roll = r(); if (inWorld(x, z)) {          // arbustos
       const fr = CW.freeness(x, z), ri = CW.riverInfo(x, z), ro = CW.roadInfo(x, z), cd = CW.campDist(x, z);

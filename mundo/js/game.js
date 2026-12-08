@@ -9,6 +9,7 @@ import { syncPBR, PBR_CFG } from './pbr.js';
 import { CamShake, PhysParticles } from './combatfx.js';
 import { loadClassic, makeCharacter, classicReady, loadAtlasGLB } from './classic.js';
 import { FIGHT } from './fightdata.js';
+import { loadGLBMesh } from './glbmesh.js';
 import { MOVES } from './moves.js';
 import { EMOTES } from './clipctl.js';
 import { SOFT as SOFTBODY } from './softbody.js';
@@ -54,10 +55,10 @@ const saveSet = () => localStorage.setItem('cyberarena.settings', JSON.stringify
 if (!localStorage.getItem('cyberarena.cameraMode.v2')) { SET.cam = 'tps'; localStorage.setItem('cyberarena.cameraMode.v2', '1'); }
 /* qualidade (mesmos níveis do outro jogo): high = SUPREMO · medium = Alto · low = Leve · ultra = Ultra leve */
 const PRESETS = {
-  high: { pr: 2, shadows: true, shadowMap: 3072, grass: 15000, grassR: 34, leaves: 320, lights: true, terrainCell: .5, aa: true },
-  medium: { pr: 1.5, shadows: true, shadowMap: 2048, grass: 9000, grassR: 28, leaves: 230, lights: true, terrainCell: .6, aa: true },
+  high: { pr: 2.25, shadows: true, shadowMap: 4096, shadowR: 48, grass: 18000, grassR: 38, leaves: 380, lights: true, terrainCell: .48, aa: true },
+  medium: { pr: 1.75, shadows: true, shadowMap: 3072, shadowR: 42, grass: 11000, grassR: 30, leaves: 280, lights: true, terrainCell: .55, aa: true },
   low: { pr: 1, shadows: true, shadowMap: 1024, grass: 4500, grassR: 22, leaves: 150, lights: false, terrainCell: .6, aa: false },
-  max: { pr: 2.5, shadows: true, shadowMap: 4096, grass: 22000, grassR: 40, leaves: 420, lights: true, terrainCell: .45, aa: true },   // MÁXIMO: tudo do SUPREMO + mais grama/folhas/sombra + cores vivas (o orçamento do aparelho ainda limita o que a GPU aguenta)
+  max: { pr: 2.75, shadows: true, shadowMap: 4096, shadowR: 40, grass: 24000, grassR: 42, leaves: 460, lights: true, terrainCell: .45, aa: true },   // MÁXIMO: tudo do SUPREMO + mais grama/folhas/sombra + cores vivas (o orçamento do aparelho ainda limita o que a GPU aguenta)
   ultra: { pr: 1, shadows: false, shadowMap: 0, grass: 0, grassR: 0, leaves: 60, lights: false, terrainCell: .8, aa: false },
 };
 const IS_APK = location.hostname === 'appassets.androidplatform.net';
@@ -69,6 +70,7 @@ if (PROBE) { const d0 = detectDevice(); if (d0.profile === 'proven') { SET.quali
 globalThis.__GPUCLASS = detectDevice().profile;   // v204: a vegetação (muitos triângulos) usa isso: celular fraco = sem sombra nas árvores e detalhe alto só bem perto
 const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detectDevice(), OPEN_LITE_ON = MODE === 'open' && isOpenLite(qName, DEV), Q = clampOpenPreset(clampPreset(PRESETS[qName], DEV), qName, DEV, MODE), ULTRA = qName === 'ultra';   // v157: OPEN_LITE_ON = Mundo Aberto em perfil leve (única condição das 4 otimizações)
 const LOW_END = shouldUseLiteMaterials(qName, DEV);
+var LOCKQ = ['medium', 'high', 'max'].includes(qName) && DEV.profile === 'unleashed';   // v248: qualidade escolhida de verdade = sem teto do aparelho, sem cortes automáticos de sombra/resolução
 const SHADOWS_CAPABLE = !!Q.shadows && !LOW_END;   // Leve/Ultra Leve e GPUs de entrada usam sombra blob, sem ShadowMap real
 const THEMES = ['classic', 'forest', 'fire']; SET.theme = THEMES.includes(SET.theme) ? SET.theme : 'classic';
 if (SET.showFps) $('fps').classList.remove('hidden');
@@ -82,7 +84,7 @@ catch (e) { $('loadTip').textContent = 'WebGL indisponível neste aparelho.'; th
 const basePR = Q.ss ? Math.min(3, Math.max(window.devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight))) : Math.min(window.devicePixelRatio || 1, Q.pr); let curPR = basePR;
 renderer.setPixelRatio(curPR); renderer.setSize(innerWidth, innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-renderer.shadowMap.enabled = SHADOWS_CAPABLE; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.enabled = SHADOWS_CAPABLE; renderer.shadowMap.type = LOCKQ ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;   // v248: sombra suave nos níveis Alto/Supremo/Máximo
 try { useHeroEnv(renderer); } catch (e) { console.warn(e); }
 PBR_CFG.gore = SET.gore !== false; PBR_CFG.aniso = qName === 'low' ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy()); globalThis.__ANISO = qName === 'ultra' ? 1 : qName === 'low' ? 2 : PBR_CFG.aniso;
 // pós-processamento cinematográfico: 0 off · 1 bloom+grading · 2 +SSAO · 3 +motion blur
@@ -144,7 +146,7 @@ function setShadowMapMode(enabled) {
 }
 const hemi = new THREE.HemisphereLight(0xc4dcff, 0x4d5b3a, 1.15); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d6, 2.9); sun.castShadow = SHADOWS_CAPABLE; scene.add(sun); scene.add(sun.target);
-if (SHADOWS_CAPABLE) { sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap); Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, near: 1, far: 220 }); sun.shadow.bias = -.0005; sun.shadow.normalBias = .04; }
+if (SHADOWS_CAPABLE) { sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap); const SR = Q.shadowR || 42; Object.assign(sun.shadow.camera, { left: -SR, right: SR, top: SR, bottom: -SR, near: 1, far: 220 }); sun.shadow.bias = -.0004; sun.shadow.normalBias = LOCKQ ? .03 : .04; sun.shadow.radius = LOCKQ ? 2.2 : 1; }
 const onResize = () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (post) post.resize(); };
 try { post = new PostFX(renderer, { tier: cineTier, samples: Q.aa && !isTouch && !Q.ss && cineTier >= 2 ? 4 : 0, vivid: cineTier >= 4 }); } catch (e) { console.warn('post', e); post = null; }
 /* v204: o pós-processamento (HDR + oclusão + borrão de movimento) era MÁXIMO em todos os aparelhos e só descia depois que a resolução chegava ao fim da escada → no celular fraco o jogo ficava pesado o tempo todo.
@@ -154,7 +156,7 @@ if (post && post.hdr && (SET.cine === 'auto' || SET.cine == null)) {
   CAL.id = (DEV.gpu || '') + '|' + screen.width + 'x' + screen.height + '|' + DEV.profile;
   let st = null; try { st = JSON.parse(localStorage.getItem(CALKEY) || 'null'); } catch (_) { }
   if (st && st.id === CAL.id && st.tier >= 0 && st.tier <= 4 && Date.now() - (st.ts || 0) < 14 * 864e5 && !params.get('cal')) { post.baseTier = st.tier; post.setTier(st.tier); }
-  else { const prior = DEV.profile === 'low' ? 2 : DEV.profile === 'mid' ? 3 : 4; post.baseTier = prior; post.setTier(prior); CAL.on = !params.get('nocal'); }
+  else { const prior = DEV.profile === 'low' ? 2 : DEV.profile === 'mid' ? 3 : 4; post.baseTier = prior; post.setTier(prior); CAL.on = !params.get('nocal') && !LOCKQ; }
 }
 // GI aproximada: reflexos do céu (IBL fraco) + luz de rebatimento vinda do chão, na cor do solo
 try { const env = heroEnv(); if (env) { scene.environment = env; scene.environmentIntensity = .22; } } catch (e) { }
@@ -213,7 +215,7 @@ const enemiesOf = a => [...actors.values()].filter(b => b !== a && b.alive && !b
 
 /* ===================================================== estado da partida ===================================================== */
 const BATTLE_LEN = 480000;   // duração da Batalha de 16 (8 min)
-const G = { phase: 'loading', room: null, startAt: 0, endAt: 0, seed: 1, deadSet: new Set(), placement: 0, killer: null, specIdx: 0, spec: null, kits: [], orbs: [], zone: null, zoneDmgT: 0, started: false, ended: false, result: null, shake: 0, humansAtStart: [], adapt: 0, lastZonePhase: -1 };
+const G = { phase: 'loading', room: null, startAt: 0, endAt: 0, seed: 1, deadSet: new Set(), placement: 0, killer: null, specIdx: 0, spec: null, kits: [], orbs: [], revs: [], zone: null, zoneDmgT: 0, started: false, ended: false, result: null, shake: 0, humansAtStart: [], adapt: 0, lastZonePhase: -1 };
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const now = () => net.serverNow();
 
@@ -310,11 +312,30 @@ function buildZoneMesh() {
 /* ---------- itens: kits médicos e orbes de energia ---------- */
 const kitGeo = (() => { const a = new THREE.BoxGeometry(.75, .25, .25), b = new THREE.BoxGeometry(.25, .75, .25); return [a, b]; })();
 function buildItems(seed) {
-  for (const k of [...G.kits, ...G.orbs]) k.m.removeFromParent();
-  G.kits = []; G.orbs = []; const r = mulberry32(seed ^ 0x51ed);
-  const kmat = new THREE.MeshStandardMaterial({ color: 0x2ee07a, emissive: 0x16a050, emissiveIntensity: 1.2, roughness: .3 }), omat = new THREE.MeshStandardMaterial({ color: 0xc07bff, emissive: 0x8b3dff, emissiveIntensity: 1.8, roughness: .2 });
-  for (let i = 0; i < 44; i++) { const [x, z] = world.randomSpot(r), g = new THREE.Group(); for (const geo of kitGeo) g.add(new THREE.Mesh(geo, kmat)); const base = new THREE.Mesh(new THREE.CylinderGeometry(.55, .65, .12, 24), new THREE.MeshStandardMaterial({ color: 0x2a3340, metalness: .6, roughness: .4 })); base.position.y = -.85; g.add(base); g.position.set(x, world.groundAt(x, z) + 1, z); scene.add(g); G.kits.push({ i, x, z, m: g, t: 0 }); }
-  for (let i = 0; i < 28; i++) { const [x, z] = world.randomSpot(r), m = new THREE.Mesh(new THREE.IcosahedronGeometry(.32, 2), omat); m.position.set(x, world.groundAt(x, z) + 1.1, z); scene.add(m); G.orbs.push({ i, x, z, m, t: 0 }); }
+  for (const k of [...G.kits, ...G.orbs, ...G.revs]) k.m.removeFromParent();
+  G.kits = []; G.orbs = []; G.revs = []; const r = mulberry32(seed ^ 0x51ed);
+  const mk = (n, list) => { for (let i = 0; i < n; i++) { const [x, z] = world.randomSpot(r), g = new THREE.Group(); g.position.set(x, world.groundAt(x, z) + 1.1, z); g.visible = false; scene.add(g); list.push({ i, x, z, m: g, t: 0 }); } };
+  mk(64, G.kits); mk(42, G.orbs); mk(18, G.revs); applyCores();
+}
+/* v248: núcleos 3D (cura / poder / reviver) — modelos do jogo (≈3,4 mil triângulos, textura 512 compartilhada) */
+const _coreRing = new THREE.RingGeometry(.34, .5, 28), _ringM = {};
+function ringMat(k) { return _ringM[k] || (_ringM[k] = new THREE.MeshBasicMaterial({ color: k === 'r' ? 0x4adfff : k === 'o' ? 0xc07bff : 0x2ee07a, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide })); }
+let _cores = null;
+function loadCores() {
+  if (_cores) return _cores;
+  _cores = Promise.all(['heal', 'power', 'revive'].map(n => loadGLBMesh(new URL('../models/core_' + n + '.glb', import.meta.url).href))).then(([a, b, c]) => {
+    const M = a.maps, mat = LOW_END ? new THREE.MeshLambertMaterial({ map: M.map, emissive: 0xffffff, emissiveMap: M.map, emissiveIntensity: .6 })
+      : new THREE.MeshStandardMaterial({ map: M.map, metalnessMap: M.mr, roughnessMap: M.mr, normalMap: M.normalMap, metalness: 1, roughness: 1, emissive: 0xffffff, emissiveMap: M.map, emissiveIntensity: .55 });
+    for (const o of [b, c]) for (const t of Object.values(o.maps)) if (t) t.dispose();   // o atlas é o mesmo nos 3 arquivos
+    return { k: a.geo, o: b.geo, r: c.geo, mat };
+  }).catch(e => { console.warn('núcleos 3D', e); _cores = null; return null; });
+  return _cores;
+}
+function applyCores() {
+  loadCores().then(cs => {
+    if (!cs) return;
+    for (const [list, key] of [[G.kits, 'k'], [G.orbs, 'o'], [G.revs, 'r']]) for (const it of list) if (!it.m.userData.core) { const m = new THREE.Mesh(cs[key], cs.mat); m.scale.setScalar(.9); m.frustumCulled = true; it.m.add(m); const rg = new THREE.Mesh(_coreRing, ringMat(key)); rg.rotation.x = -Math.PI / 2; rg.position.y = -.3; it.m.add(rg); it.m.userData.core = 1; }
+  });
 }
 
 /* ===================================================== entrada ===================================================== */
@@ -1762,6 +1783,7 @@ function kill(t, byId, remote) {
   const k = actors.get(byId); if (k && k !== t && !remote) { k.kills++; if (k === me) { sfx('kill', null); banner('ELIMINOU ' + t.name.toUpperCase(), 1500); } }
   if (k === me || t === me) { try { const c = t.chest(new THREE.Vector3()), mine = k === me; G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + (mine ? 520 : 380)); cineKick(mine ? 9 : 6, 0); G.shake = Math.max(G.shake, mine ? 1.2 : .9); if (post) post.kick(.05);
     fx.ring(c.x, c.y, c.z, 0xffffff, 9, .6, .2); fx.flash(c, 0xfff2cc, 5, .25); fx.emit(c.x, c.y, c.z, 60, { color: [1, .7, .3], speed: 9, up: 5, life: .9, size: .09, grav: 8, spread: 1 }); if (t === me) powers.screenFlash('rgba(255,30,20,.6)', .5, .8); } catch (_) { } }   // o momento da eliminação: câmera lenta, tranco e explosão de brasas
+  t.deadAt = world.time;
   feed(k ? k.name : 'Zona', t.name, k === me || t === me);
   if (TRAINLIKE) { setTimeout(() => { if (actors.has(t.id)) respawnDummy(t); }, 3500); return; }
   if (!remote && (t === me || (t.kind === 'bot' && t.simulated))) net.send('death', { victim: t.id, killer: byId || '', name: t.name, kname: k ? k.name : '' });
@@ -2125,7 +2147,7 @@ function applyRemote(a, s, t) {
   if (s.an && s.an[1] !== a.lastSeq) { const first = a.lastSeq === 0 && a.buf.length < 2; a.lastSeq = s.an[1]; if (!first && s.an[0] !== 'death' && s.an[0] !== 'idle') { const ft = findTarget(a, 7, 2, null); a.hero.fightTarget = ft ? ft.hero : null; a.hero.play(s.an[0]); } }
   a.crouch = !!s.cr; a.hero.crouch = a.crouch;
   a.hp = s.hp; a.energy = s.e || 0; a.kills = s.k || 0; a.drop = s.dr || 0;
-  if (s.d && a.alive) { a.alive = false; a.hero.play('death'); G.deadSet.add(a.id); }
+  if (s.d && a.alive && world.time > (a.rvT || 0)) { a.alive = false; a.hero.play('death'); G.deadSet.add(a.id); }
   if (!s.d && !a.alive && MODE !== 'battle') { a.alive = true; a.hero.play('revive'); }
 }
 function interp(a, dt) {
@@ -2164,6 +2186,7 @@ function onSync(r) {
     if (e.type === 'chat') { chatLine(d.name, d.text); sfx('chat'); }
     else if (e.type === 'hit') { const tg = actors.get(d.target); const src = actors.get(d.by); if (!tg || mates(src, tg)) continue; if (tg === me || (tg.kind === 'bot' && tg.simulated)) applyDamage(tg, Math.min(20000, d.dmg), d.by, d.kind, { kx: d.x, kz: d.z, zone: d.zn || null, knock: d.kn || null, resist: !!d.rs, stun: d.st || 0 }); else tg.hero.hitFlash(); if (src && tg === me) { /* direção do dano já aplicada */ } }
     else if (e.type === 'death') { const v = actors.get(d.victim), k = actors.get(d.killer); if (d.killer === myId && !(v && v.kind === 'bot' && v.simulated)) { me.kills++; sfx('kill'); banner('ELIMINOU ' + String(d.name || 'inimigo').toUpperCase(), 1500); } if (v && v.alive) { v.alive = false; v.hp = 0; v.hero.play('death'); } if (!G.deadSet.has(d.victim)) { G.deadSet.add(d.victim); feed(d.kname || (k ? k.name : 'Zona'), d.name || (v ? v.name : '?'), d.killer === myId); } checkEnd(); }
+    else if (e.type === 'revive') { const v = actors.get(d.victim); if (v && v !== me && !v.alive) reviveActor(v, false); }
     else if (e.type === 'fx') { const a = actors.get(d.a); if (!a || a === me || (a.kind === 'bot' && a.simulated)) continue;
       if (d.kind === 'stk') { stockRecv(a, d); continue; }
       if (d.kind === 'laser' && d.o && d.d) fireLaser(a, new THREE.Vector3(...d.o), new THREE.Vector3(...d.d), false);
@@ -2182,7 +2205,7 @@ function onSync(r) {
       else if (d.kind === 'esc') { const sr = actors.get(d.by); a.escUntil = world.time + 2.6; if (sr && d.k === 'fist' && sr.atlasSequence) finishAtlasFist(sr, sr.atlasSequence, true); else if (sr && d.k === 'abyss' && sr.abyss && sr.abyss.finish) sr.abyss.finish(); }
       else if (d.kind === 'abyss') doAbyss(a, actors.get(d.tg) || null);
       
-      else if (d.kind === 'pick') { const list = d.orb ? G.orbs : G.kits, it = list[d.i]; if (it) { it.t = 40; it.m.visible = false; } } }
+      else if (d.kind === 'pick') { const list = d.ty === 2 ? G.revs : d.orb ? G.orbs : G.kits, it = list[d.i]; if (it) { it.t = 40; it.m.visible = false; startAbsorb(a, new THREE.Vector3(it.x, it.m.position.y, it.z), d.ty === 2 ? 2 : d.orb ? 1 : 0, false, true); } } }
   }
   if (MODE === 'battle' && G.phase === 'waiting' && r.status === 'running') beginBattle(r.players);
 }
@@ -2190,7 +2213,7 @@ function botSkill() { if (G.room && G.room.bm) return .36; const hs = G.room && 
 
 /* ===================================================== fluxo da partida ===================================================== */
 function beginBattle(players) {
-  G.stk = { k: 0, o: 0 }; G.stSel = 0; _stKey = '';
+  G.stk = { k: 0, o: 0, r: 0 }; G.bauOpen = false; _bauKey = '';
   if (G.started) return; G.started = true; G.phase = 'live'; G.sd = null; G.sdDome = null; G.frozen = false; G.otBanner = 0; G.lastZonePhase = -1; if (MODE === 'battle') { G.zone = makeBattleZone(); if (!zoneMesh) buildZoneMesh(); zoneMesh.visible = true; } else G.zone = null; buildItems(G.seed);
   const humans = (players && players.length ? players.map(p => p.id) : [myId]); if (!humans.includes(myId)) humans.push(myId); humans.sort(); G.humansAtStart = humans;
   for (const a of [...actors.values()]) if (a.kind === 'remote' && !humans.includes(a.id)) removeActor(a.id);
@@ -2327,51 +2350,118 @@ async function showResults() {
 }
 
 /* ===================================================== itens (coleta) ===================================================== */
-/* ===== v247: fragmentos guardados (mapas de equipe) — até 5 de cura e 5 de poder; usar em si ou no aliado (sem contato) ou enviar ao aliado ===== */
-const STK_MAX = 5; G.stk = { k: 0, o: 0 }; G.stSel = 0;
-const stockOn = () => MODE === 'battle' && !!G.tm && !!me && G.tm[me.id] !== undefined;
-function allies() { const o = []; if (!stockOn()) return o; for (const a of actors.values()) if (a !== me && a.alive && G.tm[a.id] === G.tm[me.id]) o.push(a); return o; }
+/* ===== v248: BAÚ MECHA — fragmentos guardados (mapas de equipe/grupo): 💚 cura e 🔮 poder (até 5) e 💠 reviver (até 2).
+   Usar em si ou no aliado (sem contato) ou enviar ao aliado. Ao pegar, o fragmento é ABSORVIDO pela mão durante ~2 s. ===== */
+const STK_MAX = { k: 5, o: 5, r: 2 }, REV_WINDOW = 45, DISINT_S = 4, ABSORB_S = 2;
+G.stk = { k: 0, o: 0, r: 0 }; G.stSel = 0; G.bauOpen = false; G.bauMode = 'use';
+const stockOn = () => MODE === 'battle' && !!me;   // v248: baú vale em toda partida (no solo só guarda e usa em si)
+function mateList() { const o = []; if (!stockOn()) return o; for (const a of actors.values()) if (a !== me && mates(me, a) && (a.alive || canRevive(a))) o.push(a); return o.slice(0, 3); }
+function canRevive(t) { return !!t && t !== me && !t.alive && !t.gone && !!t.deadAt && world.time - t.deadAt < REV_WINDOW && !G.ended && mates(me, t); }
 function stockApply(t, orb) { if (orb) t.energy = Math.min(100, t.energy + 40); else t.healT = 1.6; fx.emit(t.x, t.y + 1.2, t.z, 22, { color: orb ? [.8, .5, 1] : [.4, 1, .6], speed: 3, up: 2.4, life: .7 }); }
-function stockAct(act, orb) {   // act: 'me' | 'ally' | 'give'
-  if (!me || !me.alive || !stockOn()) return; const have = orb ? G.stk.o : G.stk.k; if (have <= 0) { banner('SEM FRAGMENTO', 700); return; }
-  const al = allies(), t = act === 'me' ? me : al[G.stSel % Math.max(1, al.length)]; if (!t) { banner('SEM ALIADO VIVO', 900); return; }
-  if (act !== 'give') { if (orb ? t.energy >= 99.5 : hpPct(t) >= 99.5) { banner(orb ? 'ENERGIA JÁ ESTÁ CHEIA' : 'VIDA JÁ ESTÁ CHEIA', 900); return; } }
-  if (orb) G.stk.o--; else G.stk.k--; sfx('pickup');
-  if (act === 'give' && t.kind === 'remote' && !net.offline) { net.send('fx', { kind: 'stk', a: me.id, to: t.id, orb: orb ? 1 : 0, g: 1 }); banner('ENVIADO PARA ' + String(t.name).toUpperCase(), 1100); return; }
-  if (t === me || t.simulated || net.offline || t.kind === 'bot') { stockApply(t, orb); if (t !== me) banner((act === 'give' ? 'ENVIADO PARA ' : 'USADO EM ') + String(t.name).toUpperCase(), 1100); }
-  else { net.send('fx', { kind: 'stk', a: me.id, to: t.id, orb: orb ? 1 : 0, g: 0 }); banner('USADO EM ' + String(t.name).toUpperCase(), 1100); }
+function reviveActor(t, announce = true) {   // revive um aliado caído (volta com 50% da vida e 3 s de proteção)
+  if (!t || t.alive) return;
+  t.alive = true; t.hp = Math.round(t.maxHp * .5); t.energy = 0; t.deadAt = 0; t.gone = false; t.rvT = world.time + 3; t.escUntil = world.time + 3; t.vx = t.vz = t.vy = 0;
+  try { t.hero.object.scale.setScalar(1); t.hero.setVisible(true); t.play('revive'); } catch (_) { }
+  G.deadSet.delete(t.id);
+  try { fx.ring(t.x, t.y + .2, t.z, 0x4adfff, 7, .7, .25); fx.emit(t.x, t.y + 1, t.z, 40, { color: [.3, .9, 1], speed: 5, up: 4, life: .9 }); } catch (_) { }
+  if (t === me) { G.phase = 'live'; G.placement = 0; G.spec = null; me.downed = false; $('ovDeath').classList.add('hidden'); banner('VOCÊ FOI REVIVIDO!', 2200); try { powers.screenFlash('rgba(74,223,255,.5)', .4, .9); } catch (_) { } }
+  if (announce && !net.offline && (t === me || (t.kind === 'bot' && t.simulated))) net.send('revive', { victim: t.id });
+}
+function stockAct(act, ty, tid) {   // act: 'use' | 'give' · ty: 'k' | 'o' | 'r' · tid: id do alvo
+  if (!me || !me.alive || !stockOn()) return; if (G.stk[ty] <= 0) { banner('SEM FRAGMENTO', 700); return; }
+  const t = tid === me.id ? me : actors.get(tid); if (!t) return; const orb = ty === 'o', remote = t.kind === 'remote' && !net.offline;
+  if (act === 'use') {
+    if (ty === 'r') { if (!canRevive(t)) { banner('SÓ DÁ PARA REVIVER UM ALIADO CAÍDO', 1200); return; } }
+    else if (!t.alive) { banner('ALIADO CAÍDO: USE 💠', 1000); return; }
+    else if (orb ? t.energy >= 99.5 : hpPct(t) >= 99.5) { banner(orb ? 'ENERGIA JÁ ESTÁ CHEIA' : 'VIDA JÁ ESTÁ CHEIA', 900); return; }
+    G.stk[ty]--; sfx('pickup');
+    if (remote) net.send('fx', { kind: 'stk', a: me.id, to: t.id, ty, g: 0 });
+    else if (ty === 'r') reviveActor(t); else stockApply(t, orb);
+    if (t !== me) banner('USADO EM ' + String(t.name).toUpperCase(), 1100);
+  } else {
+    if (t === me || !t.alive || !mates(me, t)) return;
+    if (!remote) { if (ty === 'r') { banner('ALIADO BOT NÃO GUARDA FRAGMENTO', 1100); return; } G.stk[ty]--; stockApply(t, orb); banner('ENVIADO PARA ' + String(t.name).toUpperCase(), 1100); sfx('pickup'); return; }
+    G.stk[ty]--; sfx('pickup'); net.send('fx', { kind: 'stk', a: me.id, to: t.id, ty, g: 1 }); banner('ENVIADO PARA ' + String(t.name).toUpperCase(), 1100);
+  }
 }
 function stockRecv(from, d) {   // outro jogador usou/enviou um fragmento para alguém que eu controlo
-  const t = actors.get(d.to); if (!t || !from || !mates(from, t) || !(t === me || (t.kind === 'bot' && t.simulated))) return; const orb = !!d.orb;
-  if (d.g && t === me) { if ((orb ? G.stk.o : G.stk.k) < STK_MAX) { if (orb) G.stk.o++; else G.stk.k++; sfx('pickup'); banner(`${String(from.name).toUpperCase()} ENVIOU ${orb ? 'PODER' : 'CURA'}`, 1300); } else if (!d.b) net.send('fx', { kind: 'stk', a: me.id, to: from.id, orb: d.orb, g: 1, b: 1 }); return; }
-  if (!t.alive) return; stockApply(t, orb); if (t === me) { sfx('pickup'); banner(`${String(from.name).toUpperCase()} USOU ${orb ? 'PODER' : 'CURA'} EM VOCÊ`, 1300); }
+  const t = actors.get(d.to), ty = d.ty === 'o' || d.ty === 'r' ? d.ty : 'k'; if (!t || !from || !mates(from, t) || !(t === me || (t.kind === 'bot' && t.simulated))) return;
+  if (d.g && t === me) {
+    if (G.stk[ty] < STK_MAX[ty]) { G.stk[ty]++; sfx('pickup'); banner(`${String(from.name).toUpperCase()} ENVIOU ${ty === 'o' ? 'PODER' : ty === 'r' ? 'REVIVER' : 'CURA'}`, 1300); }
+    else if (!d.b) net.send('fx', { kind: 'stk', a: me.id, to: from.id, ty, g: 1, b: 1 });   // baú cheio: devolve ao remetente
+    return;
+  }
+  if (ty === 'r') { if (!t.alive) reviveActor(t); return; }
+  if (!t.alive) return; stockApply(t, ty === 'o'); if (t === me) { sfx('pickup'); banner(`${String(from.name).toUpperCase()} USOU ${ty === 'o' ? 'PODER' : 'CURA'} EM VOCÊ`, 1300); }
 }
-let _stEl = null, _stKey = '';
-function ensureStock() {
-  if (_stEl) return _stEl; const el = document.createElement('div'); el.id = 'stock'; el.className = 'hidden';
-  el.innerHTML = `<div class="stAl" id="stAl"></div><div class="stRow">${[['k', '💚', 'CURA'], ['o', '🔮', 'PODER']].map(([t, ic, n]) => `<div class="stG ${t}"><div class="stN"><b>${ic}</b><span id="stN_${t}">0/5</span></div><button data-s="me" data-t="${t}">EU</button><button data-s="ally" data-t="${t}">ALIADO</button><button data-s="give" data-t="${t}">ENVIAR</button></div>`).join('')}</div>`;
-  el.addEventListener('click', e => { const b = e.target.closest('button,#stAl'); if (!b) return; if (b.id === 'stAl') { G.stSel++; _stKey = ''; return; } stockAct(b.dataset.s, b.dataset.t === 'o'); _stKey = ''; });
-  $('hud').appendChild(el); return (_stEl = el);
+/* ---- absorção: o fragmento voa até a mão e é absorvido em ~2 s; só então vale (guarda no baú ou cura/energia) ---- */
+const ABS = [], _abV = new THREE.Vector3(), _abGeo = new THREE.SphereGeometry(.17, 10, 8), _abMat = {};
+function startAbsorb(a, from, ty, store, visual) {
+  const col = ty === 2 ? 0x4adfff : ty === 1 ? 0xc07bff : 0x2ee07a, m = _abMat[col] || (_abMat[col] = new THREE.MeshBasicMaterial({ color: col, toneMapped: false, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const mesh = new THREE.Mesh(_abGeo, m); mesh.frustumCulled = false; mesh.position.copy(from); scene.add(mesh); ABS.push({ a, ty, store, visual, t: 0, from: from.clone(), mesh, col });
 }
-function updateStock() {
-  const on = stockOn() && me.alive && G.phase !== 'spectate'; const el = ensureStock(); const al = on ? allies() : [];
-  const nm = al.length ? String(al[G.stSel % al.length].name) : '';
-  const key = on + '|' + G.stk.k + '|' + G.stk.o + '|' + nm + '|' + al.length; if (key === _stKey) return; _stKey = key;
-  el.classList.toggle('hidden', !on); if (!on) return;
-  $('stN_k').textContent = G.stk.k + '/' + STK_MAX; $('stN_o').textContent = G.stk.o + '/' + STK_MAX;
-  $('stAl').textContent = al.length ? '👥 ' + nm + (al.length > 1 ? ' ⟳' : '') : '👥 sem aliado vivo';
-  for (const b of el.querySelectorAll('button')) { const t = b.dataset.t, n = t === 'o' ? G.stk.o : G.stk.k; b.disabled = n <= 0 || (b.dataset.s !== 'me' && !al.length); }
+function updateAbsorb(dt) {
+  for (let i = ABS.length - 1; i >= 0; i--) {
+    const q = ABS[i]; q.t += dt; const p = Math.min(1, q.t / ABSORB_S), a = q.a;
+    if (!a || !actors.has(a.id)) { scene.remove(q.mesh); ABS.splice(i, 1); continue; }
+    a.chest(_abV); const e = p * p * (3 - 2 * p), ang = p * 16, rad = (1 - e) * .55;
+    q.mesh.position.set(q.from.x + (_abV.x - q.from.x) * e + Math.cos(ang) * rad, q.from.y + (_abV.y + .1 - q.from.y) * e + Math.sin(ang * .7) * rad * .5, q.from.z + (_abV.z - q.from.z) * e + Math.sin(ang) * rad);
+    q.mesh.scale.setScalar(1.1 - .6 * p + .25 * Math.sin(p * 30)); q.mesh.rotation.y += dt * 6;
+    if (Math.random() < .35) fx.emit(q.mesh.position.x, q.mesh.position.y, q.mesh.position.z, 1, { color: q.ty === 2 ? [.3, .9, 1] : q.ty === 1 ? [.8, .5, 1] : [.4, 1, .6], speed: .6, up: .3, life: .4 });
+    if (p < 1) continue;
+    scene.remove(q.mesh); ABS.splice(i, 1);
+    try { fx.emit(_abV.x, _abV.y, _abV.z, 16, { color: q.ty === 2 ? [.3, .9, 1] : q.ty === 1 ? [.8, .5, 1] : [.4, 1, .6], speed: 2.5, up: 1.5, life: .5 }); } catch (_) { }
+    if (q.visual || !a.alive) continue;
+    const key = q.ty === 2 ? 'r' : q.ty === 1 ? 'o' : 'k';
+    if (q.store) { if (G.stk[key] < STK_MAX[key]) G.stk[key]++; if (a === me) { sfx('pickup'); banner(key === 'r' ? '+1 FRAGMENTO DE REVIVER' : key === 'o' ? '+1 FRAGMENTO DE PODER' : '+1 FRAGMENTO DE CURA', 1000); } }
+    else { if (key === 'o') a.energy = Math.min(100, a.energy + 40); else a.healT = 1.6; if (a === me) { sfx('pickup'); banner(key === 'o' ? '+40 ENERGIA' : 'CURANDO +' + Math.round(a.maxHp * CS.RULES.kitPct), 1000); } }
+  }
 }
+/* ---- baú mecha (HUD): caixinha à esquerda; toque abre o painel organizado ---- */
+let _bauEl = null, _bauKey = '';
+function ensureBau() {
+  if (_bauEl) return _bauEl; const el = document.createElement('div'); el.id = 'bau'; el.className = 'hidden';
+  el.innerHTML = `<button id="bauB" aria-label="Baú"><img src="../assests/ui/mecha_box.png" alt="" draggable="false"><b id="bauN"></b></button><div id="bauP" class="hidden"></div>`;
+  $('hud').appendChild(el); const P = el.querySelector('#bauP');
+  el.querySelector('#bauB').addEventListener('click', () => { G.bauOpen = !G.bauOpen; _bauKey = ''; });
+  P.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.m) { G.bauMode = b.dataset.m; _bauKey = ''; return; } if (b.dataset.ty) { stockAct(G.bauMode, b.dataset.ty, b.dataset.id); _bauKey = ''; } });
+  document.addEventListener('pointerdown', e => { if (G.bauOpen && !e.target.closest('#bau')) { G.bauOpen = false; _bauKey = ''; } }, true);
+  return (_bauEl = el);
+}
+function updateBau() {
+  const on = stockOn() && me.alive && G.phase === 'live'; const el = ensureBau(); const ml = on ? mateList() : [];
+  const tot = G.stk.k + G.stk.o + G.stk.r, open = on && G.bauOpen;
+  const key = on + '|' + open + '|' + G.bauMode + '|' + G.stk.k + G.stk.o + G.stk.r + '|' + ml.map(a => a.id + (a.alive ? 'a' + Math.round(hpPct(a) / 10) + Math.round(a.energy / 20) : 'd')).join(',') + '|' + Math.round(hpPct(me) / 10) + Math.round(me.energy / 20);
+  if (key === _bauKey) return; _bauKey = key;
+  el.classList.toggle('hidden', !on); const nb = el.querySelector('#bauN'); nb.textContent = tot || ''; nb.style.display = tot ? '' : 'none'; el.querySelector('#bauB').classList.toggle('full', tot > 0);
+  const P = el.querySelector('#bauP'); P.classList.toggle('hidden', !open); if (!open) return;
+  const ic = { k: '../assests/ui/core_heal.png', o: '../assests/ui/core_power.png', r: '../assests/ui/core_revive.png' }, solo = !G.tm && !PARTY, use = solo || G.bauMode === 'use';
+  const btns = (t, isMe) => ['k', 'o', 'r'].map(ty => {
+    let dis = G.stk[ty] <= 0;
+    if (!dis) { if (isMe) dis = ty === 'r' || !use || (ty === 'o' ? t.energy >= 99.5 : hpPct(t) >= 99.5); else if (use) dis = ty === 'r' ? t.alive : (!t.alive || (ty === 'o' ? t.energy >= 99.5 : hpPct(t) >= 99.5)); else dis = !t.alive || t.kind === 'bot' && ty === 'r'; }
+    return `<button data-ty="${ty}" data-id="${t.id}" ${dis ? 'disabled' : ''}><img src="${ic[ty]}" alt="" draggable="false"><i>${G.stk[ty]}</i></button>`;
+  }).join('');
+  let h = `<div class="bH"><b>BAÚ MECHA</b>${solo ? '' : `<div class="bM"><button data-m="use" class="${use ? 'on' : ''}">USAR</button><button data-m="give" class="${use ? '' : 'on'}">ENVIAR</button></div>`}</div>`;
+  if (use) h += `<div class="bR"><span class="bN">VOCÊ</span>${btns(me, true)}</div>`;
+  if (!ml.length) h += `<div class="bE">${solo ? 'Guarde fragmentos e use quando precisar' : 'sem aliado vivo'}</div>`;
+  for (const a of ml) h += `<div class="bR ${a.alive ? '' : 'dead'}"><span class="bN"><span class="nm"><u>${a.alive ? '◆' : '💀'}</u> ${String(a.name).replace(/[<>&]/g, '')}</span><em><s style="width:${a.alive ? Math.round(clamp(hpPct(a), 0, 100)) : 0}%"></s></em></span>${btns(a, false)}</div>`;
+  h += `<div class="bT">${solo ? 'Toque para usar em você.' : use ? 'Toque para usar. O núcleo azul revive aliado caído.' : 'Toque para enviar 1 ao aliado.'}</div>`;
+  P.innerHTML = h;
+}
+if (window.__ca) Object.assign(window.__ca, { ABS, stockAct, reviveActor, canRevive });
 function updateItems(dt) {
-  for (const list of [G.kits, G.orbs]) for (const k of list) {
-    if (k.t > 0) { k.t -= dt; if (k.t <= 0) k.m.visible = true; continue; }
-    k.m.rotation.y += dt * 1.6; k.m.position.y = world.groundAt(k.x, k.z) + 1 + Math.sin(world.time * 2 + k.i) * .15;
+  const team = stockOn();
+  for (const list of [G.kits, G.orbs, G.revs]) for (const k of list) {
+    const ty = list === G.revs ? 2 : list === G.orbs ? 1 : 0;
+    if (k.t > 0) { k.t -= dt; continue; }
+    const dx = k.x - camera.position.x, dz = k.z - camera.position.z; k.m.visible = dx * dx + dz * dz < 3600; k.m.rotation.y += dt * 1.6; k.m.position.y = world.groundAt(k.x, k.z) + .34 + Math.sin(world.time * 2 + k.i) * .04;
     for (const a of actors.values()) { if (!a.alive || !a.simulated || a.drop) continue; if (Math.hypot(a.x - k.x, a.z - k.z) > 1.5 || Math.abs(a.y + 1 - k.m.position.y) > 2) continue;
-      const orb = list === G.orbs, st = a === me && stockOn() && (orb ? G.stk.o : G.stk.k) < STK_MAX;   // em mapa de equipe os fragmentos ficam guardados (máx. 5 de cada)
-      if (!st && (orb ? a.energy >= 100 : a.hp >= a.maxHp)) continue;
-      if (st) { if (orb) G.stk.o++; else G.stk.k++; } else if (orb) a.energy = Math.min(100, a.energy + 40); else a.healT = 1.6;
-      k.t = 40; k.m.visible = false; fx.emit(k.x, k.m.position.y, k.z, 24, { color: orb ? [.8, .5, 1] : [.4, 1, .6], speed: 4, up: 2, life: .6 }); if (a === me) { sfx('pickup'); banner(st ? (orb ? '+1 FRAGMENTO DE PODER' : '+1 FRAGMENTO DE CURA') : orb ? '+40 ENERGIA' : 'CURANDO +' + Math.round(a.maxHp * CS.RULES.kitPct), 1000); }
-      if (!net.offline) net.send('fx', { kind: 'pick', i: k.i, orb: orb ? 1 : 0, a: a.id }); break; }
+      const key = ty === 2 ? 'r' : ty === 1 ? 'o' : 'k', st = a === me && team && G.stk[key] < STK_MAX[key];   // em mapa de equipe/grupo o fragmento fica guardado no baú
+      if (ty === 2 && !st) continue;
+      if (!st && (ty === 1 ? a.energy >= 100 : a.hp >= a.maxHp)) continue;
+      k.t = 40; k.m.visible = false; if (a === me) sfx('pickup');
+      startAbsorb(a, new THREE.Vector3(k.x, k.m.position.y, k.z), ty, st, false);
+      if (!net.offline) net.send('fx', { kind: 'pick', i: k.i, orb: ty === 1 ? 1 : 0, ty, a: a.id }); break; }
   }
 }
 
@@ -2400,7 +2490,7 @@ function updateCamera(dt) {
     if (on !== _cinOn) { _cinOn = on; cinemaMode(on); try { audio.wind(on); } catch (_) { } } }   // HUD esmaece enquanto a câmera assume o especial
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
-  { const sd = U.uSun.value, texel = shadowsOn ? 84 / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
+  { const sd = U.uSun.value, texel = shadowsOn ? 2 * (Q.shadowR || 42) / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
       fx_ = -sd.x, fy_ = -sd.y, fz_ = -sd.z, upx = -rz * fy_, upy = rz * fx_ - rx * fz_, upz = rx * fy_;                                      // eixo "cima" = direita × frente
     const a = f.x * rx + f.z * rz, b = f.x * upx + f.y * upy + f.z * upz, da = Math.round(a / texel) * texel - a, db = Math.round(b / texel) * texel - b;
     const sx = f.x + rx * da + upx * db, sy = f.y + upy * db, sz = f.z + rz * da + upz * db;
@@ -2473,7 +2563,7 @@ function monitorAutoFps(t) {
   const belowBudget = measuredFps < PERF_POLICY.lowFps && measuredFps < targetFps() * .82;
   if (belowBudget) {
     autoShadowHealthy = 0;
-    if (SHADOWS_CAPABLE && shadowsOn) { autoShadowSuppressed = true; setShadowMapMode(false); }
+    if (SHADOWS_CAPABLE && shadowsOn && !LOCKQ) { autoShadowSuppressed = true; setShadowMapMode(false); }
   } else if (measuredFps > PERF_POLICY.recoverFps) {
     autoShadowHealthy++;
     if (autoShadowSuppressed && autoShadowHealthy >= PERF_POLICY.recoverWindows && SHADOWS_CAPABLE && LADDER[aqIdx] && LADDER[aqIdx].sh) {
@@ -2503,6 +2593,7 @@ function probeFrame(ms, t) {   // 5 s de aquecimento + 12 s medidos com a partid
 function aqFrame(ms, t) {
   if (G.phase === 'loading' || document.hidden) { aq.n = aq.sum = aq.miss = aq.slow = aq.fast = 0; aq.win = t; aq.warm = t + 2500; return; }
   if (CAL.on) { calFrame(ms, t); return; }
+  if (LOCKQ) return;   // v248: Alto/Supremo/Máximo ficam como foram escolhidos
   if (t < aq.warm || ms > 250) { aq.win = Math.max(aq.win, aq.warm - 500); return; }   // ignora carregamento, troca de aba e o instante após realocar o framebuffer
   const budget = 1000 / targetFps(); aq.n++; aq.sum += ms; if (ms > budget * 1.4) aq.miss++;
   if (t - aq.win < 500) return;
@@ -2624,6 +2715,13 @@ function tick(dt) {
       if (MODE === 'battle' && G.phase === 'live' && G.zone) { const z = G.zone.at(battleSec()); if (Math.hypot(a.x - z.x, a.z - z.z) > z.r) { a.zoneAcc = (a.zoneAcc || 0) + z.dps * (a.maxHp / 100) * dt; if (a.zoneAcc >= 1) { const dmg = Math.floor(a.zoneAcc); a.zoneAcc -= dmg; a.hp -= dmg; a.lastHitT = world.time; if (a === me) $('zoneVig').style.opacity = 1; if (a.hp <= 0) kill(a, null); } } }
       a.energy = Math.min(100, a.energy + dt * (MODE === 'space' ? 30 : MODE === 'train' ? 6 : 1.2));
     }
+    // v248: corpos se desintegram (inimigos após 4 s; aliados caídos após a janela de reviver) — menos malhas e animações à toa
+    if (!a.alive && a !== me && MODE === 'battle') {
+      if (!a.deadAt) a.deadAt = world.time;
+      const lim = me && mates(me, a) ? REV_WINDOW : DISINT_S, age = world.time - a.deadAt;
+      if (age > lim && !a.gone) { const pr = Math.min(1, (age - lim) / 1.6); a.hero.object.scale.setScalar(Math.max(.02, 1 - pr * pr)); if (Math.random() < .6) fx.emit(a.x + (Math.random() - .5) * .8, a.y + .2 + Math.random() * 1.5, a.z + (Math.random() - .5) * .8, 2, { color: [.4, .95, 1], speed: 1.4, up: 1.8, life: .7 }); if (pr >= 1) a.gone = true; }
+    } else if (a.alive) a.deadAt = 0;
+    if (a.gone) { a.hero.setVisible(false); if (a._blobShadow) a._blobShadow.visible = false; continue; }
     // visual
     const d = focus ? Math.hypot(a.x - focus.x, a.z - focus.z) : 0;
     // fora do campo de visão (com folga para a sombra, que cai até ~6 m) não desenha, não faz skinning nem entra no passe de sombra
@@ -2660,7 +2758,7 @@ function tick(dt) {
   if (pushCtr++ % 8 === 0) pushList = [...actors.values()].sort((p, q) => Math.hypot(p.x - camS.tx, p.z - camS.tz) - Math.hypot(q.x - camS.tx, q.z - camS.tz)).slice(0, 8);
   for (const a of pushList) { if (pi >= 8) break; if (actors.get(a.id) !== a) continue; push[pi++].set(a.x, a.y, a.z, .55 + Math.min(1, a.spd / 7) * .25); } for (; pi < 8; pi++) push[pi].set(0, -999, 0, 0);
   fx.update(dt, laserCollide); SOFTBODY.begin(); powers.update(dt); SOFTBODY.end();
-  updateItems(dt); updateStock();
+  updateItems(dt); updateAbsorb(dt); updateBau();
   if (tut) tut.update(dt);
   if (zoneMesh && zoneMesh.visible && G.zone) { const z = G.zone.at(battleSec()); zoneMesh.position.set(z.x, 20, z.z); zoneMesh.scale.set(Math.max(.01, z.r), 1, Math.max(.01, z.r)); }
   if (OPEN_LITE_ON) { applyOpenFar(); world.liteHold = tourOn || !!spaceSt || ENV.realmOn; world.setAnchors(me, focus); }

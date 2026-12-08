@@ -238,16 +238,31 @@ body .tag.ally>span{color:#9fd2ff}
 body .tag.ally>span::before{content:"◆ ";color:#4aa8ff}
 body .tag.ally .tb i{background:linear-gradient(180deg,#7cc0ff,#1f6bff)}
 body .tag.ally .tb{box-shadow:0 0 0 1px rgba(74,168,255,.55)}
-#stock{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(64px + var(--sa-b));z-index:4;display:flex;flex-direction:column;align-items:center;gap:3px;pointer-events:auto}
-#stock.hidden{display:none}
-#stock .stAl{font:800 10px/1 "Segoe UI",system-ui;color:#9fd2ff;background:rgba(6,9,18,.72);border:1px solid rgba(74,168,255,.5);border-radius:99px;padding:3px 9px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#stock .stRow{display:flex;gap:6px}
-#stock .stG{display:flex;align-items:center;gap:3px;background:rgba(6,9,18,.7);border:1px solid rgba(255,255,255,.2);border-radius:10px;padding:3px}
-#stock .stG.k{border-color:rgba(46,224,122,.55)}#stock .stG.o{border-color:rgba(200,130,255,.6)}
-#stock .stN{display:flex;flex-direction:column;align-items:center;min-width:30px;font:900 10px/1.1 "Segoe UI",system-ui;color:#fff}
-#stock .stN b{font-size:14px}
-#stock button{font:900 9px/1 "Segoe UI",system-ui;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:7px;min-width:34px;height:30px;padding:0 4px;touch-action:manipulation}
-#stock button:active{background:rgba(255,255,255,.35)}
-#stock button:disabled{opacity:.3}
-#stock .stG.k button[data-s=ally]{border-color:#4aa8ff}#stock .stG.o button[data-s=ally]{border-color:#4aa8ff}
-@media (max-height:430px){#stock{bottom:calc(54px + var(--sa-b));transform:translateX(-50%) scale(.9);transform-origin:bottom center}}
+/* v248: baú mecha (mochila de fragmentos) — caixinha à esquerda, painel só quando aberto */
+#bau{position:fixed;left:calc(10px + var(--sa-l,0px));top:42%;z-index:4;pointer-events:none}
+#bau.hidden{display:none}
+#bauB{pointer-events:auto;position:relative;width:46px;height:46px;padding:3px;border-radius:12px;background:rgba(6,9,18,.62);border:1px solid rgba(255,255,255,.28);touch-action:manipulation;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+#bauB.full{border-color:#4aa8ff;box-shadow:0 0 10px rgba(74,168,255,.55),0 2px 8px rgba(0,0,0,.5)}
+#bauB img{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
+#bauB b{position:absolute;right:-5px;top:-6px;min-width:17px;height:17px;border-radius:9px;background:#ff7a2e;color:#fff;font:900 10px/17px "Segoe UI",system-ui;text-align:center;padding:0 3px;border:1px solid rgba(0,0,0,.4)}
+#bauP{pointer-events:auto;position:absolute;left:54px;top:50%;transform:translateY(-50%);width:208px;display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:12px;background:rgba(6,9,18,.82);border:1px solid rgba(74,168,255,.5);box-shadow:0 4px 16px rgba(0,0,0,.55);font:800 11px/1.1 "Segoe UI",system-ui;color:#fff}
+#bauP.hidden{display:none}
+#bauP .bH{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#bauP .bH b{font-size:10px;letter-spacing:.08em;color:#9fd2ff}
+#bauP .bM{display:flex;border-radius:8px;overflow:hidden;border:1px solid rgba(255,255,255,.25)}
+#bauP .bM button{font:900 9px/1 "Segoe UI",system-ui;color:#cfe;background:transparent;border:0;padding:5px 7px;min-height:24px}
+#bauP .bM button.on{background:#2f7bff;color:#fff}
+#bauP .bR{display:flex;align-items:center;gap:4px}
+#bauP .bN{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bauP .bN .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bauP .bN u{text-decoration:none;color:#4aa8ff}
+#bauP .bN em{display:block;height:4px;border-radius:2px;background:rgba(0,0,0,.6);overflow:hidden}
+#bauP .bN em s{display:block;height:100%;background:linear-gradient(90deg,#7cc0ff,#1f6bff)}
+#bauP .bR.dead .bN{color:#ff9aa6}
+#bauP .bR button img{width:26px;height:26px;object-fit:contain;pointer-events:none}
+#bauP .bR button{position:relative;width:38px;height:34px;border-radius:9px;font-size:16px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.28);touch-action:manipulation}
+#bauP .bR button i{position:absolute;right:2px;bottom:1px;font:900 9px/1 "Segoe UI",system-ui;font-style:normal;color:#fff;text-shadow:0 1px 2px #000}
+#bauP .bR button:active:not(:disabled){background:rgba(255,255,255,.35)}
+#bauP .bR button:disabled{opacity:.28}
+#bauP .bE,#bauP .bT{font-size:9px;opacity:.7;text-align:center}
+@media (max-height:430px){#bau{top:36%}#bauB{width:40px;height:40px}#bauP{left:48px}}

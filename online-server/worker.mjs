@@ -346,7 +346,7 @@ export class CyberArenaHub extends DurableObject {
         if (victim !== p.id && host !== p.id) continue;
         if (victim !== p.id && !/^b\d{1,2}$/.test(victim)) continue;
         if (r.scores[victim]?.p) continue;
-        const alive = MAX_PLAYERS - r.deaths; r.scores[victim] = { ...(r.scores[victim] || { k: 0 }), p: alive };
+        const alive = MAX_PLAYERS - r.deaths; r.scores[victim] = { ...(r.scores[victim] || { k: 0 }), p: alive, dt: t };
         if (killer && killer !== victim) r.scores[killer] = { ...(r.scores[killer] || { k: 0 }), k: (r.scores[killer]?.k || 0) + 1 };
         r.deaths++;
         if (r.tm && r.tm[victim] !== undefined) {   // equipe: a colocação vale para a equipe inteira, quando o último dela cai
@@ -356,6 +356,15 @@ export class CyberArenaHub extends DurableObject {
         if (victim === p.id) { m.alive = false; if (!r.tm) m.placement = alive; }
         this.replays.death(r, t, victim, killer, alive, String(d.name ?? '').slice(0, 16), String(d.kname ?? '').slice(0, 16), nameOfPid);
         this.pushEvent(r, p.id, 'death', { victim, killer, placement: alive, name: String(d.name ?? '').slice(0, 16), kname: String(d.kname ?? '').slice(0, 16) });
+      } else if (type === 'revive') {   // v248: aliado revivido com o fragmento 💠 — desfaz a eliminação (só enquanto a partida corre e a equipe ainda tem alguém vivo)
+        if (!isBattle || r.ended_at) continue;
+        const victim = String(d.victim ?? '').slice(0, 64); if (victim !== p.id && !(host === p.id && /^b\d{1,2}$/.test(victim))) continue;
+        const sc = r.scores[victim]; if (!sc || !sc.p) continue;
+        if (r.tm && r.tm[victim] !== undefined) { const x = r.tm[victim]; if (!Object.entries(r.tm).some(([id, y]) => y === x && id !== victim && !(r.scores[id] && r.scores[id].p))) continue; }   // equipe já eliminada: não volta
+        if (t - (sc.dt || 0) > 90000) continue;
+        delete sc.p; delete sc.dt; r.deaths = Math.max(0, r.deaths - 1);
+        const mm = r.members.get(victim); if (mm) { mm.alive = true; if (!r.tm) mm.placement = null; }
+        this.pushEvent(r, p.id, 'revive', { victim });
       } else if (type === 'fx') {
         const s = JSON.stringify(d); if (s.length < 400) this.pushEvent(r, p.id, 'fx', d);
       }

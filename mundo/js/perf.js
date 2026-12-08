@@ -28,6 +28,7 @@ export const LIMITS = {
   mid:     { pr: 1.25,     mpx: 0.75,     shadowMap: 1024, cine: 1, aa: false, tex: '1k' },
   high:    { pr: 1.5,      mpx: 1.1,      shadowMap: 2048, cine: 1, aa: false, tex: '1k' },
   desktop: { pr: Infinity, mpx: Infinity, shadowMap: 4096, cine: 4, aa: true,  tex: '4k' },
+  unleashed: { pr: Infinity, mpx: Infinity, shadowMap: 4096, cine: 4, aa: true, tex: '2k' },   // v248: quem escolhe Alto/Supremo/Máximo NÃO sofre teto do aparelho (resolução, sombra, grama, efeitos)
   proven:  { pr: 2.5,      mpx: 2.6,      shadowMap: 4096, cine: 4, aa: true,  tex: '2k' },   // celular que PROVOU ficar liso no teste do tutorial: gráficos e efeitos no máximo (a qualidade adaptativa ainda protege)
 };
 
@@ -76,6 +77,7 @@ export function detectDevice() {
     if (touch && !hopeless && (proof === 'max' || URLQ.get('probe') === '1')) profile = 'proven';
     DEVINFO.hopeless = hopeless;
   }
+  try { const q = (JSON.parse(localStorage.getItem('cyberarena.settings') || '{}') || {}).quality; if (!force && !DEVINFO.hopeless && ['medium', 'mid', 'high', 'ultra4k', 'max'].includes(q)) profile = 'unleashed'; } catch (e) { }
   cache = { touch, gpu: gl.gpu, maxTex: gl.maxTex, mem, cores, profile, limits: LIMITS[profile], forced: !!force };
   try { console.info('[perf] perfil:', profile, '| GPU:', gl.gpu || '?', '| RAM:', mem || '?', '| núcleos:', cores || '?', '| textura máx.:', gl.maxTex); } catch (e) { }
   return cache;
@@ -127,7 +129,7 @@ export function texMaxTier(quality, dev = detectDevice()) {
   const order = ['1k', '2k', '4k'], cap = order.indexOf(dev.limits.tex);
   let want = 0;
   if (dev.profile === 'desktop' && quality !== 'low') { const mem = navigator.deviceMemory || 4; want = mem >= 8 ? 2 : mem >= 6 ? 1 : 0; }
-  if (dev.profile === 'proven' && quality !== 'low' && quality !== 'ultra') want = 1;
+  if ((dev.profile === 'proven' || dev.profile === 'unleashed') && quality !== 'low' && quality !== 'ultra') want = 1;
   if (dev.maxTex < 4096) want = Math.min(want, 1);
   return order[Math.min(want, cap)];
 }

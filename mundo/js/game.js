@@ -34,6 +34,7 @@ const r2 = x => Math.round(x * 100) / 100;
 const embedded = window.parent && window.parent !== window;
 const params = new URLSearchParams(location.search);
 const MODE_RAW = params.get('mode') || '';
+const RANKED_TS = [2, 4].includes(Number(params.get('ts'))) ? Number(params.get('ts')) : 1;
 const RANKED = params.get('ranked') === '1';   // fila ranqueada: só RP, sala separada
 const MODE = MODE_RAW.startsWith('soccer') ? 'soccer' : ['battle', 'open', 'train', 'space'].includes(MODE_RAW) ? MODE_RAW : 'battle';
 const VENUE = MODE_RAW === 'soccer_blue' ? 'blue' : 'gold';   // estádio do futebol: dourado (pôr do sol) ou azul (noite)
@@ -202,7 +203,9 @@ const removeActor = id => { const a = actors.get(id); if (a) { a.dispose(); acto
 /* grupo do lobby: colegas de grupo são aliados (não causam dano entre si e não entram em "inimigos" / mira) */
 let _team = null, _teamT = -1e9;
 function mates(a, b) {
-  if (!PARTY || !a || !b || a === b) return false;
+  if (!a || !b || a === b) return false;
+  if (G.tm) { const x = G.tm[a.id]; if (x !== undefined && x === G.tm[b.id]) return true; }   // equipes da Ranqueada (dupla / quarteto)
+  if (!PARTY) return false;
   const t = performance.now(); if (t - _teamT > 1000) { _teamT = t; try { const g = window.parent.__party && window.parent.__party.state.party; _team = g && g.id === PARTY ? new Set(g.members.map(m => m.id)) : null; } catch (_) { _team = null; } }
   return !!_team && _team.has(a.id) && _team.has(b.id);
 }
@@ -231,6 +234,13 @@ function makeZone(seed) {
      lutam até sobrar 1 e uma perda lenta de vida (fraca) garante o fim. Com mais de 6 vivos → PRORROGAÇÃO: a zona final fecha mais um pouco até sobrarem 6.
    • Online, quem decide é o servidor (G.sd vem em cada sync) para todos verem a mesma coisa ao mesmo tempo. */
 const ZONE_R_FINAL = 24, ZONE_GRACE = 45, ZONE_STOP = 400, DOME_CAP = 6, SD_FREEZE = 4.6, DOME_CLAMP = 16.5;
+const domeR = () => clamp(9.5 + aliveCount() * 1.2, 11, DOME_CLAMP);   // a Cúpula é maior quando sobram mais jogadores
+/* vantagem de quem ficou com menos gente na equipe (morreu alguém): mais dano na fase final e na morte súbita */
+function underdogMul(src) {
+  if (!G.tm || !src || !(battleSec() >= ZONE_STOP || G.sd)) return 1;
+  const cnt = new Map(); for (const a of actors.values()) if (a.alive && G.tm[a.id] !== undefined) cnt.set(G.tm[a.id], (cnt.get(G.tm[a.id]) || 0) + 1);
+  const mine = cnt.get(G.tm[src.id]) || 0, top = Math.max(0, ...cnt.values()); return mine > 0 && mine < top ? Math.min(1.6, 1 + .2 * (top - mine)) : 1;
+}
 const domeInfo = () => world.temple || { x: CW.LAYOUT.temple.x, z: CW.LAYOUT.temple.z, topY: 0 };
 function makeBattleZone() {
   const T = domeInfo(), R0 = Math.max(...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => Math.hypot(sx * WD.HX - T.x, sz * WD.HZ - T.z))) + 10, span = R0 - ZONE_R_FINAL;
@@ -284,7 +294,7 @@ function sdTick(dt) {
   const T = domeInfo(), ts = Math.max(0, el - SD_FREEZE);
   for (const a of actors.values()) {
     if (!a.alive || (!a.simulated && a !== me)) continue;
-    const dx = a.x - T.x, dz = a.z - T.z, d = Math.hypot(dx, dz); if (d > DOME_CLAMP) { const k = DOME_CLAMP / d; a.x = T.x + dx * k; a.z = T.z + dz * k; }   // ninguém sai da Cúpula
+    const dx = a.x - T.x, dz = a.z - T.z, d = Math.hypot(dx, dz), dr = domeR(); if (d > dr) { const k = dr / d; a.x = T.x + dx * k; a.z = T.z + dz * k; }   // ninguém sai da Cúpula
     if (!D.fight) continue;
     const rate = .004 + .00028 * ts;   // perda de vida FRACA e crescente (fração da vida máxima por segundo)
     a.hpDrain = (a.hpDrain || 0) + a.maxHp * rate * dt; if (a.hpDrain >= 1) { const m = Math.floor(a.hpDrain); a.hpDrain -= m; const keep = ts < 50 ? 1 : 0; a.hp = Math.max(keep, a.hp - m); a.lastHitT = world.time; if (a.hp <= 0) kill(a, null); }
@@ -1690,7 +1700,7 @@ function doOmega(a, remote, target) {
 }
 function damage(t, dmg, src, kind, kb) {
   const base = dmg;   // dano-base do ataque (unidade interna); o dano real depende do personagem e do nível de quem ataca
-  if (src && dmg > 0 && (src === me || (src.kind === 'bot' && src.simulated))) dmg = CS.dmgOf(src.char, src.lvl || 1, dmg);
+  if (src && dmg > 0 && (src === me || (src.kind === 'bot' && src.simulated))) dmg = CS.dmgOf(src.char, src.lvl || 1, dmg) * underdogMul(src);
   if (TUT && tut) dmg = tut.dmg(t, dmg, src, kind);
   if (!t.alive || !canFight() || dmg <= 0 || mates(src, t) || t.escUntil > world.time) return;
   if (t.atlasVictim && src && src.id !== t.atlasVictim) return; // o alvo fica preso na coreografia e não pode contra-atacar/interromper
@@ -2143,6 +2153,7 @@ function onSync(r) {
   // bots: anfitrião simula; os outros interpolam
   const host = r.hostId === myId;
   if (r.sd) G.sd = r.sd;
+  if (r.tm) { G.tm = r.tm; G.ts = r.ts || 1; }
   if (MODE === 'battle' && G.started) {
     for (const b of r.bots || []) { let a = actors.get(b.id); if (!a) { a = addActor(b.id, b.name, b.skin, 'bot', b.s && b.s.ch); a.simulated = false; if (b.s) { a.x = b.s.x; a.y = b.s.y; a.z = b.s.z; } } if (!a.simulated) applyRemote(a, b.s, t); }
     if (host) for (const a of actors.values()) if (a.kind === 'bot' && !a.simulated) { a.simulated = true; a.brain = new Brain(a, botSkill(), false); a.buf = []; if (!a.alive) a.hp = 0; }
@@ -2228,8 +2239,16 @@ $('bRevive').onclick = () => {
 };
 $('bReviveNo').onclick = () => { if (down && !(window.AdManager && AdManager.isBusy())) endDown(false); };
 function onMyDeath(k) { G.placement = aliveCount() + 0; G.killer = k; G.phase = 'dead'; $('dPlace').textContent = '#' + (G.placement); $('dBy').textContent = k && k !== me ? 'Eliminado por ' + k.name : 'Você foi eliminado'; setTimeout(() => { if (G.phase === 'dead') $('ovDeath').classList.remove('hidden'); }, 1800); }
+function teamsAlive() { const s = new Set(); for (const a of actors.values()) if (a.alive && G.tm[a.id] !== undefined) s.add(G.tm[a.id]); return s; }
 function checkEnd() {
-  if (MODE !== 'battle' || !G.started || G.ended) return; const al = aliveCount();
+  if (MODE !== 'battle' || !G.started || G.ended) return;
+  if (G.tm) {   // vitória por equipe: sobrou só uma equipe
+    const ts = teamsAlive(); if (ts.size > 1) return; const mine = ts.has(G.tm[me.id]);
+    if (mine && me.alive) { G.ended = true; G.placement = 1; G.phase = 'over'; sfx('victory'); me.play('dance'); $('wK').textContent = me.kills + (me.kills === 1 ? ' abate' : ' abates'); setTimeout(() => $('ovWin').classList.remove('hidden'), 1500); }
+    else if (!me.alive && G.phase === 'spectate') { G.ended = true; setTimeout(() => showResults(), 2500); }
+    return;
+  }
+  const al = aliveCount();
   if (al <= 1 && me.alive) { G.ended = true; G.placement = 1; G.phase = 'over'; sfx('victory'); me.play('dance'); $('wK').textContent = me.kills + (me.kills === 1 ? ' abate' : ' abates'); setTimeout(() => $('ovWin').classList.remove('hidden'), 1500); }
   else if (al <= 1 && !me.alive && G.phase === 'spectate') { G.ended = true; setTimeout(() => showResults(), 2500); }
 }
@@ -2521,9 +2540,9 @@ function tick(dt) {
   }
   // countdown de matchmaking
   if (MODE === 'battle' && G.phase === 'waiting') {
-    const left = (G.startAt - now()) / 1000; const n = (G.room && G.room.players ? G.room.players.length : 1) + (G.lobbyN | 0);
+    const left = (G.startAt - now()) / 1000; let n = (G.room && G.room.players ? G.room.players.length : 1) + (G.lobbyN | 0); if (G.hideBots && left < 3) n = 16;
     if (G.lobbyBots) { const el = (now() - G.lobbyT0) / 1000; while (G.lobbyBots.length && G.lobbyBots[0].at <= el) { const j = G.lobbyBots.shift(); try { const a = makeBot(j.i, plazaSpot(j.i + 2), botSkill()); a.lobby = 1; G.lobbyN = (G.lobbyN | 0) + 1; } catch (e) { console.warn('lobbybot', e); } } }
-    const tTxt = left > 0 ? `Começa em ${Math.ceil(left)}s` : 'Iniciando…', sTxt = (G.room && G.room.bm) ? `${n} jogadores online` : `${n} jogador${n > 1 ? 'es' : ''} online · ${16 - n} bots completam a sala` + (CODE ? ` · sala ${CODE}` : '');
+    const tTxt = left > 0 ? `Começa em ${Math.ceil(left)}s` : 'Iniciando…', sTxt = G.hideBots ? `${n} jogadores online` : `${n} jogador${n > 1 ? 'es' : ''} online · ${16 - n} bots completam a sala` + (CODE ? ` · sala ${CODE}` : '');
     if (G._mk !== tTxt + sTxt) { G._mk = tTxt + sTxt; $('mmkT').textContent = tTxt; $('mmkS').textContent = sTxt; $('mmkP').innerHTML = Array.from({ length: 16 }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join(''); }
     if (left <= 3.2 && left > 0) { const c = Math.ceil(left); if ($('count').textContent !== String(c)) { $('count').textContent = c; $('count').classList.remove('hidden'); sfx('count'); } }
     if (left <= 0 && (net.offline || left < -2.5)) beginBattle(G.room ? G.room.players : null);
@@ -2713,7 +2732,7 @@ async function start() {
   setP(.97, MODE === 'battle' ? 'Procurando partida…' : MODE === 'open' ? 'Entrando no mundo aberto…' : MODE === 'soccer' ? 'Entrando no estádio…' : 'Preparando treino…');
   let room;
   const QM = MODE === 'open' ? 'open' : MODE === 'space' ? 'space' : MODE === 'train' ? 'train' : MODE === 'soccer' ? 'soccer_' + VENUE : 'battle';   // futebol: sala própria de cada estádio, aberta como o mundo aberto
-  try { room = await net.queue({ mode: QM, code: CODE, party: PARTY, ranked: RANKED && QM === 'battle' }); }
+  try { room = await net.queue({ mode: QM, code: CODE, party: PARTY, ranked: RANKED && QM === 'battle', ts: RANKED ? RANKED_TS : 1 }); }
   catch (e) {
     if (RANKED && QM === 'battle') return rankedAbort(e && e.status ? e.message : 'A Ranqueada precisa de conexão com o servidor.', e);   // ranqueada NUNCA vira offline: volta ao lobby com o motivo
     net.online = false; room = await net.queue({ mode: QM });
@@ -2740,7 +2759,7 @@ async function start() {
     if (!net.offline) { $('players').classList.remove('hidden'); } chatLine('', 'Futebol · ' + realm.V.name + (net.offline ? ': treine chutes, passes, cruzamentos e pênaltis (offline).' : ': você entrou na sala com quem já está aqui. Veja os outros jogadores, converse e treine chutes, passes e pênaltis.'), true); banner(realm.V.name.toUpperCase() + ' · TREINO', 2200); }
   else if (MODE === 'train') { G.phase = 'train'; G.started = true; $('pAlive').classList.add('hidden'); for (let i = 0; i < 4; i++) { const b = makeBot(i, null, .3, true); placeAt(b, world.randomSpot(mulberry32(i * 7 + 3), { cx: sp[0] + (i - 1.5) * 6, cz: sp[1] + 10, r: 5 })); b.brain.home = [b.x, b.z]; b.maxHp = 150 * CS.NORM; b.hp = b.maxHp; } chatLine('', 'Treino: bonecos de treino nascem de novo após 3 s.', true); }
   else { G.phase = 'waiting'; $('mmk').classList.remove('hidden'); $('emotes').classList.remove('hidden'); if (net.offline) { G.startAt = now() + 4000; chatLine('', 'Sem conexão: partida offline contra 15 bots.', true); if (params.get('debug') && params.get('bm')) { G.room.bm = true; G.startAt = now() + 20000; } }
-    G.lobbyN = 0; G.lobbyBots = null; if (G.room && G.room.bm && net.isHost()) { const w = Math.max(3, (G.startAt - now()) / 1000 - 3); G.lobbyT0 = now(); G.lobbyBots = Array.from({ length: 15 }, (_, i) => ({ i, at: 1 + Math.random() * (w - 1) })).sort((x, y) => x.at - y.at); } }
+    G.lobbyN = 0; G.lobbyBots = null; G.hideBots = !!(G.room && (G.room.bm || (G.room.cap && G.room.cap < 16))); if (G.hideBots && net.isHost()) { const w = Math.max(3, (G.startAt - now()) / 1000 - 3); G.lobbyT0 = now(); G.lobbyBots = Array.from({ length: 16 - (G.room.bm ? 1 : G.room.cap) }, (_, i) => ({ i, at: 1 + Math.random() * (w - 1) })).sort((x, y) => x.at - y.at); } }
   if (!net.offline) net.start({ getState: () => { const s0 = packState(me); if (soccer) soccer.x1Pack(s0); return s0; }, getBots: () => MODE === 'battle' && G.started ? [...actors.values()].filter(a => a.kind === 'bot' && a.simulated).map(a => ({ id: a.id, name: a.name, skin: a.skin, s: packState(a) })) : null, onSync, onOffline: () => { chatLine('', 'Conexão instável… tentando reconectar.', true); } });
   else net.h = { onSync };
   $('load').classList.add('hidden'); $('hud').classList.remove('hidden'); G.phase === 'loading' && (G.phase = 'open'); ctlEd.ready();

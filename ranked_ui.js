@@ -22,6 +22,7 @@ async function refresh() { const r = await call('ranked'); if (r) { st.r = r; dr
 function show(tab) { st.tab = tab; drawTop(); ui.scroll(); ({ path: tPath, top: tTop, hist: tHist, rules: tRules })[tab](); }
 
 /* ---------- lateral: seu rank + JOGAR ---------- */
+const rts = () => { try { const v = Number(localStorage.getItem('cyberarena.rts')); return [2, 4].includes(v) ? v : 1; } catch (_) { return 1; } };
 function drawSide() {
   const r = st.r, t = r.tier, nx = t.next, side = ui.side(); if (!side) return;
   const need = Math.max(0, r.need - st.me.trophies);
@@ -29,8 +30,8 @@ function drawSide() {
     <div class="ax-tier" style="color:${css(t.color)};font-size:25px;margin-top:6px">${esc(t.label)}</div><div class="ax-tr" style="font-size:15px">${r.rp} RP</div>
     <div class="ax-bar" style="--tc:${css(t.color)}"><i style="width:${Math.round(t.progress * 100)}%"></i></div><div class="ax-nx">${nx ? `faltam ${nx - r.rp} RP para o próximo rank` : 'Rank máximo!'}<br>recorde da temporada: ${r.peak} RP</div>
     <div class="ax-chips" style="justify-content:center;margin-top:7px"><span class="ax-chip">🌍 ${r.pos.global ? '#' + r.pos.global : '—'}</span><span class="ax-chip">📍 ${esc(st.me.region)} ${r.pos.region ? '#' + r.pos.region : '—'}</span></div></div>
-    ${r.unlocked ? `<button class="ax-btn y" data-a="play" style="padding:12px 6px;font-size:17px;width:100%;white-space:normal;line-height:1.1">⚔️ JOGAR<br>RANQUEADA</button>` : `<div class="ax-card" style="border-color:#ff6b81;margin:0"><h4>🔒 Bloqueada</h4><p>Faltam <b>${need} 🏆</b> na Batalha (precisa de ${r.need}).</p><div class="ax-prog" style="margin-top:6px"><i style="width:${Math.min(100, st.me.trophies / r.need * 100)}%"></i></div></div>`}
-    <div class="ax-chips" style="justify-content:center"><span class="ax-chip">${r.matches} partidas</span><span class="ax-chip">${r.wins} vitórias</span><span class="ax-chip">${r.top3} Top 3</span>${r.streak >= 2 ? `<span class="ax-chip">🔥 ${r.streak}</span>` : ''}</div>`;
+    ${r.unlocked ? `<div class="ax-chips" style="justify-content:center;margin:2px 0 6px">${[[1, 'SOLO'], [2, 'DUPLA'], [4, 'QUARTETO']].map(([v, n]) => `<button class="ax-btn ${rts() === v ? 'y' : ''}" data-a="rts" data-t="${v}" style="padding:6px 8px;font-size:11px">${n}</button>`).join('')}</div><div class="ax-nx" style="text-align:center;margin-bottom:6px">${rts() === 4 ? 'Quarteto: vale mais RP' : rts() === 2 ? 'Dupla: vale um pouco mais de RP' : 'Solo: RP padrão'} · o jogo escolhe seu time</div><button class="ax-btn y" data-a="play" style="padding:12px 6px;font-size:17px;width:100%;white-space:normal;line-height:1.1">⚔️ JOGAR<br>RANQUEADA</button>` : `<div class="ax-card" style="border-color:#ff6b81;margin:0"><h4>🔒 Bloqueada</h4><p>Faltam <b>${need} 🏆</b> na Batalha (precisa de ${r.need}).</p><div class="ax-prog" style="margin-top:6px"><i style="width:${Math.min(100, st.me.trophies / r.need * 100)}%"></i></div></div>`}
+    <div class="ax-chips" style="justify-content:center"><span class="ax-chip">${r.matches} partidas</span><span class="ax-chip">${r.wins} vitórias</span><span class="ax-chip">${r.top3} Top 3</span><span class="ax-chip">🥇 ${(r.wm || [0])[0]} solo · 👥 ${(r.wm || [0, 0])[1]} dupla · 👥👥 ${(r.wm || [0, 0, 0])[2]} quarteto</span>${r.streak >= 2 ? `<span class="ax-chip">🔥 ${r.streak}</span>` : ''}</div>`;
 }
 
 /* ---------- caminho de ranks ---------- */
@@ -56,7 +57,7 @@ async function more(add) {
   const b = await call('board', { scope: 'ranked', key: st.bscope === 'region' ? st.me.region : '', off: add ? st.off : 0, lim: 50 }); const h = $('#rkList'); if (!b || !h) return;
   st.entries = add ? st.entries.concat(b.entries) : b.entries; st.off = st.entries.length; const me = st.r, medal = ['🥇', '🥈', '🥉'], mp = b.me;
   if (!st.entries.length) { h.innerHTML = '<div class="ax-note"><b>Ninguém no ranking ainda</b><br>Jogue a Ranqueada e seja o primeiro!</div>'; return; }
-  h.innerHTML = st.entries.map(p => `<div class="ax-row ${p.id === st.me.id ? 'me' : ''}" style="cursor:default"><span class="ax-pos">${p.pos <= 3 ? medal[p.pos - 1] : '#' + p.pos}</span>${avatar(p.name, p.frame)}<span class="ax-nm"><b ${nameStyle(p.color)}>${esc(p.name)}</b><small><span style="color:${css(p.tc)}">${esc(p.tier)}</span>${p.title ? ' · ' + esc(p.title.n) : ''} · ${esc(p.region)}</small></span><span class="ax-tr2">${p.trophies} RP<small>Nv ${p.level}</small></span></div>`).join('')
+  h.innerHTML = st.entries.map(p => `<div class="ax-row ${p.id === st.me.id ? 'me' : ''}" style="cursor:default"><span class="ax-pos">${p.pos <= 3 ? medal[p.pos - 1] : '#' + p.pos}</span>${avatar(p.name, p.frame)}<span class="ax-nm"><b ${nameStyle(p.color)}>${esc(p.name)}</b><small><span style="color:${css(p.tc)}">${esc(p.tier)}</span>${p.title ? ' · ' + esc(p.title.n) : ''} · ${esc(p.region)}</small></span><span class="ax-tr2">${p.trophies} RP<small>${p.wm && (p.wm[0] + p.wm[1] + p.wm[2]) ? '🥇 ' + p.wm[0] + ' · 👥 ' + p.wm[1] + ' · 👥👥 ' + p.wm[2] : 'Nv ' + p.level}</small></span></div>`).join('')
     + (st.off < Math.min(b.total, b.size) ? '<button class="ax-more" data-a="more">CARREGAR MAIS</button>' : `<div class="ax-note">Fim do ranking · ${b.total} jogadores</div>`)
     + `<div class="ax-pin"><div class="ax-row me" style="cursor:default"><span class="ax-pos">${mp.pos ? '#' + mp.pos : '—'}</span>${avatar(st.me.name, null)}<span class="ax-nm"><b>${esc(st.me.name)} (você)</b><small>${mp.pos ? (mp.inTop ? 'Dentro do Top ' + b.size : `Fora do Top ${b.size} · Top ${mp.pct}%`) : 'Jogue a Ranqueada para entrar'}</small></span><span class="ax-tr2">${mp.trophies} RP</span></div></div>`;
 }
@@ -73,7 +74,7 @@ function tRules() {
   ui.body().innerHTML = `<div class="ax-2c"><div><div class="ax-card"><h4>⚔️ Como ganhar RP</h4><p>• Vitória rende o máximo; até o 8º lugar você ainda ganha.<br>• Cada abate vale +3 RP.<br>• Do 9º lugar para baixo você perde RP.<br>• Sequência de Top 3 dá bônus.</p></div>
     <div class="ax-card"><h4>📈 Ranks altos exigem mais</h4><p>Quanto mais alto o rank, menos RP você ganha e mais perde. O Cyber Soberano é o Top 100 da sua região.</p></div></div>
     <div><div class="ax-card"><h4>🛡️ Competição justa</h4><p>Escudo de Troféus, boosts e eventos <b>não</b> valem na Ranqueada. Partidas com quase só bots rendem menos RP.</p></div>
-    <div class="ax-card"><h4>🔒 Requisitos</h4><p>Libera com <b>${r.need} 🏆</b> na Batalha. A fila é solo (sem grupo nem sala por código) e exige internet.</p></div>
+    <div class="ax-card"><h4>🔒 Requisitos</h4><p>Libera com <b>${r.need} 🏆</b> na Batalha. Jogue solo, em dupla ou em quarteto (o jogo escolhe seus colegas de time). Exige internet; sem grupo nem sala por código.</p></div>
     <div class="ax-card"><h4>🗓️ Temporadas</h4><p>A cada 28 dias há reset parcial do RP e novos prêmios. Seus patamares podem ser coletados <b>de novo</b> toda temporada.</p></div></div></div>`;
 }
 
@@ -82,6 +83,7 @@ async function onClick(e) {
   const nb = e.target.closest('[data-ax]'); if (nb) { if (nb.dataset.ax === 'back') return goBack(root); if (nb.dataset.ax === 'tab') return show(nb.dataset.t); }
   const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
   if (a === 'retry') return openRanked(st.tab);
+  if (a === 'rts') { try { localStorage.setItem('cyberarena.rts', b.dataset.t); } catch (_) { } drawSide(); return; }
   if (a === 'play') { if (window.startRanked) window.startRanked(); return; }
   if (a === 'bscope') { st.bscope = b.dataset.s; return tTop(); }
   if (a === 'more') { b.textContent = 'Carregando…'; return more(true); }

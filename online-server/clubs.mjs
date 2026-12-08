@@ -1,7 +1,7 @@
 /* CyberArena · CLUBES (estilo Brawl Stars): criar/entrar, cargos (presidente, vice, sênior, membro), tipo aberto/por convite/fechado,
    requisito de troféus, chat do clube (moderado), ranking global/regional de clubes e Metas Semanais cooperativas com prêmios. */
 
-export const MAX_MEMBERS = 30, CREATE_MIN_TROPHIES = 150, CHAT_KEEP = 80, JOIN_COOLDOWN = 6 * 3600000, WEEK = 7 * 86400000;
+export const MAX_MEMBERS = 30, CREATE_MIN_TROPHIES = 50, CHAT_KEEP = 80, JOIN_COOLDOWN = 6 * 3600000, WEEK = 7 * 86400000;
 const ROLES = { pres: 3, vice: 2, senior: 1, member: 0 };
 const ROLE_NAME = { pres: 'Presidente', vice: 'Vice-presidente', senior: 'Sênior', member: 'Membro' };
 const TAG_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

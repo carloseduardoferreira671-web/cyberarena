@@ -81,10 +81,10 @@ if (center) {
   import('./modes.js').then(m => m.initModes({ S, renderMode, play: () => window.startGame() })).catch(e => console.warn('modos', e));
   refreshOnline(); setInterval(() => { if (!document.hidden) refreshOnline(); }, 10000);
 }
-const rankedLocked = () => !(S.profile && S.profile.trophies >= 300);
+const rankedLocked = () => !(S.profile && S.profile.trophies >= 250);
 window.__rankedLocked = rankedLocked;
 window.__rankedToast = rankedToast;
-function rankedToast() { const have = (S.profile && S.profile.trophies) || 0; try { document.querySelectorAll('.ax-toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'ax-toast'; t.textContent = `🔒 Ranqueada bloqueada: faltam ${Math.max(0, 300 - have)} troféus na Batalha (libera com 300).`; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); } catch (_) { } }
+function rankedToast() { const have = (S.profile && S.profile.trophies) || 0; try { document.querySelectorAll('.ax-toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'ax-toast'; t.textContent = `🔒 Ranqueada bloqueada: faltam ${Math.max(0, 250 - have)} troféus na Batalha (libera com 300).`; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); } catch (_) { } }
 function renderMode() {
   if (S.mode === 'ranked' && rankedLocked()) { S.mode = 'battle'; try { localStorage.setItem('cyberarena.mode', 'battle'); } catch (_) { } }
   document.querySelectorAll('.mc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.m === S.mode));
@@ -118,10 +118,10 @@ window.startGame = () => {
   if (hooks.beforePlay && hooks.beforePlay() === false) return;
   if (S.mode === 'ranked') {   // ranqueada = Batalha com fila separada, só RP; solo (sem grupo/sala por código)
     if (window.cyberOfflineMode) { toast('A Ranqueada precisa de internet.'); return; }
-    const have = (S.profile && S.profile.trophies) || 0; if (have < 300) { toast(`🔒 Ranqueada bloqueada: faltam ${300 - have} troféus na Batalha (precisa de 300).`); return; }
+    const have = (S.profile && S.profile.trophies) || 0; if (have < 250) { toast(`🔒 Ranqueada bloqueada: faltam ${250 - have} troféus na Batalha (precisa de 250).`); return; }
     if (S.party) { toast('A Ranqueada é solo: saia do grupo para jogar.'); return; }
     if (S.code) { toast('Salas por código não valem na Ranqueada. Toque no ✕ da sala.'); return; }
-    openWorld('battle', '&ranked=1', ''); return;
+    openWorld('battle', '&ranked=1&ts=' + (Number(localStorage.getItem('cyberarena.rts')) || 1), ''); return;
   }
   openWorld(S.mode);
 };
@@ -173,17 +173,18 @@ function buildCharacters() {
 function renderChars() {
   const c = curChar(), d = CHARS.find(x => x.id === c) || CHARS[0], set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcName', d.name); set('lcKind', d.t); set('lcDesc', d.d);
-  document.querySelectorAll('.lc-chars button').forEach(b => { b.classList.toggle('on', b.dataset.char === c); const lk = window.CharOwn && !CharOwn.has(b.dataset.char); b.classList.toggle('lockedc', !!lk); const sm = b.querySelector('small'); if (sm) sm.textContent = lk ? '🔒 ' + CharOwn.REQ[b.dataset.char].gems + ' 💎' : (CHARS.find(x => x.id === b.dataset.char) || {}).t; });
+  document.querySelectorAll('.lc-chars button').forEach(b => { b.classList.toggle('on', b.dataset.char === c); const lk = window.CharOwn && !CharOwn.has(b.dataset.char); b.classList.toggle('lockedc', !!lk); const sm = b.querySelector('small'); if (sm) sm.textContent = lk ? '🔒 ' + CharOwn.REQ[b.dataset.char].gems + ' 💎' : '🏆 ' + (((S.profile && S.profile.ct) || {})[b.dataset.char] || 0); });
+  set('lcKind', d.t + ' · 🏆 ' + (((S.profile && S.profile.ct) || {})[c] || 0));
 }
 window.cyberRenderChars = renderChars; window.cyberSetChar = setChar;
 function renderProfile() {
-  const p = S.profile; if (!p) return; const r = p.rank || rankOf(p.trophies), tier = ['', 'I', 'II', 'III'][r.tier] || '';
+  const p = S.profile; if (!p) return; try { renderChars(); } catch (_) { } const r = p.rank || rankOf(p.trophies), tier = ['', 'I', 'II', 'III'][r.tier] || '';
   if ($('mcRank')) $('mcRank').textContent = `🏆 ${p.trophies} · ${r.name} ${tier} · Nv ${p.level}`;
   if ($('mcRankBtn')) $('mcRankBtn').dataset.n = p.missionsReady > 0 ? String(p.missionsReady) : '';
   if ($('arenaBadge')) $('arenaBadge').textContent = p.arenaReady > 0 ? String(p.arenaReady) : '';
   { const n = p.supportReady | 0, sb = $('supBadge'); if (sb) { sb.textContent = n ? String(n) : ''; sb.classList.toggle('hidden', !n); } window.__supBadge = (k, force) => { const e = $('supBadge'); if (e && force) { e.textContent = ''; e.classList.add('hidden'); } };
     if (n && !window.__supToast) { window.__supToast = 1; try { const t = document.createElement('div'); t.className = 'ax-toast'; t.textContent = '💬 O Suporte respondeu ao seu pedido. Abra Configurações → Suporte.'; document.body.appendChild(t); setTimeout(() => t.remove(), 5000); } catch (_) { } } }
-  { const lk = !(p.trophies >= 300), rb = $('railRanked'); if (rb) { rb.classList.toggle('rk-locked', lk); rb.title = lk ? 'Libera com 300 troféus' : ''; } if ($('rankedBadge')) $('rankedBadge').textContent = !lk && p.rankedReady > 0 ? String(p.rankedReady) : ''; }
+  { const lk = !(p.trophies >= 250), rb = $('railRanked'); if (rb) { rb.classList.toggle('rk-locked', lk); rb.title = lk ? 'Libera com 250 troféus' : ''; } if ($('rankedBadge')) $('rankedBadge').textContent = !lk && p.rankedReady > 0 ? String(p.rankedReady) : ''; }
   if ($('clubBadge')) $('clubBadge').textContent = p.club && p.club.pending > 0 ? String(p.club.pending) : '';
   const set = (i, v) => { if ($(i)) $(i).textContent = v; };
   set('lcT', p.trophies); set('lcR', r.name + ' ' + tier); set('lcL', p.level); set('lcW', p.wins); set('lcK', p.kills); set('lcM', p.matches);

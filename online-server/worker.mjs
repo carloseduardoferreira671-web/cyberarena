@@ -41,11 +41,13 @@ function levelOf(xp) {
   return { level: lvl, levelXp: left, levelNext: need };
 }
 const profileOut = p => ({
-  id: p.id, name: p.name, skin: p.skin, trophies: p.trophies, xp: p.xp,
+  id: p.id, name: p.name, skin: p.skin, trophies: p.trophies, xp: p.xp, ct: p.ct || {},
   ...levelOf(p.xp), wins: p.wins, kills: p.kills, matches: p.matches,
   bestPlacement: p.best_placement ?? null, rank: rankOf(p.trophies),
 });
 
+/* população humana por troféus (Batalha comum): quanto mais troféus, mais jogadores de verdade na sala; o resto são bots que entram como jogadores */
+const HUMAN_CAP = tr => tr >= 1250 ? 16 : tr >= 1000 ? 12 : tr >= 700 ? 8 : tr >= 500 ? 4 : tr >= 300 ? 2 : 1;
 const WS_ROUTES = new Set(['room/sync', 'room/leave', 'match/finish', 'support/ping']);
 export class CyberArenaHub extends DurableObject {
   /* Cada mensagem do cliente é {i, p, b} (id, rota, corpo) e usa EXATAMENTE a mesma lógica do HTTP: a resposta volta como {i, s, b}. */
@@ -219,7 +221,7 @@ export class CyberArenaHub extends DurableObject {
   }
   hostOf(r) { const h = [...r.members.values()].filter(m => this.live(m, 4000)).sort((a, b) => a.joined_at - b.joined_at)[0]; return h ? h.pid : null; }
   roomInfo(r, hostId, pl) {
-    return { bm: !!r.bm, roomId: r.id, mode: r.mode, ranked: !!r.ranked, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: Date.now(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) };
+    return { bm: !!r.bm, ts: r.ts || 1, cap: r.cap || MAX_PLAYERS, roomId: r.id, mode: r.mode, ranked: !!r.ranked, seed: r.seed, code: r.code, startAt: r.start_at, endAt: r.mode === 'battle' ? r.start_at + BATTLE_MS : null, serverNow: Date.now(), hostId, players: pl.map(m => ({ id: m.id, name: m.name, skin: m.skin, trophies: m.trophies })) };
   }
   pushEvent(r, from, type, data) { r.events.push({ id: ++this.eventSeq, from, type, data, t: Date.now() }); if (r.events.length > 600) r.events.splice(0, r.events.length - 600); }
 
@@ -228,17 +230,34 @@ export class CyberArenaHub extends DurableObject {
     r.rosterDone = true; const ents = [];
     const add = (key, n, c, human, fake) => { const sc = (r.scores || {})[key] || {}; ents.push({ n: String(n || key).slice(0, 16), c: String(c || '').slice(0, 10), h: human || fake ? 1 : 0, p: human ? String(key).slice(0, 8) : '', pl: sc.p | 0, k: sc.k | 0 }); };
     for (const m of r.members.values()) { const pl = this.players.get(m.pid); add(m.pid, pl && pl.name, (m.state && m.state.ch) || (pl && pl.char), true); }
-    for (const b of (r.bots || [])) if (b && b.id != null) add(String(b.id), b.name, (b.s && b.s.ch) || b.ch, false, !!r.bm);
+    for (const b of (r.bots || [])) if (b && b.id != null) add(String(b.id), b.name, (b.s && b.s.ch) || b.ch, false, !!(r.bm || r.cap));
     ents.filter(e => !e.pl).sort((a, b) => b.k - a.k).forEach((e, i) => { e.pl = i + 1; });
     const ro = ents.sort((a, b) => a.pl - b.pl || b.k - a.k).slice(0, MAX_PLAYERS).map(e => e.p ? [e.n, e.c, e.h, e.pl, e.k, e.p] : [e.n, e.c, e.h, e.pl, e.k]), rm = r.id.slice(0, 8);
     for (const m of r.members.values()) { const p = this.players.get(m.pid); if (!p || !p.hist) continue; const h = p.hist.slice(0, 4).find(x => x.rm === rm); if (h) { h.ro = ro; for (let i = 15; i < p.hist.length; i++) delete p.hist[i].ro; this.dirty = true; } }
   }
-  cleanup() {
-    const t = Date.now(); if (t - this.lastClean < 15000) return; this.lastClean = t;
+  /* monta os times quando a partida vai começar: humanos distribuídos por força (alternando, para os times ficarem equilibrados), bots completam as vagas */
+  assignTeams(r) {
+    const ts = r.ts || 1; if (ts <= 1 || r.tm) return;
+    const hs = [...r.members.values()].filter(m => !m.left).map(m => m.pid), T = MAX_PLAYERS / ts, tm = {}, free = Array(T).fill(ts), TD = Math.max(1, Math.min(T, Math.ceil(hs.length / ts)));   // TD = equipes que recebem humanos (os times saem completos)
+    if (r.bronze) for (const id of hs.slice(0, ts)) { tm[id] = 0; free[0]--; }
+    else hs.map(id => ({ id, s: this.skillIdx(this.players.get(id), true) })).sort((a, b) => b.s - a.s).forEach((h, k) => { const rd = Math.floor(k / TD), pos = k % TD, x = rd % 2 === 0 ? pos : TD - 1 - pos; tm[h.id] = x; free[x]--; });
+    const nb = MAX_PLAYERS - Object.keys(tm).length; let x = 0;
+    for (let i = 0; i < nb; i++) { while (x < T - 1 && free[x] <= 0) x++; tm['b' + i] = x; free[x]--; }
+    r.tm = tm;
+  }
+  aliveTeamCount(r) { const s = new Set(); for (const [id, x] of Object.entries(r.tm || {})) if (!(r.scores[id] && r.scores[id].p)) s.add(x); return s.size; }
+  settleTeams(r) {   // fim da partida: as equipes que sobraram recebem a colocação (mais sobreviventes = melhor)
+    const left = new Map(); for (const [id, x] of Object.entries(r.tm || {})) if (!(r.scores[id] && r.scores[id].p)) left.set(x, (left.get(x) || 0) + 1);
+    [...left.entries()].sort((a, b) => b[1] - a[1]).forEach(([x], i) => { for (const [id, y] of Object.entries(r.tm)) if (y === x) { r.scores[id] = { ...(r.scores[id] || { k: 0 }), p: i + 1 }; const mm = r.members.get(id); if (mm) mm.placement = i + 1; } });
+  }
+  roomLastSeen(r) { let l = 0; for (const m of r.members.values()) l = Math.max(l, m.last_seen || 0); return l; }
+  cleanup(force) {
+    const t = Date.now(); if (!force && t - this.lastClean < 15000) return; this.lastClean = t;
     for (const [id, r] of this.rooms) {
       r.events = r.events.filter(e => t - e.t < 120000);
-      if (r.mode === 'battle' && !r.rosterDone && ((r.ended_at && t - r.ended_at > 20000) || t - r.start_at > 1140000)) { try { this.attachRoster(r); } catch (e) { console.error('roster', e.message); } }
-      if (r.mode === 'battle' && !r.replayDone && ((r.ended_at && t - r.ended_at > 25000) || t - r.start_at > 1150000)) this.replays.finalize(r);
+      const gone = r.members.size > 0 && t - this.roomLastSeen(r) > 30000 && t - r.start_at > 20000;   // todo mundo saiu (ex.: o único jogador morreu e foi embora): fecha a sala mesmo sem fim oficial
+      if (r.mode === 'battle' && !r.rosterDone && ((r.ended_at && t - r.ended_at > 20000) || gone || t - r.start_at > 1140000)) { try { this.attachRoster(r); } catch (e) { console.error('roster', e.message); } }
+      if (r.mode === 'battle' && !r.replayDone && ((r.ended_at && t - r.ended_at > 25000) || gone || t - r.start_at > 1150000)) this.replays.finalize(r);
       const anySeen = [...r.members.values()].some(m => t - m.last_seen < 600000);
       if ((r.ended_at && t - r.ended_at > 600000) || (r.mode !== 'battle' && !anySeen) || (r.mode === 'battle' && t - r.start_at > 1200000)) this.rooms.delete(id);
     }
@@ -269,15 +288,18 @@ export class CyberArenaHub extends DurableObject {
     const prOk = pr && (mode !== 'battle' ? this.activeCount(pr, 10000) < MAX_PLAYERS : pr.start_at > t + 1000 && this.activeCount(pr, 8000) < MAX_PLAYERS);
     if (prOk) room = pr;
     /* PARTIDA DE REFORÇO (estilo Brawl Stars): depois de 3 derrotas seguidas na Batalha comum, a próxima é só você contra bots mais fracos, sala privada que começa rápido. */
-    if (!room && mode === 'battle' && !ranked && !code && !partyId && (p.lossRun | 0) >= 3) { room = this.makeRoom('battle', '', t + 14000 + Math.floor(Math.random() * 8000)); room.bm = true; p.lossRun = 0; this.dirty = true; }
+    /* Ranqueada em equipe: ts = tamanho do time (1 solo, 2 dupla, 4 quarteto). No Bronze os adversários são sempre bots (os colegas de time podem ser jogadores); da Prata em diante os times são de jogadores. */
+    const ts = ranked && [2, 4].includes(Number(body.ts)) ? Number(body.ts) : 1, bronze = ranked && this.ranking.rtierOf((p.rk && p.rk.rp) || 0).index === 0;
+    let cap = MAX_PLAYERS; if (mode === 'battle' && !code && !partyId) cap = !ranked ? HUMAN_CAP(p.trophies | 0) : (bronze ? ts : MAX_PLAYERS);
+    if (!room && mode === 'battle' && !code && !partyId && (cap === 1 || (p.lossRun | 0) >= 3)) { room = this.makeRoom('battle', '', t + 14000 + Math.floor(Math.random() * 8000)); room.bm = true; room.cap = 1; room.ranked = ranked; room.ts = ts; room.bronze = bronze; p.lossRun = 0; this.dirty = true; }
     if (!room && mode === 'battle') {
       for (const r of this.rooms.values()) {
-        if (r.mode !== 'battle' || r.bm || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked) continue;
-        const n = this.activeCount(r, 8000); if (n >= MAX_PLAYERS) continue;
+        if (r.mode !== 'battle' || r.bm || r.ended_at || r.start_at <= t + 2000 || r.code !== code || !!r.ranked !== ranked || (r.ts || 1) !== ts || !!r.bronze !== bronze) continue;
+        const n = this.activeCount(r, 8000); if (n >= (r.cap || MAX_PLAYERS) || (r.cap || MAX_PLAYERS) !== cap) continue;
         if (!code && !this.bracketOk(r, p, t)) continue;
         if (n > best || (n === best && room && r.start_at < room.start_at)) { best = n; room = r; }
       }
-      if (!room) { room = this.makeRoom('battle', code, t + (code ? 30000 : 25000)); room.ranked = ranked; }
+      if (!room) { room = this.makeRoom('battle', code, t + (code ? 30000 : 25000)); room.ranked = ranked; room.ts = ts; room.bronze = bronze; if (cap < MAX_PLAYERS) room.cap = cap; }
     } else if (!room) {
       for (const r of this.rooms.values()) {
         if (r.mode !== mode || r.ended_at || r.code !== code) continue;
@@ -289,7 +311,7 @@ export class CyberArenaHub extends DurableObject {
     const old = room.members.get(p.id);
     if (old) { old.left = false; old.last_seen = t; old.alive = true; old.plat = cleanPlat(body.platform); }
     else room.members.set(p.id, { pid: p.id, plat: cleanPlat(body.platform), joined_at: t, last_seen: t, state: null, alive: true, left: false, placement: null, rewarded: false, result: null });
-    if (mode === 'battle' && this.activeCount(room, 8000) >= MAX_PLAYERS) room.start_at = Math.min(room.start_at, t + 3000);
+    if (mode === 'battle' && this.activeCount(room, 8000) >= (room.cap || MAX_PLAYERS)) room.start_at = Math.min(room.start_at, t + 3000);
     this.social.setRoom(p.id, partyId, room);
     return this.roomInfo(room, this.hostOf(room), this.membersOf(room));
   }
@@ -323,7 +345,11 @@ export class CyberArenaHub extends DurableObject {
         const alive = MAX_PLAYERS - r.deaths; r.scores[victim] = { ...(r.scores[victim] || { k: 0 }), p: alive };
         if (killer && killer !== victim) r.scores[killer] = { ...(r.scores[killer] || { k: 0 }), k: (r.scores[killer]?.k || 0) + 1 };
         r.deaths++;
-        if (victim === p.id) { m.alive = false; m.placement = alive; }
+        if (r.tm && r.tm[victim] !== undefined) {   // equipe: a colocação vale para a equipe inteira, quando o último dela cai
+          const x = r.tm[victim];
+          if (!Object.entries(r.tm).some(([id, y]) => y === x && !(r.scores[id] && r.scores[id].p))) { const tp = this.aliveTeamCount(r) + 1; for (const [id, y] of Object.entries(r.tm)) if (y === x) { r.scores[id] = { ...(r.scores[id] || { k: 0 }), p: tp }; const mm = r.members.get(id); if (mm) { mm.placement = tp; mm.alive = false; } } }
+        }
+        if (victim === p.id) { m.alive = false; if (!r.tm) m.placement = alive; }
         this.replays.death(r, t, victim, killer, alive, String(d.name ?? '').slice(0, 16), String(d.kname ?? '').slice(0, 16), nameOfPid);
         this.pushEvent(r, p.id, 'death', { victim, killer, placement: alive, name: String(d.name ?? '').slice(0, 16), kname: String(d.kname ?? '').slice(0, 16) });
       } else if (type === 'fx') {
@@ -335,12 +361,13 @@ export class CyberArenaHub extends DurableObject {
       if (!r.sd.dome && al <= 6) r.sd.dome = t + 400;
     }
     const SD_END = r.start_at + BATTLE_MS + 6 * 60000 + 15000;
-    if (isBattle && !r.ended_at && t >= r.start_at && (t > SD_END || MAX_PLAYERS - r.deaths <= 1)) { this.replays.sample(r, t, nameOfPid, true); r.ended_at = t; }
+    if (isBattle && r.ts > 1 && !r.tm && t >= r.start_at - 2000) this.assignTeams(r);
+    if (isBattle && !r.ended_at && t >= r.start_at && (t > SD_END || (r.tm ? this.aliveTeamCount(r) <= 1 : MAX_PLAYERS - r.deaths <= 1))) { if (r.tm) this.settleTeams(r); this.replays.sample(r, t, nameOfPid, true); r.ended_at = t; }
     const since = Math.max(0, Math.floor(Number(body.since) || 0));
     const events = r.events.filter(e => e.id > since && t - e.t < 20000).slice(0, 200);
     const status = r.mode !== 'battle' ? 'open' : r.ended_at ? 'ended' : t < r.start_at ? 'waiting' : 'running';
     return {
-      bm: !!r.bm, serverNow: Date.now(), status, startAt: r.start_at, endAt: isBattle ? r.start_at + BATTLE_MS : null, hostId: host,
+      bm: !!r.bm, tm: r.tm || null, ts: r.ts || 1, serverNow: Date.now(), status, startAt: r.start_at, endAt: isBattle ? r.start_at + BATTLE_MS : null, hostId: host,
       players: this.membersOf(r), bots: r.bots, events: events.map(e => ({ id: e.id, from: e.from, type: e.type, data: e.data })),
       cursor: events.length ? events[events.length - 1].id : since, scores: r.scores, alive: MAX_PLAYERS - r.deaths, sd: r.sd || null,
     };
@@ -353,9 +380,10 @@ export class CyberArenaHub extends DurableObject {
     if (m.rewarded && m.result) return { ...m.result, profile: profileOut(p) };
     const t = Date.now(); if (t < r.start_at + 5000) throw new HttpError(409, 'A partida ainda não começou');
     const alive = MAX_PLAYERS - r.deaths;
-    let placement = m.placement ?? (alive <= 1 ? 1 : alive);
-    if (!m.placement && !r.ended_at) { placement = alive; m.alive = false; m.placement = alive; r.scores[p.id] = { ...(r.scores[p.id] || { k: 0 }), p: alive }; r.deaths++; }
-    placement = Math.max(1, Math.min(MAX_PLAYERS, placement));
+    let placement = m.placement ?? (r.tm ? Math.max(1, this.aliveTeamCount(r)) : (alive <= 1 ? 1 : alive));
+    if (!m.placement && !r.ended_at && !r.tm) { placement = alive; m.alive = false; m.placement = alive; r.scores[p.id] = { ...(r.scores[p.id] || { k: 0 }), p: alive }; r.deaths++; }
+    const TS = r.tm ? (r.ts || 1) : 1; placement = Math.max(1, Math.min(MAX_PLAYERS / TS, placement));
+    const seq = (placement - 1) * TS + 1;   // colocação equivalente no solo (para a tabela de troféus/RP)
     const kills = Math.min(15, Number(r.scores?.[p.id]?.k || 0));
     if (this.mod.rankFrozen(p)) {
       p.matches++; this.dirty = true;
@@ -365,18 +393,18 @@ export class CyberArenaHub extends DurableObject {
     }
     this.ranking.ensure(p);
     const others = [...r.members.values()].filter(o => o.pid !== p.id).map(o => String(o.pid).slice(0, 8)).slice(0, 4);
-    const base = TROPHY_TABLE[placement] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - placement);
+    const base = TROPHY_TABLE[seq] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - seq);
     const x = this.ranking.onMatch(p, {
-      ranked: !!r.ranked, placement, kills, base, xpBase,
+      ranked: !!r.ranked, placement: seq, tpl: placement, ts: TS, kills, base, xpBase,
       humans: Math.max(1, this.activeCount(r, 20000)),
-      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), md: r.ranked ? 'ranked' : (r.code ? 'code' : 'battle'), ...(r.bm ? { hb: 1 } : {}), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
+      extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), md: r.ranked ? 'ranked' : (r.code ? 'code' : 'battle'), ...(TS > 1 ? { ts: TS } : {}), ...(r.bm ? { hb: 1 } : {}), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
     });
     this.clubs.onMatch(p, { placement, kills });
     if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: Date.now() + REPLAY_TTL };
     p.xp += x.xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
     p.best_placement = Math.min(p.best_placement ?? 99, placement); this.dirty = true;
-    if (!r.ranked && !r.bm && !r.code) p.lossRun = placement > 8 ? Math.min(3, (p.lossRun | 0) + 1) : 0;   // derrota = ficar na metade de baixo
-    const result = { placement, kills, trophiesDelta: x.trophiesDelta, xpGain: x.xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady, ...(r.ranked ? { ranked: x.ranked } : {}) };
+    if (!r.bm && !r.code) p.lossRun = seq > 8 ? Math.min(3, (p.lossRun | 0) + 1) : 0;   // derrota = ficar na metade de baixo
+    const result = { placement, ts: TS, kills, trophiesDelta: x.trophiesDelta, xpGain: x.xpGain, bonus: x.bonus, streak: x.streak, tierUp: x.tierUp, mastery: x.mastery, missionsReady: x.missionsReady, ...(r.ranked ? { ranked: x.ranked } : {}) };
     m.rewarded = true; m.result = result; m.left = true;
     this.ctx.waitUntil(this.saveRemote(true).catch(() => {}));
     return { ...result, profile: profileOut(p) };
@@ -400,6 +428,7 @@ export class CyberArenaHub extends DurableObject {
   async alarm() {
     await this.initPromise;
     if (this.remoteOn && !this.remoteReady) await this.loadRemote();
+    try { this.cleanup(true); const t = Date.now(); if ([...this.rooms.values()].some(r => r.mode === 'battle' && (!r.rosterDone || !r.replayDone) && t - this.roomLastSeen(r) < 180000)) await this.ctx.storage.setAlarm(t + 10000); } catch (e) { console.error('alarm', e.message); }   // mantém o relógio ligado até gravar histórico e replay das partidas que acabaram
     await Promise.all([this.saveRemote(true), this.mod.save(), this.clubs.save(), this.replays.saveIdx(), this.support.save()]).catch(() => { });
   }
 

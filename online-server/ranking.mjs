@@ -20,7 +20,7 @@ export const RTIERS = [
   { id: 'bronze', n: 'Bronze', c: '#cd7f32', min: 0 }, { id: 'prata', n: 'Prata', c: '#c7d0dc', min: 300 }, { id: 'ouro', n: 'Ouro', c: '#ffd34d', min: 700 },
   { id: 'platina', n: 'Platina', c: '#52e0d0', min: 1200 }, { id: 'diamante', n: 'Diamante', c: '#4db8ff', min: 1800 }, { id: 'mestre', n: 'Mestre', c: '#c06bff', min: 2500 }, { id: 'lenda', n: 'Cyber Lenda', c: '#ff5a7a', min: 3300 },
 ];
-export const RANKED_UNLOCK = 300;   // troféus na Batalha para liberar a fila ranqueada
+export const RANKED_UNLOCK = 250;   // troféus na Batalha para liberar a fila ranqueada
 export const SOBERANO = { id: 'soberano', n: 'Cyber Soberano', c: '#ff2bd6', min: 2800 };   // top 100 da região (como o Grandmaster do Free Fire)
 export function tierOf(t, regionPos = null, tbl = TIERS) {
   let i = 0; tbl.forEach((r, k) => { if (t >= r.min) i = k; });
@@ -230,7 +230,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
   }
   const regPos = p => { const b = board('region', p.region || 'BR'); return b.pos.get(p.id) || null; };
   const view = (p, i, scope, key, val) => { const T = scope === 'ranked' ? rtierOf(p.rk.rp, p.region && rtierOf(p.rk.rp).index === 6 ? (board('ranked', p.region).pos.get(p.id) || null) : null) : tierOf(p.trophies, p.region && tierOf(p.trophies).index === 6 ? (board('region', p.region).pos.get(p.id) || null) : null);
-    return { pos: i, id: sid(p), name: p.name, trophies: val(p), tier: T.label, tc: T.color, ti: T.index, level: levelOf(p.xp).level, wins: p.wins, region: p.region || 'BR', char: p.char || 'nexus', title: eqOf(p, 'title'), frame: eqOf(p, 'frame'), color: eqOf(p, 'color'), rank: T.name }; };
+    return { pos: i, id: sid(p), name: p.name, trophies: val(p), tier: T.label, tc: T.color, ti: T.index, level: levelOf(p.xp).level, wins: p.wins, wm: [(p.rk && p.rk.wm && p.rk.wm[1]) | 0, (p.rk && p.rk.wm && p.rk.wm[2]) | 0, (p.rk && p.rk.wm && p.rk.wm[4]) | 0], region: p.region || 'BR', char: p.char || 'nexus', title: eqOf(p, 'title'), frame: eqOf(p, 'frame'), color: eqOf(p, 'color'), rank: T.name }; };
   function eqOf(p, k) { const id = p.eq?.[k]; if (!id) return null; const c = p.cos.find(x => x.k === k && x.id === id); return c ? { n: c.n, c: c.c, r: c.r } : null; }
 
   function getBoard(p, { scope = 'global', key = '', off = 0, lim = 50 }) {
@@ -280,16 +280,16 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
   }
 
   /* ---- resultado de partida: chamado por finish() ---- */
-  function onMatch(p, { placement, kills, base, xpBase, humans, extra, ranked }) {
+  function onMatch(p, { placement, tpl, ts = 1, kills, base, xpBase, humans, extra, ranked }) {
     ensure(p); resetMissionScopes(p); const t = now(), S = seasonInfo(t).n, ch = CHARS.includes(p.char) ? p.char : 'nexus';
     const before = p.trophies, tierBefore = tierOf(before).index, bonus = {}, rkBefore = p.rk.rp, rtBefore = rtierOf(rkBefore).index;
     let realDelta = 0, xp = xpBase, tierAfter = tierBefore, rkDelta = 0;
     if (ranked) {   // RANQUEADA: só RP. Sem boost, escudo ou eventos (competição justa); a Batalha normal segue com troféus
       const tbl = [0, 50, 40, 32, 25, 18, 12, 6, 2, -2, -6, -10, -14, -18, -22, -26, -30]; let d = tbl[placement] + kills * 3;
       const hf = 0.5 + 0.5 * Math.min(1, Math.max(0, (humans - 1) / 5));   // quase só bots = menos RP (anti-farm)
-      if (d > 0) d = Math.max(1, Math.round(d * hf * (1 - 0.07 * rtBefore))); else if (d < 0) d = Math.round(d * (1 + 0.08 * rtBefore));
+      if (d > 0) d = Math.max(1, Math.round(d * hf * (1 - 0.07 * rtBefore) * (ts >= 4 ? 1.25 : ts >= 2 ? 1.12 : 1))); else if (d < 0) d = Math.round(d * (1 + 0.08 * rtBefore));
       if (placement <= 3) { p.rk.st++; if (d > 0 && p.rk.st >= 3) { const sb = Math.min(6, (p.rk.st - 2) * 2); d += sb; bonus.streak = sb; } } else if (placement > 8) p.rk.st = 0;
-      p.rk.rp = Math.max(0, rkBefore + d); rkDelta = p.rk.rp - rkBefore; p.rk.peak = Math.max(p.rk.peak, p.rk.rp); p.rk.m++; if (placement === 1) p.rk.w++; if (placement <= 3) p.rk.t3++;
+      p.rk.rp = Math.max(0, rkBefore + d); rkDelta = p.rk.rp - rkBefore; p.rk.peak = Math.max(p.rk.peak, p.rk.rp); p.rk.m++; if (placement === 1) { p.rk.w++; const wm = p.rk.wm ||= { 1: 0, 2: 0, 4: 0 }; wm[ts] = (wm[ts] | 0) + 1; } if (placement <= 3) p.rk.t3++;
     } else {
     let delta = base;
     if (delta > 0 && p.act.tp > 0) { const add = Math.ceil(delta * 0.25); delta += add; bonus.tpBoost = add; }
@@ -311,7 +311,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
     // contadores de missão
     for (const sc of [p.mis.D, p.mis.W, p.mis.S]) { sc.matches++; sc.kills += kills; if (placement === 1) { sc.wins++; sc.cw[ch] = (sc.cw[ch] || 0) + 1; } if (placement <= 3) sc.top3++; if (placement <= 5) sc.top5++; if (placement <= 8) sc.top8++; sc.killm = Math.max(sc.killm, kills); sc.streak = Math.max(sc.streak, p.streak); sc.tier = Math.max(sc.tier, tierAfter, ranked ? rtierOf(p.rk.rp).index : 0); }
     // histórico
-    const h = { t, s: S, pl: placement, k: kills, d: ranked ? rkDelta : realDelta, xp, ch, h: humans, tr: ranked ? p.rk.rp : p.trophies, st: ranked ? p.rk.st : p.streak, ...(ranked ? { rk: 1 } : {}), b: Object.keys(bonus).length ? bonus : undefined, ...(extra || {}) };
+    const h = { t, s: S, pl: tpl || placement, k: kills, d: ranked ? rkDelta : realDelta, xp, ch, h: humans, tr: ranked ? p.rk.rp : p.trophies, st: ranked ? p.rk.st : p.streak, ...(ranked ? { rk: 1 } : {}), b: Object.keys(bonus).length ? bonus : undefined, ...(extra || {}) };
     p.hist.unshift(h); if (p.hist.length > HIST_MAX) p.hist.length = HIST_MAX;
     bumpAll(); markDirty();
     const rtAfter = rtierOf(p.rk.rp);
@@ -345,7 +345,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
   }
   function rankedView(p) {
     ensure(p); const S = seasonInfo(now()), g = board('ranked', 'all'), r = board('ranked', p.region || 'BR'), rp = r.pos.get(p.id) || null, rk = p.rk, T = rtierOf(rk.rp, rp), nx = T.next;
-    return { unlocked: p.trophies >= RANKED_UNLOCK, need: RANKED_UNLOCK, rp: rk.rp, peak: rk.peak, peakIndex: rtierOf(rk.peak).index, tier: { ...T, progress: nx ? (rk.rp - T.min) / (nx - T.min) : 1 }, matches: rk.m, wins: rk.w, top3: rk.t3, streak: rk.st,
+    return { unlocked: p.trophies >= RANKED_UNLOCK, need: RANKED_UNLOCK, wm: [(rk.wm && rk.wm[1]) | 0, (rk.wm && rk.wm[2]) | 0, (rk.wm && rk.wm[4]) | 0], rp: rk.rp, peak: rk.peak, peakIndex: rtierOf(rk.peak).index, tier: { ...T, progress: nx ? (rk.rp - T.min) / (nx - T.min) : 1 }, matches: rk.m, wins: rk.w, top3: rk.t3, streak: rk.st,
       pos: { global: rk.m ? g.pos.get(p.id) || null : null, region: rk.m ? rp : null }, season: { ...S, resetTo: rSoftReset(rk.rp) },
       ladder: RTIERS.map((x, i) => ({ index: i, name: x.n, color: x.c, min: x.min, endRewards: rankedTierRewards(i, S.n).map(describe), claim: RT_ITEMS[i].map(describe), reached: rk.peak >= x.min, claimed: !!rtSt(p).c[i], current: T.index === i })), claimable: rtReady(p),
       recent: (p.hist || []).filter(x => x.rk).slice(0, 20).map(x => ({ t: x.t, pl: x.pl, k: x.k, d: x.d, rp: x.tr, h: x.h, ch: x.ch, rep: x.rep && (x.rep.exp || 0) > now() && replayAlive(x.rep.id) ? x.rep.id : undefined })) };

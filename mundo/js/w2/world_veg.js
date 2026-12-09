@@ -304,7 +304,7 @@ export async function buildVegetation(ctx) {
     /* arbustos decorativos extras: sub-bosque, margens de rio, prados e clareiras (só visual: a lista "bushes" de esconderijo não muda) */
     const deco = [], rq = CW.mulberry32(4242), stepD = [6.5, 5.0, 4.0][Q], HXs = CW.W.HX * S, HZs = CW.W.HZ * S;
     for (let x = -HXs + 8; x < HXs - 8; x += stepD) for (let z = -HZs + 8; z < HZs - 8; z += stepD) {
-      const jx = x + (rq() - 0.5) * stepD, jz = z + (rq() - 0.5) * stepD; if (inPlatform(jx, jz, 6)) continue;
+      const jx = x + (rq() - 0.5) * stepD, jz = z + (rq() - 0.5) * stepD; if (inPlatform(jx, jz, 6)) continue; if (CW.RANKED && CW.tentSpots().some(q => Math.hypot(jx - q.x, jz - q.z) < q.R + 6)) continue;   // v251: clareira das tendas
       const bx = jx / S, bz = jz / S; if (CW.freeness(bx, bz) < 0.7) continue;
       const h = heightAt(jx, jz); if (h < WATER_Y + 0.35 || CW.slopeAt(bx, bz) > 0.45) continue;
       const ri = CW.riverInfo(bx, bz), pr = 0.2 + 0.75 * CW.forestDensity(bx, bz) + 0.35 * CW.meadow(bx, bz) + (ri && ri.t < 9 ? 0.3 : 0);

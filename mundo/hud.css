@@ -266,3 +266,13 @@ body .tag.ally .tb{box-shadow:0 0 0 1px rgba(74,168,255,.55)}
 #bauP .bR button:disabled{opacity:.28}
 #bauP .bE,#bauP .bT{font-size:9px;opacity:.7;text-align:center}
 @media (max-height:430px){#bau{top:36%}#bauB{width:40px;height:40px}#bauP{left:48px}}
+/* v251: localizador, tenda, sinal de localização */
+#bauB.loc::after{content:"";position:absolute;left:-4px;top:-4px;width:12px;height:12px;border-radius:50%;background:#ff2d2d;border:2px solid #fff;box-shadow:0 0 8px #ff2d2d;animation:locPulse 1s infinite}
+@keyframes locPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.35);opacity:.65}}
+#bauP .bR button.hot{border-color:#ff5252;box-shadow:0 0 8px rgba(255,60,60,.7)}
+#bauP .bR button.hot::after{content:"";position:absolute;left:-3px;top:-3px;width:9px;height:9px;border-radius:50%;background:#ff2d2d;border:1.5px solid #fff;animation:locPulse 1s infinite}
+#tentT{position:fixed;left:50%;top:78px;transform:translateX(-50%);z-index:7;padding:6px 16px;border-radius:999px;background:rgba(6,9,18,.72);border:1px solid rgba(124,232,255,.6);color:#bff3ff;font:900 13px/1 "Segoe UI",system-ui;letter-spacing:.08em;pointer-events:none;box-shadow:0 0 14px rgba(124,232,255,.35)}
+#tentT.hidden{display:none}
+#locSig{position:fixed;left:50%;top:26px;transform:translateX(-50%) scale(.8);z-index:8;pointer-events:none;opacity:0;transition:opacity .25s;filter:drop-shadow(0 0 8px rgba(255,40,40,.9))}
+#locSig.on{opacity:1;animation:locBeat .9s infinite}
+@keyframes locBeat{0%,100%{transform:translateX(-50%) scale(.85)}50%{transform:translateX(-50%) scale(1.12)}}

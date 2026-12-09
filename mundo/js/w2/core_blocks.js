@@ -142,7 +142,7 @@ CW.cellObjects = function (ix, iz) {
     const sh = (iz & 1) ? .5 : 0, x = (ix + .5 + sh + (r() - .5) * .3) * CS, z = (iz + .5 + (r() - .5) * .3) * CS, roll = r(), kind = r();
     if (inWorld(x, z)) {
       const fd = CW.forestDensity(x, z);
-      if (roll <= fd * .8 && CW.freeness(x, z) >= .55) {
+      if (roll <= fd * .8 * (CW.RANKED ? .42 : 1) && CW.freeness(x, z) >= .55) {
         const h = CW.heightAt(x, z);
         if (h <= 12 && CW.slopeAt(x, z) <= 1.0) {
           const ri = CW.riverInfo(x, z), nearWater = ri && ri.d - ri.hw < 9, oak = kind < (nearWater ? .55 : .2) * (1.1 - fd * .5);
@@ -165,8 +165,31 @@ CW.cellObjects = function (ix, iz) {
   { const x = jx(), z = jz(), roll = r(); if (inWorld(x, z) && roll < .30 + CW.meadow(x, z) * .6) {   // campos de flores (prados)
       const m = Math.max(smooth(.44, .56, fbm(x * .05 + 40, z * .05, 3, 31)), CW.meadow(x, z) * 1.2), fr = CW.freeness(x, z), h = CW.heightAt(x, z);
       if (m > .25 && fr > .7 && CW.forestDensity(x, z) < .4 && h < 5) out.push({ t: 'flowers', x, z, y: h, s: 1, seed: (r() * 1e9) | 0, n: 5 + ((r() * 8) | 0) }); } }
+  if (CW.RANKED) { const tn = CW.tentSpots(); if (tn.length) return out.filter(o => { for (const q of tn) if (Math.hypot(o.x * 1.5 - q.x, o.z * 1.5 - q.z) < q.R + 6) return false; return true; }); }   // v251: clareira em volta de cada tenda
   return out;
 };
+
+/* ---------- v251 · RANQUEADA: tendas de largada (uma por equipe, o mais longe possível umas das outras) ----------
+   Posições determinísticas (só dependem do mapa e do tipo de fila), então o mundo já nasce com as clareiras. Coordenadas em METROS. */
+{ const q = (typeof location !== 'undefined' && location.search) ? new URLSearchParams(location.search) : null;
+  CW.RANKED = !!q && q.get('ranked') === '1' && q.get('mode') === 'battle';
+  CW.RANKED_TS = q && [2, 4].includes(Number(q.get('ts'))) ? Number(q.get('ts')) : 1;
+  CW.TENT_R = { 1: 5.4, 2: 6.8, 4: 8.6 };
+  let _tn = null;
+  CW.tentSpots = function () {
+    if (_tn) return _tn; if (!CW.RANKED) return (_tn = []);
+    const ts = CW.RANKED_TS, R = CW.TENT_R[ts], N = 16 / ts, M = 1.5, cand = [];
+    const okAt = (x, z) => { const xb = x / M, zb = z / M; if (CW.freeness(xb, zb) < .85) return false; const h0 = CW.heightAt(xb, zb); if (h0 > 6 || h0 < .05) return false;
+      for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283, xx = (x + Math.cos(a) * (R + 3)) / M, zz = (z + Math.sin(a) * (R + 3)) / M; if (CW.freeness(xx, zz) < .6 || Math.abs(CW.heightAt(xx, zz) - h0) > 1.1) return false; } return CW.slopeAt(xb, zb) < .4; };
+    const lx = (HX - 3) * M - R - 10, lz = (HZ - 3) * M - R - 10;
+    for (let x = -lx; x <= lx; x += 6) for (let z = -lz; z <= lz; z += 6) if (okAt(x, z)) cand.push([x, z]);
+    if (cand.length <= N) return (_tn = cand.map(c => ({ x: c[0], z: c[1], R })));
+    const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2, pick = [cand.reduce((b, c) => (c[0] + c[1] < b[0] + b[1] ? c : b), cand[0])];
+    while (pick.length < N) { let best = null, bd = -1; for (const c of cand) { let m = 1e12; for (const p of pick) m = Math.min(m, d2(c, p)); if (m > bd) { bd = m; best = c; } } pick.push(best); }
+    for (let round = 0; round < 4; round++) for (let i = 0; i < N; i++) { let best = pick[i], bd = -1; for (const c of cand) { let m = 1e12; for (let j = 0; j < N; j++) if (j !== i) m = Math.min(m, d2(c, pick[j])); if (m > bd) { bd = m; best = c; } } pick[i] = best; }
+    return (_tn = pick.map(c => ({ x: c[0], z: c[1], R })));
+  };
+}
 
 /* ---------- penhascos nas montanhas e pontes (calculados uma vez) ---------- */
 CW.crags = [];

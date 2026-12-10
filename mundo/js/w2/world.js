@@ -146,7 +146,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   /* ---------- terreno ---------- */
   prog(0.22, 'Modelando relevo');
   {
-    const segX = Math.min(760, Math.round([220, 340, 460][Q] * Math.max(1, DOM.w / 372))), segZ = Math.round(segX * DOM.h / DOM.w);
+    const segX = Math.min(760, Math.round((ultra ? 150 : [220, 340, 460][Q]) * Math.max(1, DOM.w / 372))), segZ = Math.round(segX * DOM.h / DOM.w);
     const g = new THREE.PlaneGeometry(DOM.w, DOM.h, segX, segZ); g.rotateX(-Math.PI / 2); g.translate(DOM.minX + DOM.w / 2, 0, DOM.minZ + DOM.h / 2);
     const P = g.attributes.position, mask = new Float32Array(P.count * 4), mask2 = new Float32Array(P.count * 2);
     for (let i = 0; i < P.count; i++) {

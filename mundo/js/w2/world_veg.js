@@ -86,9 +86,9 @@ export async function buildVegetation(ctx) {
             /* folhagem entre a câmera e o personagem fica "vazada" (pontilhado), como em jogos de tiro em 3ª pessoa */
             vec3 cp = cameraPosition, pp = uPlayer; vec3 seg = pp - cp; float L = length(seg); vec3 sd = seg / max(L, 1e-3);
             float t = clamp(dot(vWp - cp, sd), 0., L); float dl = length(vWp - (cp + sd * t));
-            float near = 1. - smoothstep(1.6, 3.2, distance(vWp, cp));
-            float occ = (1. - smoothstep(1.1, 2.4, dl)) * step(t, L - .6);
-            float k = max(near, occ * .85);
+            float near = 1. - smoothstep(.9, 2.2, distance(vWp, cp));
+            float occ = (1. - smoothstep(.7, 1.7, dl)) * step(t, L - .6);
+            float k = max(near * .8, occ * .45);   /* v253: vazado mais leve e menor (sem o "QR code" de pontinhos) */
             float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
             if (k > 0. && n < k) discard;
           }`)
@@ -348,7 +348,7 @@ export async function buildVegetation(ctx) {
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
       vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
         attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
-        varying vec3 vC; varying float vT; varying float vL;
+        varying vec3 vC; varying float vT; varying float vL; varying float vR;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
           vec2 uv = (wp - uDom.xy) / uDom.zw; float gh = texture2D(uH, uv).r; vec4 mk = texture2D(uM, uv);
@@ -366,12 +366,13 @@ export async function buildVegetation(ctx) {
           float n = vnoise(wp * .08) * .6 + vnoise(wp * .5) * .4;
           ${FIRE ? 'vec3 c0 = mix(vec3(.07,.045,.02), vec3(.1,.06,.03), n), c1 = mix(vec3(.28,.17,.06), vec3(.36,.24,.09), n);' : FOREST ? 'vec3 c0 = mix(vec3(.025,.09,.02), vec3(.05,.13,.03), n), c1 = mix(vec3(.09,.24,.05), vec3(.16,.3,.07), n);' : 'vec3 c0 = mix(vec3(.05,.12,.025), vec3(.09,.18,.035), n), c1 = mix(vec3(.16,.3,.06), vec3(.27,.34,.08), n);'}
           vC = mix(c0, c1, t) * mix(1., .7, mk.g);
-          vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
+          vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
           vec4 mvPosition = viewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }`,
-      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL;
-        void main(){ vec3 c = vC * (vL * 1.25 + .25) + vec3(.06,.08,.02) * vT * vT; gl_FragColor = vec4(c, 1.);
+      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL; varying float vR;
+        void main(){ float bv = fract(vR * 13.7), dry = smoothstep(.72, 1., fract(vR * 5.3));   /* v253: variação por folha, base sombreada e pontas secas = grama menos "de desenho" */
+          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>

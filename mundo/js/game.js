@@ -2883,7 +2883,7 @@ function tick(dt) {
       }
     } else if (a._blobShadow) a._blobShadow.visible = false;
     // LOD do personagem: malha completa só em ultra e a <12 m · padrão: malha média (≈1/3 dos triângulos) · 28–55 m malha leve · >55 m leve, sem sombra e animação a 1/3 da taxa
-    const full = qName === 'ultra' || qName === 'ultra4k' || qName === 'max', lod = d < 12 && full ? 0 : d < (a.hero.lod >= 2 ? 25 : 28) ? 1 : d < 55 ? 2 : 3; a.hero.setLOD(lod);   // histerese de 3 m: sem troca de malha/material quando alguém está na fronteira
+    const full = qName === 'ultra4k' || qName === 'max', lod = d < 12 && full ? 0 : d < (a.hero.lod >= 2 ? 25 : 28) ? 1 : d < 55 ? 2 : 3; a.hero.setLOD(lod);   // histerese de 3 m: sem troca de malha/material quando alguém está na fronteira
     a._hdt = (a._hdt || 0) + dt; const every = lod === 3 ? 3 : lod === 2 ? 2 : 1; a._hk = ((a._hk || 0) + 1) % every; const upd = vis && a._hk === 0; const hdt = Math.min(a._hdt, .12); if (upd) a._hdt = 0;
     const still = !!(a.atlasSequence || a.solarSequence || a.novaSequence || (CIN.s && CIN.s.a === a && CIN.s.t > 0));   // v217: personagem em cena de ataque = pose normal (sem pose de pulo duplo/torta)
     if (vis) { a.hero.object.position.set(a.x, a.y, a.z); a.hero.object.rotation.y = a.yaw;

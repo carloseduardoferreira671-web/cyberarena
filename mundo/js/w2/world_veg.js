@@ -107,12 +107,12 @@ export async function buildVegetation(ctx) {
   /* ---------- distribuição ---------- */
   const trees = [], pines = [], oaks = [], bushes = [], rocks = [], flowers = [], canopies = [];
   const ix0 = Math.floor(-(W.HX + W.EXT + 4) / CW.CS), ix1 = Math.ceil((W.HX + W.EXT + 4) / CW.CS), iz0 = Math.floor(-(W.HZ + W.EXT + 4) / CW.CS), iz1 = Math.ceil((W.HZ + W.EXT + 4) / CW.CS);
-  const bush3 = Q === 0 ? 0.6 : 1;
+  const bush3 = Q === 0 ? 0.6 : 1, TREE_SC = .66;   // v252: árvores menores (proporção com o personagem)
   for (let ix = ix0; ix <= ix1; ix++) {
     for (let iz = iz0; iz <= iz1; iz++) for (const o of CW.cellObjects(ix, iz)) {
       const x = o.x * S, z = o.z * S; if (inPlatform(x, z, 6)) continue; const y = heightAt(x, z);
       if (o.t === 'pine' || o.t === 'oak') {
-        const s = o.s * (o.t === 'pine' ? 1.05 : 1.0), r = (o.t === 'pine' ? 0.32 : 0.42) * s, ry = (o.seed % 628) / 100;
+        const s = o.s * TREE_SC * (o.t === 'pine' ? 1.05 : 1.0), r = (o.t === 'pine' ? 0.32 : 0.42) * s, ry = (o.seed % 628) / 100;
         const tit = { x, y: y - 0.1, z, s, ry, kind: 'tree' }; (o.t === 'pine' ? pines : oaks).push(tit);
         trees.push({ x, z, r: (o.t === 'pine' ? 2.6 : 3) * s });
         canopies.push({ x, y: y + (o.t === 'pine' ? 6 : 5.8) * s, z, r: (o.t === 'pine' ? 2 : 2.8) * s, oak: o.t === 'oak' });
@@ -217,11 +217,11 @@ export async function buildVegetation(ctx) {
     const accGeo = (acc) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(acc.P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(acc.UV, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(acc.C, 3)); g.setAttribute('aLeaf', new THREE.BufferAttribute(new Float32Array(acc.P.length / 3).fill(1), 1)); g.setIndex(acc.I); return g; };
     const trunkLean = (seed, t) => [Math.sin(t * 2.1 + seed) * 0.14 * t, Math.cos(t * 1.7 + seed * 1.3) * 0.11 * t];
     const realPine = (seed, lod = 0) => {
-      const r = CW.mulberry32(seed * 977 + 5), h = 10.5, tp = [], tr = [], parts = [], acc = newAcc(), cc = new V3(0, 6, 0), step = (Q >= 2 ? 0.5 : 0.66) * (lod === 2 ? 2.3 : lod ? 1.7 : 1);
+      const r = CW.mulberry32(seed * 977 + 5), h = 10.5, tp = [], tr = [], parts = [], acc = newAcc(), cc = new V3(0, 6, 0), step = (Q >= 2 ? 0.4 : Q >= 1 ? 0.52 : 0.66) * (lod === 2 ? 2.3 : lod ? 1.7 : 1);
       for (let i = 0; i <= 8; i++) { const t = i / 8, [lx, lz] = trunkLean(seed, t); tp.push(new V3(lx, t * h, lz)); tr.push(0.3 * Math.pow(1 - t, 0.85) * (1 + (t < 0.1 ? 0.7 * (1 - t / 0.1) : 0)) + 0.04); }
       parts.push(tubeGeo(tp, tr, lod === 2 ? 4 : lod ? 5 : (Q >= 2 ? 10 : 8), 0.9));
       for (let y = 1.6; y < h - 0.3; y += step) {
-        const k = (y - 1.6) / (h - 1.9), L = 2.9 * Math.pow(1 - k, 0.85) + 0.5, nb = lod === 2 ? 4 : (k < 0.5 ? 6 : 5), [lx, lz] = trunkLean(seed, y / h);
+        const k = (y - 1.6) / (h - 1.9), L = 2.9 * Math.pow(1 - k, 0.85) + 0.5, nb = lod === 2 ? 4 : (k < 0.5 ? (Q >= 1 ? 7 : 6) : (Q >= 1 ? 6 : 5)), [lx, lz] = trunkLean(seed, y / h);
         for (let j = 0; j < nb; j++) {
           const a = j / nb * 6.2832 + y * 2.3 + r() * 0.6, dx = Math.cos(a), dz = Math.sin(a), up = k > 0.88 ? 0.55 : 0, drop = 0.3 + 0.12 * r(), p0 = new V3(lx, y, lz);
           const p1 = new V3(lx + dx * L * 0.5, y + up * L * 0.3 - drop * L * 0.2 + 0.05, lz + dz * L * 0.5), p2 = new V3(lx + dx * L, y + up * L * 0.7 - drop * L * 0.55, lz + dz * L);
@@ -236,7 +236,7 @@ export async function buildVegetation(ctx) {
       const r = CW.mulberry32(seed * 733 + 11), parts = [], acc = newAcc(), cc = new V3(0, 6.1, 0), tp = [], tr = [], tips = [];
       for (let i = 0; i <= 6; i++) { const t = i / 6, [lx, lz] = trunkLean(seed, t * 0.5); tp.push(new V3(lx, t * 4.4, lz)); tr.push(0.4 * Math.pow(1 - t, 0.55) * (1 + (t < 0.12 ? 0.8 * (1 - t / 0.12) : 0)) + 0.13); }
       parts.push(tubeGeo(tp, tr, lod === 2 ? 4 : lod ? 6 : (Q >= 2 ? 12 : 8), 0.9));
-      const limbs = lod === 2 ? 2 : lod ? 3 : (Q >= 2 ? 5 : 4);
+      const limbs = lod === 2 ? 2 : lod ? 3 : (Q >= 2 ? 7 : Q >= 1 ? 5 : 4);
       for (let i = 0; i < limbs; i++) {
         const a = i / limbs * 6.2832 + r() * 0.7, dx = Math.cos(a), dz = Math.sin(a), y0 = 2.9 + r() * 1.0, D = 2.4 + r() * 1.0, H = 1.9 + r() * 1.2, pts = [];
         for (let k = 0; k <= (lod === 2 ? 2 : 4); k++) { const t = k / (lod === 2 ? 2 : 4); pts.push(new V3(dx * D * Math.pow(t, 0.9) + Math.sin(t * 5 + i) * 0.18, y0 + H * Math.pow(t, 1.25), dz * D * Math.pow(t, 0.9) + Math.cos(t * 4 + i) * 0.18)); }
@@ -245,7 +245,7 @@ export async function buildVegetation(ctx) {
           parts.push(tubeGeo([t0, t0.clone().lerp(e, 0.55).add(new V3(0, 0.15, 0)), e], [0.085, 0.06, 0.03], 5, 0.6)); tips.push(e.clone()); }
       }
       const AT = tex.foliage && tex.foliage.map ? { cols: 4, rows: 2, cells: [0, 1, 4, 5, 6, 1, 5], k: 0.9 } : { cols: 3, rows: 3, cells: [2, 4, 5, 6, 7, 8, 2, 5, 8], k: 1.0 };
-      const n = (Q >= 2 ? 120 : 80) * (lod === 2 ? 0.16 : lod ? 0.45 : 1) | 0, cells = AT.cells;          // só as células de folhas soltas (as de "bola" densa parecem blobs lisos)
+      const n = (Q >= 2 ? 200 : Q >= 1 ? 135 : 80) * (lod === 2 ? 0.16 : lod ? 0.45 : 1) | 0, cells = AT.cells;          // só as células de folhas soltas (as de "bola" densa parecem blobs lisos)
       for (let i = 0; i < n; i++) {
         let c; if (i < tips.length * 2) c = tips[i % tips.length].clone().add(new V3((r() - 0.5) * 1.1, (r() - 0.2) * 1.0, (r() - 0.5) * 1.1));
         else { const u = r() * 6.2832, v = Math.acos(2 * r() - 1), rad = 0.55 + 0.45 * Math.cbrt(r()); c = new V3(cc.x + Math.sin(v) * Math.cos(u) * 3.0 * rad, cc.y + Math.cos(v) * 2.1 * rad, cc.z + Math.sin(v) * Math.sin(u) * 3.0 * rad); }
@@ -256,7 +256,11 @@ export async function buildVegetation(ctx) {
       return { trunk: mergeGeometries(parts), cards: accGeo(acc) };
     };
     const barkBase = { map: tex.bark.map, normalMap: tex.bark.normalMap, roughnessMap: tex.bark.roughnessMap, roughness: 1, normalScale: new THREE.Vector2(1.4, 1.4) };
-    const sc = ULTRA ? 0.7 : 1, BANDS = { near: [0, 26 * sc], mid: [26 * sc, 68 * sc], far2: [68 * sc, 170 * sc], old: [170 * sc, 1e9] };
+    const sc = ULTRA ? 0.7 : 1;
+    /* v252: Alto/Supremo/Máx — árvores completas bem mais longe (sem aparecer aos poucos); Leve/Ultra mantêm as faixas curtas */
+    const BANDS = (!ULTRA && Q >= 2) ? { near: [0, 110], mid: [110, 170], far2: [170, 270], old: [270, 1e9] }
+      : (!ULTRA && Q >= 1) ? { near: [0, 80], mid: [80, 140], far2: [140, 240], old: [240, 1e9] }
+      : { near: [0, 26 * sc], mid: [26 * sc, 68 * sc], far2: [68 * sc, 170 * sc], old: [170 * sc, 1e9] };
     /* cada faixa de distância tem seu próprio material que recorta por ÁRVORE (não por bloco): nunca aparece a árvore nova e a antiga juntas */
     const barkB = {}, pineCardB = {}, oakCardB = {};
     for (const nm of ['near', 'mid', 'far2']) {
@@ -436,6 +440,7 @@ export async function buildVegetation(ctx) {
     for (let tries = 0; tries < 4000 && (logs.length + stumps.length) < nL * 1.6; tries++) {
       const x = (rl() * 2 - 1) * (CW.W.HX - 8) * S, z = (rl() * 2 - 1) * (CW.W.HZ - 8) * S, bx = x / S, bz = z / S;
       if (inPlatform(x, z, 6) || CW.freeness(bx, bz) < 0.8 || CW.forestDensity(bx, bz) < 0.45) continue;
+      if (CW.RANKED && CW.tentSpots().some(q => Math.hypot(x - q.x, z - q.z) < q.R + 6)) continue;
       const y = heightAt(x, z); if (y < WATER_Y + 0.6 || CW.slopeAt(bx, bz) > 0.3) continue;
       if (rl() < 0.62) { const len = 2.6 + rl() * 3.2, r = 0.26 + rl() * 0.2, ry = rl() * 3.14; logs.push({ x, y, z, len, r, ry }); phys.add({ type: 'box', x, z, hx: len / 2, hz: r, rot: ry, y0: y - 0.3, y1: y + r * 1.8, vault: true, floor: true }); }
       else { const r = 0.4 + rl() * 0.3, h = 0.35 + rl() * 0.35; stumps.push({ x, y, z, r, h, ry: rl() * 6.28 }); phys.add({ type: 'circle', x, z, r: r * 1.05, y0: y - 0.3, y1: y + h, vault: true, floor: true }); }

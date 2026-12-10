@@ -39,7 +39,7 @@ export function loadRigged(id = 'atlas') {
   }).catch(e => { delete loads[id]; throw e; }));
 }
 
-const TONE = { cyber: { rmin: .62, mmul: .36, env: .48, dark: .95 } };   // rmin: piso de aspereza (menos brilho espelhado) · mmul: metal · env: reflexo do ambiente · dark: escurece a armadura (menos as veias)
+const TONE = { cyber: { rmin: .7, mmul: .28, env: .38, dark: .85 } };   // rmin: piso de aspereza (menos brilho espelhado) · mmul: metal · env: reflexo do ambiente · dark: escurece a armadura (menos as veias)
 export function buildRigged(h, id = h.charId || 'atlas') {
   const cache = caches[id], { geo, maps, json } = cache, skin = json.skins[0];
   const tree = buildTree(json), { root, bones, meshObj } = tree;
@@ -53,18 +53,18 @@ export function buildRigged(h, id = h.charId || 'atlas') {
   if (!geo.attributes.aLoose) geo.setAttribute('aLoose', new THREE.BufferAttribute(new Float32Array(n), 1));
   if (!geo.attributes.aHair) geo.setAttribute('aHair', new THREE.BufferAttribute(new Float32Array(n), 1));
   addSoftShader(mat, U);
-  const T = TONE[id];   // acabamento de cada personagem: o Cyber é de armadura escura com brilho metálico suave, com as veias roxas acesas
+  const T = TONE[id];   // acabamento de cada personagem: o Cyber é de armadura preta FOSCA (sem espelho), com as veias roxas acesas
   if (T) {
-    mat.envMapIntensity = T.env; mat.userData = mat.userData || {}; mat.userData.toneLift = 1;
+    mat.envMapIntensity = T.env;
     const prev = mat.onBeforeCompile;
     mat.onBeforeCompile = sh => {
       prev(sh); sh.uniforms.uTone = { value: new THREE.Vector4(T.rmin, T.mmul, T.dark, 0) };
       sh.fragmentShader = 'uniform vec4 uTone;\n' + sh.fragmentShader
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(uTone.x, 1.0, roughnessFactor);')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor *= uTone.y;')
-        .replace('#include <lights_physical_fragment>', ' float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114)); diffuseColor.rgb = mix(vec3(pow(lum, .86) * .94) * vec3(.62, .56, 1.0) * uTone.z, diffuseColor.rgb, pm);\n#include <lights_physical_fragment>');
+        .replace('#include <lights_physical_fragment>', ' float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114)); diffuseColor.rgb = mix(vec3(lum) * vec3(.6, .5, 1.0) * uTone.z, diffuseColor.rgb, pm);\n#include <lights_physical_fragment>');
     };
-    mat.customProgramCacheKey = () => 'atlas-soft-v5-' + id;
+    mat.customProgramCacheKey = () => 'atlas-soft-v3-' + id;
     mat.needsUpdate = true;
   }
   const mesh = new THREE.SkinnedMesh(geo, mat); mesh.name = id + '-rig'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
@@ -73,7 +73,7 @@ export function buildRigged(h, id = h.charId || 'atlas') {
   mesh.bind(new THREE.Skeleton(bones, inv), new THREE.Matrix4());
   // escala e apoio: cada personagem tem a SUA altura (FIGHT.H), pés no chão, de frente para +z
   const by = {}; bones.forEach(b => { by[b.name.replace(/^mixamorig:?/, '')] = b; }); const rig = { by, M: cache.M, bones };
-  const rigHeight = h.rigHeight || FIGHT.H[id] || 2.85, k = rigHeight / Math.max(.01, rig.M.H);
+  const rigHeight = (h.rigHeight || FIGHT.H[id] || 2.85) * (globalThis.__CHAR_SC || .9), k = rigHeight / Math.max(.01, rig.M.H);
   wrap.scale.setScalar(k); wrap.position.y = -rig.M.bot * k;
   for (const o of h.object.children) if (o !== wrap && !o.isLight) o.traverse(m => { if (m.isMesh || m.isPoints || m.isLine) m.visible = false; });
   if (h.chainMeshes) h.chainMeshes.traverse(m => { m.visible = false; }); h.chainMeshes && (h.chainMeshes.visible = false);

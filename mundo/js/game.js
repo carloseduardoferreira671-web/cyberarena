@@ -1697,7 +1697,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug')) Object.assign(window.__ca, { doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
+if (params.get('debug')) Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
 /* CYBER · LÂMINA ÔMEGA: quatro investidas retas em ziguezague (dano no caminho); no fim, raios em ziguezague ao redor atordoam de leve e o Cyber fica um pouco mais rápido. */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;
@@ -2061,7 +2061,7 @@ function drawMap(ctx, w, h, big) {
     ctx.strokeStyle = '#4aa3ff'; ctx.lineWidth = big ? 3 : 2; ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(0, z.r * unit), 0, TAU); ctx.stroke();
     ctx.setLineDash([6, 5]); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(n[0], n[1], Math.max(0, z.next.r * unit), 0, TAU); ctx.stroke(); ctx.setLineDash([]);
     if (f === me && Math.hypot(me.x - z.next.x, me.z - z.next.z) > z.next.r) { const p = toPx(me.x, me.z); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(n[0], n[1]); ctx.stroke(); ctx.setLineDash([]); } }
-  if (locOn()) { const u = G.loc.u, p = toPx(u.x, u.z); ctx.save(); ctx.strokeStyle = 'rgba(255,70,70,.55)'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p[0], p[1], LOC_R * unit, 0, TAU); ctx.stroke(); ctx.restore(); }
+  if (G.locs) for (const l of G.locs.values()) if ((l.u === me || mates(l.u, me)) && locIsOn(l)) { const p = toPx(l.u.x, l.u.z); ctx.save(); ctx.strokeStyle = 'rgba(255,70,70,.55)'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p[0], p[1], LOC_R * unit, 0, TAU); ctx.stroke(); ctx.restore(); }
   for (const k of G.kits) if (k.t <= 0) { const p = toPx(k.x, k.z); ctx.fillStyle = '#2ee07a'; ctx.fillRect(p[0] - 1.5 * (big ? 2 : 1.4), p[1] - 4, 3 * (big ? 2 : 1.4) / 1.4, 8); ctx.fillRect(p[0] - 4, p[1] - 1.5, 8, 3); }
   for (const a of actors.values()) {
     if (a === me || !a.alive) continue; const d = Math.hypot(a.x - f.x, a.z - f.z);
@@ -2231,17 +2231,18 @@ function botSkill() { if (G.room && G.room.bm) return .36; const hs = G.room && 
 
 /* ===================================================== fluxo da partida ===================================================== */
 /* ===================================================== v251 · RANQUEADA: tendas de largada, baú da equipe, localizador =====================================================
-   Cada equipe nasce DENTRO de uma tenda (clareira sem árvores), todas o mais longe possível umas das outras (CW.tentSpots).
-   A equipe fica presa 30 s (as tendas abrem juntas, no mesmo instante da partida) e dentro há um baú: quem abrir dá a TODOS da equipe
-   1 cura, 2 poder, 1 reviver e 1 localizador. Localizador: a equipe vê os inimigos num raio de 60 m no mapa; quem foi localizado só recebe o sinal no topo. */
+   Cada equipe nasce DENTRO de uma tenda-circo FECHADA (como as cabanas do mapa), espaçosa (a de 4 chega a ~75% da Cúpula), clareira sem árvores em volta
+   e todas o mais longe possível umas das outras (CW.tentSpots). A equipe fica presa 30 s (as tendas desabam juntas) e há um BAÚ MECHA encostado
+   num canto: quem abrir dá a TODOS da equipe 1 cura, 2 poder, 1 reviver e 1 localizador.
+   Localizador: depois de ativado, fica 30 s mostrando no mapa os inimigos num raio de 60 m, descansa 20 s e repete, até o dono cair. */
 const TENTDBG = !!(params.get('debug') && params.get('tentdbg'));   // só para testes locais
-const TENT_LOCK = 30, LOC_R = 60, LOC_S = 10;
-const TENT = { on: false, open: false, list: [], of: new Map(), mine: null, grp: null, chest: null, chestOpen: false, anim: -1, mats: null, tEl: null, sig: null, sigT: 0 };
+const TENT_LOCK = 30, LOC_R = 60, LOC_ON = 30, LOC_OFF = 20;
+const TENT = { on: false, open: false, list: [], of: new Map(), mine: null, grp: null, chest: null, chestOpen: false, anim: -1, tEl: null, sig: null, sigOn: false };
 function tentSetup(humans) {
   const L = globalThis.CW.tentSpots(); if (!L.length) return false;
   if (TENTDBG && !G.tm) { G.tm = {}; const ts = globalThis.CW.RANKED_TS; humans.forEach((id, i) => G.tm[id] = (i / ts) | 0); for (let i = 0; i < 16 - humans.length; i++) G.tm['b' + i] = ((humans.length + i) / ts) | 0; G.ts = ts; }
   const r = mulberry32((G.seed ^ 0x7e47) | 0), perm = L.map((_, i) => i); for (let i = perm.length - 1; i > 0; i--) { const j = (r() * (i + 1)) | 0; [perm[i], perm[j]] = [perm[j], perm[i]]; }
-  TENT.list = L.map(t => ({ ...t, y: world.groundAt(t.x, t.z) })); TENT.on = true; TENT.open = false; TENT.anim = -1; TENT.chestOpen = false; TENT.of = new Map();
+  TENT.list = L.map(t => ({ ...t, y: world.groundAt(t.x, t.z), rot: Math.atan2(-t.x, -t.z) })); TENT.on = true; TENT.open = false; TENT.anim = -1; TENT.chestOpen = false; TENT.of = new Map();
   const ids = [...humans]; for (let i = 0; i < 16 - humans.length; i++) ids.push('b' + i);
   const teamOf = id => G.tm && G.tm[id] !== undefined ? G.tm[id] : (G.tm ? 100 : 0) + ids.indexOf(id), by = new Map();
   for (const id of ids) { const k = teamOf(id); if (!by.has(k)) by.set(k, []); by.get(k).push(id); }
@@ -2250,88 +2251,109 @@ function tentSetup(humans) {
   TENT.mine = TENT.of.get(myId) ? TENT.list[TENT.of.get(myId).ti] : null;
   tentBuild();
   // recursos soltos dentro de cada tenda (além do baú)
-  for (const t of TENT.list) for (let k = 0; k < 4; k++) { const an = k / 4 * TAU + .8, x = t.x + Math.cos(an) * t.R * .78, z = t.z + Math.sin(an) * t.R * .78, list = k % 2 ? G.orbs : G.kits, g = new THREE.Group();
+  for (const t of TENT.list) for (let k = 0; k < 4; k++) { const an = k / 4 * TAU + .8, x = t.x + Math.cos(an) * t.R * .62, z = t.z + Math.sin(an) * t.R * .62, list = k % 2 ? G.orbs : G.kits, g = new THREE.Group();
     g.position.set(x, world.groundAt(x, z) + 1.1, z); g.visible = false; scene.add(g); list.push({ i: list.length, x, z, m: g, t: 0 }); }
   applyCores();
   return true;
 }
 function tentPlace(a) {
-  const q = TENT.of.get(a.id); if (!q) return false; const t = TENT.list[q.ti], an = q.slot / q.n * TAU + .4, rd = t.R * .5;
-  a.x = t.x + Math.cos(an) * rd; a.z = t.z + Math.sin(an) * rd; a.y = world.groundAt(a.x, a.z) + .05; a.vx = a.vz = a.vy = 0; a.drop = 0; a.grounded = true; a.yaw = Math.atan2(t.x - a.x, t.z - a.z); return true;
+  const q = TENT.of.get(a.id); if (!q) return false; const t = TENT.list[q.ti], an = t.rot + (q.slot - (q.n - 1) / 2) * (q.n > 1 ? .95 : 0), rd = t.R * .42;   // do lado da porta, longe do baú
+  a.x = t.x + Math.sin(an) * rd; a.z = t.z + Math.cos(an) * rd; a.y = world.groundAt(a.x, a.z, t.cab.fy + 3) + .05; a.vx = a.vz = a.vy = 0; a.drop = 0; a.grounded = true; a.yaw = Math.atan2(t.x - a.x, t.z - a.z); return true;
 }
 function tentBuild() {
-  if (TENT.grp) { TENT.grp.removeFromParent(); TENT.grp = null; }
-  const g = new THREE.Group(), R = TENT.list[0].R, n = TENT.list.length;
-  const wallM = new THREE.MeshBasicMaterial({ color: 0x58d6ff, transparent: true, opacity: .24, side: THREE.FrontSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
-  const roofM = new THREE.MeshLambertMaterial({ color: 0xd9cfb6, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false });
-  const poleM = new THREE.MeshLambertMaterial({ color: 0x353a46 }), rimM = new THREE.MeshBasicMaterial({ color: 0x7ce8ff, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-  const wallG = new THREE.CylinderGeometry(R, R, 4.2, 40, 1, true), roofG = new THREE.ConeGeometry(R * 1.1, 3.6, 18, 1, true), poleG = new THREE.CylinderGeometry(.13, .15, 4.4, 6), rimG = new THREE.RingGeometry(R - .35, R, 56);
-  rimG.rotateX(-Math.PI / 2);
-  const poles = new THREE.InstancedMesh(poleG, poleM, n * 8), dm = new THREE.Object3D(); let pi = 0; const roofs = [], walls = [];
-  for (const t of TENT.list) {
-    const w = new THREE.Mesh(wallG, wallM); w.position.set(t.x, t.y + 2.1, t.z); g.add(w); walls.push(w);
-    const rf = new THREE.Mesh(roofG, roofM); rf.position.set(t.x, t.y + 6.2, t.z); g.add(rf); roofs.push(rf);
-    const rim = new THREE.Mesh(rimG, rimM); rim.position.set(t.x, t.y + .12, t.z); rim.renderOrder = 3; g.add(rim); t.rim = rim;
-    for (let k = 0; k < 8; k++) { const an = k / 8 * TAU; dm.position.set(t.x + Math.cos(an) * R, world.groundAt(t.x + Math.cos(an) * R, t.z + Math.sin(an) * R) + 2.2, t.z + Math.sin(an) * R); dm.updateMatrix(); poles.setMatrixAt(pi++, dm.matrix); }
-  }
-  poles.frustumCulled = false; g.add(poles);
-  if (TENT.mine) {   // baú da equipe no centro da tenda
-    const t = TENT.mine, c = new THREE.Group(), body = new THREE.Mesh(new THREE.BoxGeometry(1.5, .85, 1), new THREE.MeshLambertMaterial({ color: 0x2b3a55 })), lid = new THREE.Group(),
-      lidM = new THREE.Mesh(new THREE.BoxGeometry(1.52, .3, 1.02), new THREE.MeshLambertMaterial({ color: 0xd9a63a, emissive: 0x553a08 })), trim = new THREE.Mesh(new THREE.BoxGeometry(1.56, .1, 1.06), new THREE.MeshBasicMaterial({ color: 0x7ce8ff, toneMapped: false })),
-      beam = new THREE.Mesh(new THREE.CylinderGeometry(.5, .8, 6, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0x7ce8ff, transparent: true, opacity: .22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
-    body.position.y = .43; trim.position.y = .85; lidM.position.set(0, .15, 0); lid.position.set(0, .88, -.5); lidM.position.set(0, .15, .5); lid.add(lidM); beam.position.y = 3.2;
-    c.add(body, trim, lid, beam); c.position.set(t.x, world.groundAt(t.x, t.z), t.z); g.add(c); TENT.chest = { g: c, lid, beam, x: t.x, z: t.z };
-  } else TENT.chest = null;
-  scene.add(g); TENT.grp = g; TENT.mats = { wallM, roofM, poles, roofs, walls, rimM };
-  if (!TENT.tEl) { const e = document.createElement('div'); e.id = 'tentT'; e.className = 'hidden'; $('hud').appendChild(e); TENT.tEl = e; const s2 = document.createElement('div'); s2.id = 'locSig'; s2.innerHTML = '<svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="26" r="3.2" fill="#ff3b3b"/><path d="M13 26a11 11 0 0 1 22 0M7 26a17 17 0 0 1 34 0M19 15a7 7 0 0 1 10 0" fill="none" stroke="#ff3b3b" stroke-width="3" stroke-linecap="round" transform="rotate(0 24 26)"/><path d="M24 29v10" stroke="#ff3b3b" stroke-width="3" stroke-linecap="round"/></svg>'; $('hud').appendChild(s2); TENT.sig = s2; }
+  TENT.list.forEach((t, ti) => { if (t.cab) t.cab.g.removeFromParent(); t.cab = world.w.buildCabin({ x: t.x, z: t.z, R: t.R, rot: t.rot, v: ti, light: TENT.mine === t }); t.fy = t.cab.fy; });
+  if (!TENT.tEl) { const e = document.createElement('div'); e.id = 'tentT'; e.className = 'hidden'; $('hud').appendChild(e); TENT.tEl = e; }
+  if (TENT.mine) tentChestLoad();
+}
+let _chestData = null;
+async function tentChestLoad() {
+  try {
+    if (!_chestData) { const { loadChestGLB } = await import('./chest3d_core.js'); _chestData = await loadChestGLB(new URL('../models/chest_boxes.glb', import.meta.url).href, renderer); }
+    const t = TENT.mine, B = _chestData.boxes.mecha; if (!B || !t || !t.cab) return;
+    const shell = _chestData.mats.shell.clone(); shell.metalness = .55; shell.roughness = .5; shell.emissiveIntensity = .55; shell.needsUpdate = true;
+    const seamM = _chestData.mats.seam.clone(); seamM.opacity = .22;
+    const mapMat = m => m === _chestData.mats.shell ? shell : m === _chestData.mats.seam ? seamM : m;
+    const body = new THREE.Group(), lid = new THREE.Group(), pivot = new THREE.Group(), seam = new THREE.Group(), box = new THREE.Group(), root = new THREE.Group();
+    const add = (arr, to) => arr.forEach(p => { const m = new THREE.Mesh(p.geo, mapMat(p.mat)); m.frustumCulled = false; to.add(m); });
+    add(B.parts.body, body); add(B.parts.lid, lid); add(B.parts.seam, seam);
+    const hinge = new THREE.Vector3(0, B.cutY, -B.depth / 2); pivot.position.copy(hinge); lid.position.copy(hinge).negate(); pivot.add(lid);
+    box.add(body, pivot, seam); box.position.set(-B.center[0], 0, -B.center[1]); root.add(box);
+    const k = 1.5 / B.width; root.scale.setScalar(k);
+    const c = t.cab.chest, holder = new THREE.Group(); holder.add(root); holder.position.set(c.x, c.y, c.z); holder.rotation.y = c.yaw + Math.PI;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(.5, .8, 4.6, 14, 1, true), new THREE.MeshBasicMaterial({ color: 0x38f2ff, transparent: true, opacity: .18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); beam.position.y = 2.4; holder.add(beam);
+    const pl = new THREE.PointLight(0x38f2ff, 6, 8, 1.6); pl.position.y = 1.4; holder.add(pl);
+    scene.add(holder);
+    // sólido do baú: ninguém atravessa (largura x profundidade reais da caixa, voltada para o centro)
+    const hw = B.width * k / 2 + .1, hd = B.depth * k / 2 + .1, sol = world.phys.add({ type: 'box', x: c.x, z: c.z, hx: hw, hz: hd, rot: c.yaw, y0: c.y - 1, y1: c.y + B.height * k });
+    TENT.chest = { g: holder, pivot, beam, pl, x: c.x, z: c.z, seam: seamM, shell, sol };
+    if (TENT.chestOpen) pivot.rotation.x = -1.9;
+  } catch (e) { console.warn('baú da tenda', e); }
 }
 function tentOpenNow() {
-  TENT.open = true; TENT.anim = 0; banner('AS TENDAS ABRIRAM! · BOA SORTE', 2400); sfx('go'); if (TENT.tEl) TENT.tEl.classList.add('hidden');
-  for (const t of TENT.list) { try { fx.ring(t.x, t.y + .3, t.z, 0x7ce8ff, t.R * 1.6, .8, .3); } catch (_) { } }
+  TENT.open = true; TENT.anim = 0; banner('AS PORTAS ABRIRAM! · BOA SORTE', 2400); sfx('go'); if (TENT.tEl) TENT.tEl.classList.add('hidden');
+  for (const t of TENT.list) { t.cab.open(); try { const d = [t.x + Math.sin(t.rot) * t.R, t.z + Math.cos(t.rot) * t.R]; fx.ring(d[0], t.fy + .3, d[1], 0xd8c4a0, 6, .8, .3); } catch (_) { } }
+}
+function tentCam(tx, ty, tz, ex, ey, ez) {   // câmera nunca atravessa a cúpula/paredes da cabana (nem vê o lado de fora)
+  if (!TENT.on || TENT.open || !TENT.mine || !TENT.mine.cab) return null; const t = TENT.mine, cab = t.cab, ok = (x, y, z) => { const r = Math.hypot(x - t.x, z - t.z); return r <= t.R - 1.1 && y <= cab.ceil(r) - .8 && y >= cab.fy + .2; };
+  if (ok(ex, ey, ez)) return null; let lo = 0, hi = 1; for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (ok(tx + (ex - tx) * m, ty + (ey - ty) * m, tz + (ez - tz) * m)) lo = m; else hi = m; }
+  return [tx + (ex - tx) * lo, ty + (ey - ty) * lo, tz + (ez - tz) * lo];
 }
 function tentTick(dt) {
   if (!TENT.on || !me) return;
-  if (TENT.anim >= 0) {   // tenda se abrindo: paredes somem, teto sobe e desvanece
-    TENT.anim += dt / .9; const k = Math.min(1, TENT.anim), M = TENT.mats; M.wallM.opacity = .24 * (1 - k); M.roofM.opacity = .55 * (1 - k); M.rimM.opacity = .8 * (1 - k * .75); for (let i = 0; i < M.roofs.length; i++) M.roofs[i].position.y = TENT.list[i].y + 6.2 + k * 6;
-    if (k >= 1) { for (const w of M.walls) w.removeFromParent(); for (const r of M.roofs) r.removeFromParent(); M.poles.removeFromParent(); for (const t of TENT.list) if (t.rim) t.rim.removeFromParent(); TENT.anim = -2; }
-  }
+  if (TENT.anim >= 0) { let all = true; for (const t of TENT.list) if (!t.cab.update(dt)) all = false; if (all) TENT.anim = -2; }
   const c = TENT.chest;
-  if (c) { c.beam.material.opacity = TENT.chestOpen ? Math.max(0, c.beam.material.opacity - dt * .3) : .18 + .06 * Math.sin(world.time * 3); c.g.rotation.y = 0; c.lid.rotation.x = lerp(c.lid.rotation.x, TENT.chestOpen ? -1.9 : 0, Math.min(1, dt * 7));
-    if (!TENT.chestOpen && me.alive && G.phase === 'live' && Math.hypot(me.x - c.x, me.z - c.z) < 2.3) chestOpen(true); }
+  if (c) { c.beam.material.opacity = TENT.chestOpen ? Math.max(0, c.beam.material.opacity - dt * .3) : .17 + .06 * Math.sin(world.time * 3); c.pivot.rotation.x = lerp(c.pivot.rotation.x, TENT.chestOpen ? -1.9 : 0, Math.min(1, dt * 7)); c.shell.emissiveIntensity = TENT.chestOpen ? 1.3 : .55 + .2 * Math.sin(world.time * 2.2);
+    if (!TENT.chestOpen && me.alive && G.phase === 'live' && Math.hypot(me.x - c.x, me.z - c.z) < 3.3) chestOpen(true); }
   if (!TENT.open) {
     const left = TENT_LOCK - battleSec();
     if (left <= 0) tentOpenNow();
     else {
-      if (TENT.tEl) { TENT.tEl.classList.remove('hidden'); const tx = 'TENDA ABRE EM ' + Math.ceil(left) + 's'; if (TENT.tEl.textContent !== tx) TENT.tEl.textContent = tx; }
-      for (const a of actors.values()) { if (a.kind === 'remote' || !a.alive) continue; const q = TENT.of.get(a.id); if (!q) continue; const t = TENT.list[q.ti], dx = a.x - t.x, dz = a.z - t.z, d = Math.hypot(dx, dz), m = t.R - .8; if (d > m) { a.x = t.x + dx / d * m; a.z = t.z + dz / d * m; a.vx *= .2; a.vz *= .2; } }
+      if (TENT.tEl) { TENT.tEl.classList.remove('hidden'); const tx = 'PORTA ABRE EM ' + Math.ceil(left) + 's'; if (TENT.tEl.textContent !== tx) TENT.tEl.textContent = tx; }
+      for (const a of actors.values()) { if (a.kind === 'remote' || !a.alive) continue; const q = TENT.of.get(a.id); if (!q) continue; const t = TENT.list[q.ti], dx = a.x - t.x, dz = a.z - t.z, d = Math.hypot(dx, dz), m = t.R * 1.04; if (d > m) { a.x = t.x + dx / d * m; a.z = t.z + dz / d * m; a.vx *= .2; a.vz *= .2; } }
     }
   }
-  if (TENT.sigT > 0) { TENT.sigT -= dt; if (TENT.sigT <= 0 && TENT.sig) TENT.sig.classList.remove('on'); }
+  locTick(dt);
 }
 function chestGrant() { const S2 = G.stk, mx = STK_MAX; S2.k = Math.min(mx.k, S2.k + 1); S2.o = Math.min(mx.o, S2.o + 2); S2.r = Math.min(mx.r, S2.r + 1); S2.l = Math.min(mx.l, S2.l + 1); _bauKey = ''; }
 function chestOpen(local) {
   if (TENT.chestOpen) return; TENT.chestOpen = true; chestGrant(); sfx('pickup');
-  if (TENT.chest) { try { fx.ring(TENT.chest.x, TENT.mine.y + .5, TENT.chest.z, 0xffd34d, 5, .6, .3); fx.emit(TENT.chest.x, TENT.mine.y + 1.2, TENT.chest.z, 40, { color: [1, .85, .3], speed: 4, up: 4, life: .9 }); } catch (_) { } }
+  if (TENT.chest) { try { fx.ring(TENT.chest.x, TENT.mine.fy + .5, TENT.chest.z, 0x38f2ff, 5, .6, .3); fx.emit(TENT.chest.x, TENT.mine.fy + 1.4, TENT.chest.z, 40, { color: [.3, .9, 1], speed: 4, up: 4, life: .9 }); } catch (_) { } }
   banner('BAÚ DA EQUIPE ABERTO · +1 CURA · +2 PODER · +1 REVIVER · +1 LOCALIZADOR', 2600);
   if (local && !net.offline) net.send('fx', { kind: 'tch', a: me.id });
 }
 function chestRecv(from) { if (!from || !mates(from, me) || TENT.chestOpen) return; TENT.chestOpen = true; chestGrant(); sfx('pickup'); banner(String(from.name).toUpperCase() + ' ABRIU O BAÚ · SEUS ITENS CHEGARAM', 2400); }
-function locOn() { return !!(G.loc && G.loc.until > world.time && G.loc.u && G.loc.u.alive); }
-function locSeen(a) { return locOn() && !mates(me, a) && Math.hypot(a.x - G.loc.u.x, a.z - G.loc.u.z) <= LOC_R; }
+/* ---- localizador: 30 s ligado, 20 s recarregando, repete até o dono cair ---- */
+const locPh = l => (world.time - l.t0) % (LOC_ON + LOC_OFF);
+const locIsOn = l => l.u.alive && locPh(l) < LOC_ON;
+function locOn() { const l = G.locs && G.locs.get(me && me.id); return !!(l && locIsOn(l)); }
+function locState() { const l = G.locs && G.locs.get(me && me.id); if (!l || !me.alive) return null; const p = locPh(l); return p < LOC_ON ? { on: true, left: Math.ceil(LOC_ON - p) } : { on: false, left: Math.ceil(LOC_ON + LOC_OFF - p) }; }
+function locSeen(a) { if (!G.locs || mates(me, a) || a === me) return false; for (const l of G.locs.values()) if ((l.u === me || mates(l.u, me)) && locIsOn(l) && Math.hypot(a.x - l.u.x, a.z - l.u.z) <= LOC_R) return true; return false; }
+function locTick(dt) {
+  if (!G.locs || !G.locs.size) { if (TENT.sigOn) locSig(false); return; }
+  let sig = false, edge = false;
+  for (const [id, l] of G.locs) {
+    if (!l.u.alive) { G.locs.delete(id); _bauKey = ''; continue; }
+    const on = locIsOn(l); if (on !== l.on) { l.on = on; _bauKey = ''; if (on && l.u === me) { try { fx.ring(me.x, me.y + .2, me.z, 0xff4a4a, 24, .9, .3); } catch (_) { } } }
+    if (on && l.u !== me && !mates(l.u, me) && me.alive && Math.hypot(me.x - l.u.x, me.z - l.u.z) <= LOC_R) sig = true;
+  }
+  if (sig !== TENT.sigOn) locSig(sig);
+  const st = locState(); const k = st ? st.on + ':' + st.left : ''; if (k !== G.locK) { G.locK = k; _bauKey = ''; }
+}
+function locSig(on) {   // quem foi localizado só vê o sinal no topo, sem aviso escrito
+  TENT.sigOn = on;
+  if (!TENT.sig) { const s2 = document.createElement('div'); s2.id = 'locSig'; s2.innerHTML = '<svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="26" r="3.2" fill="#ff3b3b"/><path d="M13 26a11 11 0 0 1 22 0M7 26a17 17 0 0 1 34 0M19 15a7 7 0 0 1 10 0" fill="none" stroke="#ff3b3b" stroke-width="3" stroke-linecap="round"/><path d="M24 29v10" stroke="#ff3b3b" stroke-width="3" stroke-linecap="round"/></svg>'; $('hud').appendChild(s2); TENT.sig = s2; }
+  TENT.sig.classList.toggle('on', on);
+}
 function useLocator() {
-  G.loc = { u: me, until: world.time + LOC_S }; sfx('pickup'); _bauKey = '';
+  if (!G.locs) G.locs = new Map(); if (G.locs.has(me.id)) { G.stk.l++; return; }
+  G.locs.set(me.id, { u: me, t0: world.time, on: true }); sfx('pickup'); _bauKey = '';
   try { fx.ring(me.x, me.y + .2, me.z, 0xff4a4a, 24, .9, .3); } catch (_) { }
   if (!net.offline) net.send('fx', { kind: 'loc', a: me.id });
 }
-function locRecv(from) {
-  if (!from || !me || !me.alive) return;
-  if (mates(from, me)) { G.loc = { u: from, until: world.time + LOC_S }; sfx('pickup'); return; }
-  if (Math.hypot(me.x - from.x, me.z - from.z) <= LOC_R) locSignal();   // quem foi localizado só vê o sinal no topo, sem aviso
-}
-function locSignal() { if (!TENT.sig) { const s2 = document.createElement('div'); s2.id = 'locSig'; s2.innerHTML = '<svg viewBox="0 0 48 48" width="40" height="40"><circle cx="24" cy="26" r="3.2" fill="#ff3b3b"/><path d="M13 26a11 11 0 0 1 22 0M7 26a17 17 0 0 1 34 0M19 15a7 7 0 0 1 10 0" fill="none" stroke="#ff3b3b" stroke-width="3" stroke-linecap="round"/><path d="M24 29v10" stroke="#ff3b3b" stroke-width="3" stroke-linecap="round"/></svg>'; $('hud').appendChild(s2); TENT.sig = s2; } TENT.sig.classList.add('on'); TENT.sigT = 5; }
+function locRecv(from) { if (!from) return; if (!G.locs) G.locs = new Map(); G.locs.set(from.id, { u: from, t0: world.time, on: true }); if (mates(from, me)) sfx('pickup'); }
 
 function beginBattle(players) {
-  G.stk = { k: 0, o: 0, r: 0, l: 0 }; G.bauOpen = false; _bauKey = ''; G.loc = null;
+  G.stk = { k: 0, o: 0, r: 0, l: 0 }; G.bauOpen = false; _bauKey = ''; G.locs = null; G.locK = '';
   if (G.started) return; G.started = true; G.phase = 'live'; G.sd = null; G.sdDome = null; G.frozen = false; G.otBanner = 0; G.lastZonePhase = -1; if (MODE === 'battle') { G.zone = makeBattleZone(); if (!zoneMesh) buildZoneMesh(); zoneMesh.visible = true; } else G.zone = null; buildItems(G.seed);
   const humans = (players && players.length ? players.map(p => p.id) : [myId]); if (!humans.includes(myId)) humans.push(myId); humans.sort(); G.humansAtStart = humans;
   for (const a of [...actors.values()]) if (a.kind === 'remote' && !humans.includes(a.id)) removeActor(a.id);
@@ -2550,9 +2572,9 @@ function ensureBau() {
 function updateBau() {
   const on = stockOn() && me.alive && G.phase === 'live'; const el = ensureBau(); const ml = on ? mateList() : [];
   const tot = G.stk.k + G.stk.o + G.stk.r + G.stk.l, open = on && G.bauOpen;
-  const key = on + '|' + open + '|' + G.bauMode + '|' + G.stk.k + '.' + G.stk.o + '.' + G.stk.r + '.' + G.stk.l + (locOn() ? 'L' : '') + '|' + ml.map(a => a.id + (a.alive ? 'a' + Math.round(hpPct(a) / 10) + Math.round(a.energy / 20) : 'd')).join(',') + '|' + Math.round(hpPct(me) / 10) + Math.round(me.energy / 20);
+  const key = on + '|' + open + '|' + G.bauMode + '|' + G.stk.k + '.' + G.stk.o + '.' + G.stk.r + '.' + G.stk.l + (locState() ? 'L' + locState().on + locState().left : '') + '|' + ml.map(a => a.id + (a.alive ? 'a' + Math.round(hpPct(a) / 10) + Math.round(a.energy / 20) : 'd')).join(',') + '|' + Math.round(hpPct(me) / 10) + Math.round(me.energy / 20);
   if (key === _bauKey) return; _bauKey = key;
-  el.classList.toggle('hidden', !on); const nb = el.querySelector('#bauN'); nb.textContent = tot || ''; nb.style.display = tot ? '' : 'none'; el.querySelector('#bauB').classList.toggle('full', tot > 0); el.querySelector('#bauB').classList.toggle('loc', G.stk.l > 0 && !locOn());
+  el.classList.toggle('hidden', !on); const nb = el.querySelector('#bauN'); nb.textContent = tot || ''; nb.style.display = tot ? '' : 'none'; el.querySelector('#bauB').classList.toggle('full', tot > 0); el.querySelector('#bauB').classList.toggle('loc', G.stk.l > 0 && !locState());
   const P = el.querySelector('#bauP'); P.classList.toggle('hidden', !open); if (!open) return;
   const ic = { k: '../assests/ui/core_heal.png', o: '../assests/ui/core_power.png', r: '../assests/ui/core_revive.png', l: '../assests/ui/core_locator.png' }, solo = !G.tm && !PARTY, use = solo || G.bauMode === 'use';
   const btns = (t, isMe) => ['k', 'o', 'r'].map(ty => {
@@ -2562,7 +2584,7 @@ function updateBau() {
   }).join('');
   let h = `<div class="bH"><b>BAÚ MECHA</b>${solo ? '' : `<div class="bM"><button data-m="use" class="${use ? 'on' : ''}">USAR</button><button data-m="give" class="${use ? '' : 'on'}">ENVIAR</button></div>`}</div>`;
   if (use) h += `<div class="bR"><span class="bN">VOCÊ</span>${btns(me, true)}</div>`;
-  if (RANKED || G.stk.l > 0) h += `<div class="bR"><span class="bN">LOCALIZADOR${locOn() ? ' · ATIVO' : ''}</span><button class="locB ${G.stk.l > 0 && !locOn() ? 'hot' : ''}" data-ty="l" data-id="${me.id}" ${G.stk.l <= 0 || locOn() ? 'disabled' : ''}><img src="${ic.l}" alt="" draggable="false"><i>${G.stk.l}</i></button></div>`;
+  if (RANKED || G.stk.l > 0) { const st = locState(); h += `<div class="bR"><span class="bN">LOCALIZADOR${st ? (st.on ? ' · ATIVO ' : ' · RECARGA ') + st.left + 's' : ''}</span><button class="locB ${G.stk.l > 0 && !st ? 'hot' : ''} ${st ? (st.on ? 'run' : 'cool') : ''}" data-ty="l" data-id="${me.id}" ${G.stk.l <= 0 || st ? 'disabled' : ''}><img src="${ic.l}" alt="" draggable="false"><i>${G.stk.l}</i></button></div>`; }
   if (!ml.length) h += `<div class="bE">${solo ? 'Guarde fragmentos e use quando precisar' : 'sem aliado vivo'}</div>`;
   for (const a of ml) h += `<div class="bR ${a.alive ? '' : 'dead'}"><span class="bN"><span class="nm"><u>${a.alive ? '◆' : '💀'}</u> ${String(a.name).replace(/[<>&]/g, '')}</span><em><s style="width:${a.alive ? Math.round(clamp(hpPct(a), 0, 100)) : 0}%"></s></em></span>${btns(a, false)}</div>`;
   h += `<div class="bT">${solo ? 'Toque para usar em você.' : use ? 'Toque para usar. O núcleo azul revive aliado caído.' : 'Toque para enviar 1 ao aliado.'}</div>`;
@@ -2599,6 +2621,7 @@ function updateCamera(dt) {
   const spatialCamera = !!spaceSt || !!ns;
   const blk = (spatialCamera || (!tps && MODE === 'soccer')) ? null : envOf(f).rayBlocked(camS.tx, camS.ty, camS.tz, ex, ey, ez); let want = cd; if (blk) want = Math.max(1.4, cd * blk.t - .4);
   camS.cur = camS.cur == null ? want : (want < camS.cur ? want : lerp(camS.cur, want, 1 - Math.exp(-dt * 4))); ex = camS.tx + dx * camS.cur; ey = camS.ty + dy * camS.cur; ez = camS.tz + dz * camS.cur;
+  { const tc = tentCam(camS.tx, camS.ty, camS.tz, ex, ey, ez); if (tc) { ex = tc[0]; ey = tc[1]; ez = tc[2]; } }
   // No espaço cinematográfico a câmera não pode ser empurrada de volta para cima do terreno invisível.
   if (!spatialCamera) ey = Math.max(ey, envOf(f).groundAt(ex, ez, ey + 2) + .5, inRealm(f) ? -1e9 : WATER_Y + .4);
   G.shake = Math.max(0, G.shake - dt * 2.2); const sk = shake.update(dtS, G.shake); camera.position.set(ex + sk.x, ey + sk.y, ez + sk.z);

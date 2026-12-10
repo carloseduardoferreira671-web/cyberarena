@@ -121,7 +121,7 @@ function avenue() {
   for (const rd of CW.roads) {
     const d = rd.d; let acc = 6, n = 0;
     for (let i = 1; i < d.length - 1; i++) {
-      acc += Math.hypot(d[i][0] - d[i - 1][0], d[i][1] - d[i - 1][1]); if (acc < 10) continue; acc = 0; n++;
+      acc += Math.hypot(d[i][0] - d[i - 1][0], d[i][1] - d[i - 1][1]); if (acc < 15) continue; acc = 0; n++;
       const tx = d[i + 1][0] - d[i - 1][0], tz = d[i + 1][1] - d[i - 1][1], l = Math.hypot(tx, tz) || 1, nx = -tz / l, nz = tx / l;
       for (const sd of [-1, 1]) {
         const hh = hash2(i * 7 + sd + 9, n + 31, 991); if (hh < .3) continue;
@@ -139,14 +139,15 @@ CW.cellObjects = function (ix, iz) {
   const out = [], r = mulberry32((hash2(ix, iz, 777) * 4294967296) | 0), jx = () => (ix + r()) * CS, jz = () => (iz + r()) * CS;
   const inWorld = (x, z) => Math.abs(x) < HX + EXT + 4 && Math.abs(z) < HZ + EXT + 4;
   { /* árvores (v248): menos e organizadas — 1 por célula em fileiras alternadas (grade com pouca variação) + alamedas ao longo das trilhas */
-    const sh = (iz & 1) ? .5 : 0, x = (ix + .5 + sh + (r() - .5) * .3) * CS, z = (iz + .5 + (r() - .5) * .3) * CS, roll = r(), kind = r();
-    if (inWorld(x, z)) {
+    /* v252: bem menos árvores, em grade larga (9 m entre troncos, fileiras alternadas): sempre dá pra caminhar entre elas */
+    const slot = (iz & 1) === 0 && (((ix - ((iz >> 1) & 1)) & 1) === 0), x = (ix + .5 + (r() - .5) * .22) * CS, z = (iz + .5 + (r() - .5) * .22) * CS, roll = r(), kind = r();
+    if (slot && inWorld(x, z)) {
       const fd = CW.forestDensity(x, z);
-      if (roll <= fd * .8 * (CW.RANKED ? .42 : 1) && CW.freeness(x, z) >= .55) {
+      if (roll <= fd * .85 * (CW.RANKED ? .7 : 1) && CW.freeness(x, z) >= .6) {
         const h = CW.heightAt(x, z);
         if (h <= 12 && CW.slopeAt(x, z) <= 1.0) {
           const ri = CW.riverInfo(x, z), nearWater = ri && ri.d - ri.hw < 9, oak = kind < (nearWater ? .55 : .2) * (1.1 - fd * .5);
-          out.push({ t: oak ? 'oak' : 'pine', x, z, y: h, s: .78 + r() * .3, seed: (r() * 1e9) | 0 });
+          out.push({ t: oak ? 'oak' : 'pine', x, z, y: h, s: .8 + r() * .22, seed: (r() * 1e9) | 0 });
         }
       }
     }
@@ -174,15 +175,16 @@ CW.cellObjects = function (ix, iz) {
 { const q = (typeof location !== 'undefined' && location.search) ? new URLSearchParams(location.search) : null;
   CW.RANKED = !!q && q.get('ranked') === '1' && q.get('mode') === 'battle';
   CW.RANKED_TS = q && [2, 4].includes(Number(q.get('ts'))) ? Number(q.get('ts')) : 1;
-  CW.TENT_R = { 1: 5.4, 2: 6.8, 4: 8.6 };
+  CW.TENT_R = { 1: 5, 2: 8, 4: 11 };   // v252: a do squad ≤ 60% da Cúpula (raio ~18.9 m → 11 m = 58%)
   let _tn = null;
   CW.tentSpots = function () {
     if (_tn) return _tn; if (!CW.RANKED) return (_tn = []);
     const ts = CW.RANKED_TS, R = CW.TENT_R[ts], N = 16 / ts, M = 1.5, cand = [];
-    const okAt = (x, z) => { const xb = x / M, zb = z / M; if (CW.freeness(xb, zb) < .85) return false; const h0 = CW.heightAt(xb, zb); if (h0 > 6 || h0 < .05) return false;
-      for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283, xx = (x + Math.cos(a) * (R + 3)) / M, zz = (z + Math.sin(a) * (R + 3)) / M; if (CW.freeness(xx, zz) < .6 || Math.abs(CW.heightAt(xx, zz) - h0) > 1.1) return false; } return CW.slopeAt(xb, zb) < .4; };
+    const TOL = +(globalThis.__TOL || (.9 + R * .07)), okAt = (x, z) => { const xb = x / M, zb = z / M; if (CW.freeness(xb, zb) < .85) return false; const h0 = CW.heightAt(xb, zb); if (h0 > 6 || h0 < .05) return false;
+      for (const rr of [R * .5, R + 1.5]) for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283, xx = (x + Math.cos(a) * rr) / M, zz = (z + Math.sin(a) * rr) / M; if (CW.freeness(xx, zz) < .6 || Math.abs(CW.heightAt(xx, zz) - h0) > TOL) return false; } return CW.slopeAt(xb, zb) < .45; };
     const lx = (HX - 3) * M - R - 10, lz = (HZ - 3) * M - R - 10;
     for (let x = -lx; x <= lx; x += 6) for (let z = -lz; z <= lz; z += 6) if (okAt(x, z)) cand.push([x, z]);
+    CW._ncand = cand.length;
     if (cand.length <= N) return (_tn = cand.map(c => ({ x: c[0], z: c[1], R })));
     const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2, pick = [cand.reduce((b, c) => (c[0] + c[1] < b[0] + b[1] ? c : b), cand[0])];
     while (pick.length < N) { let best = null, bd = -1; for (const c of cand) { let m = 1e12; for (const p of pick) m = Math.min(m, d2(c, p)); if (m > bd) { bd = m; best = c; } } pick.push(best); }

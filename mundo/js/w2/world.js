@@ -79,6 +79,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     }
   }
   const spots = [...(L.ruins || []).map(r => [r.x * S, r.z * S, 10.5]), ...(L.towers || []).map(t => [t.x * S, t.z * S, 7]), ...puddleList.map(p => [p.x, p.z, p.r * 1.7])];   // v143: sem grama sobre pisos de ruínas/torres
+  const tentL = CW.RANKED ? CW.tentSpots() : [];   // v251: sem grama dentro das tendas da ranqueada
   for (let j = 0; j < HH; j++) {
     for (let i = 0; i < HW; i++) {
       const x = DOM.minX + i + 0.5, z = DOM.minZ + j + 0.5, bx = x / S, bz = z / S, h = heightAt(x, z), k = j * HW + i; hF[k] = h; hData[k] = THREE.DataUtils.toHalfFloat(h);
@@ -87,6 +88,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
       let g = (1 - road) * (wet ? 0 : 1) * (fd < 0.3 ? 0 : 1) * (plaza ? 0 : 1) * (1 - CW.smooth(0.5, 0.9, sl)) * (inPlatform(x, z, 1) ? 0 : 1);
       if (ri && ri.t < 1.3) g = 0; if (CW.campDist(bx, bz) < 4.6) g *= 0.2;
       for (const sp of spots) { const dd = Math.hypot(x - sp[0], z - sp[1]); if (dd < sp[2]) g *= CW.smooth(sp[2] * 0.5, sp[2], dd); }
+      for (const q of tentL) if (Math.hypot(x - q.x, z - q.z) < q.R * 1.1 + 3.5) { g = 0; break; }
       mData[k * 4] = g * 255; mData[k * 4 + 1] = CW.forestDensity(bx, bz) * 255; mData[k * 4 + 2] = CW.meadow(bx, bz) * 255; mData[k * 4 + 3] = road * 255;
     }
     if (j % 40 === 0) { prog(0.05 + 0.15 * j / HH, 'Gerando terreno'); await yieldUI(); }
@@ -287,6 +289,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   }
 
   /* ---------- materiais ---------- */
+  let cabinDome = null;
   const M = {
     stone: new THREE.MeshStandardMaterial({ ...tex.stone, roughness: 1, metalness: 0, color: 0xf4efe6 }),
     stoneDark: new THREE.MeshStandardMaterial({ ...tex.stone, roughness: 1, color: 0xbab3a8 }),
@@ -391,7 +394,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     for (let i = 0; i < 16; i++) { const a = (i + 0.5) / 16 * Math.PI * 2; if (Math.abs(Math.sin(a)) < 0.25 && Math.cos(a) > 0) continue; if (Math.abs(Math.cos(a)) < 0.3) continue; torchAt(Math.sin(a) * (PA - 2.2), topY, Math.cos(a) * (PA - 2.2)); }
     for (const [b, m, t] of [[st, M.stone, 2.6], [dk, M.stoneDark, 2.2], [tl, M.tiles, 3], [gd, M.gold, 0], [gl, M.glass, 0], [wd, M.wood, 2]]) { const me = b.mesh(m, t); if (me) templeGroup.add(me); }
     /* cúpula verde com rachaduras roxas pulsando */
-    const domeMat = new THREE.MeshStandardMaterial({ color: 0x3f8a72, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide });
+    const domeMat = cabinDome = new THREE.MeshStandardMaterial({ color: 0x3f8a72, roughness: 0.55, metalness: 0.35, side: THREE.DoubleSide });
     domeMat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = U.uTime;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLP = position;');
@@ -786,11 +789,83 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   (L.towers || []).forEach((t, i) => poi.push({ name: 'Torre de Vigia ' + (i + 1), x: t.x * S, z: t.z * S }));
   poi.push({ name: 'Plantações', x: -58 * S, z: -30 * S }, { name: 'Pinheiral', x: -52 * S, z: 42 * S }, { name: 'Praça', x: CW.PLAZA.x * S, z: CW.PLAZA.z * S }, { name: 'Serra Norte', x: 34 * S, z: -58 * S }, { name: 'Bosque Leste', x: 62 * S, z: -8 * S });
 
+
+  /* ---------- v251 · CABANAS DAS EQUIPES (ranqueada): mini-templos de blocos de pedra, piso de ladrilho, cúpula e uma porta que abre depois ----------
+     t = { x, z, R (apótema do octógono), rot (direção da porta) }. Tudo sólido (física real), porta indestrutível, sem janelas. */
+  function buildCabin(t) {
+    const R = t.R, VV = [{ wh: 1.0, ds: 1.0, cap: 0 }, { wh: 1.2, ds: 1.4, cap: 1 }, { wh: 1.38, ds: 1.18, cap: 2 }, { wh: 1.1, ds: 1.55, cap: 3 }][((t.v | 0) % 4 + 4) % 4], DS = VV.ds,   // v252: 4 estilos de cabana (altura da parede, altura da cúpula e remate dos pilares)
+      WH = Math.min(10.5, Math.max(6, R * 0.62 * VV.wh)), PS = Math.min(1, Math.max(0.6, R / 11)), WT = 1.2, SIDE = 2 * R * Math.tan(Math.PI / 8), DW = Math.min(4.4, SIDE - 1.8), DH = Math.min(5.2, WH - 0.8), rot0 = t.rot || 0, cs = Math.cos(rot0), sn = Math.sin(rot0);
+    const W2 = (lx, lz) => [t.x + lx * cs + lz * sn, t.z - lx * sn + lz * cs];
+    let fy = heightAt(t.x, t.z); for (let k = 0; k < 32; k++) { const a = k / 32 * 6.283, rr = k % 2 ? R * 0.6 : R * 1.08; fy = Math.max(fy, heightAt(t.x + Math.cos(a) * rr, t.z + Math.sin(a) * rr)); } fy += 0.12;
+    const g = new THREE.Group(); g.position.set(t.x, 0, t.z); g.rotation.y = rot0; scene.add(g);
+    const st = new Bucket(), dk = new Bucket(), gd = new Bucket(), gl = new Bucket(), solids = [];
+    const addS = o => { const s2 = phys.add(o); solids.push(s2); return s2; };
+    const BOT = fy - 3, HH = WH + 3, MY = fy + (WH - 3) / 2;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, nx = Math.sin(a), nz = Math.cos(a), tx = Math.cos(a), tz = -Math.sin(a), door = i === 0;
+      const piece = (u0, u1, y0, y1, solid = true) => { if (u1 - u0 < 0.01 || y1 - y0 < 0.01) return; const um = (u0 + u1) / 2, lx = nx * R + tx * um, lz = nz * R + tz * um; st.box(u1 - u0, y1 - y0, WT, lx, (y0 + y1) / 2, lz, a); const c = W2(lx, lz); addS({ type: 'box', x: c[0], z: c[1], hx: (u1 - u0) / 2, hz: WT / 2 + 0.05, rot: a + rot0, y0: y0, y1: y1 }); };
+      if (door) { piece(-SIDE / 2 - 0.6, -DW / 2, BOT, fy + WH); piece(DW / 2, SIDE / 2 + 0.6, BOT, fy + WH); piece(-DW / 2, DW / 2, fy + DH, fy + WH); piece(-DW / 2, DW / 2, BOT, fy - 0.05); }
+      else piece(-SIDE / 2 - 0.6, SIDE / 2 + 0.6, BOT, fy + WH);
+      // cornija
+      dk.box(SIDE + 1.6, 0.8, WT + 1.0, nx * (R + 0.05), fy + WH + 0.4, nz * (R + 0.05), a);
+      // faixa luminosa interna (vitral roxo) — a cabana é fechada, a luz vem de dentro
+      if (!door) gl.box(Math.min(5.2, SIDE - 1.6), 0.55, 0.12, nx * (R - WT / 2 - 0.04), fy + WH - 1.15, nz * (R - WT / 2 - 0.04), a);
+      // pilar no canto
+      const ca = a + Math.PI / 8, cr = R / Math.cos(Math.PI / 8) + 0.5, px = Math.sin(ca) * cr, pz = Math.cos(ca) * cr;
+      st.add(new THREE.CylinderGeometry(1.05 * PS, 1.25 * PS, HH + 0.6, 16), px, fy + (WH - 3) / 2 + 0.3, pz);
+      dk.add(new THREE.CylinderGeometry(1.5 * PS, 1.5 * PS, 0.6, 16), px, fy + WH + 0.3, pz);
+      if (VV.cap === 0) { st.add(new THREE.ConeGeometry(1.1 * PS, 3.4, 16), px, fy + WH + 2.3, pz); gd.add(new THREE.SphereGeometry(0.32, 14, 10), px, fy + WH + 4.15, pz); }
+      else if (VV.cap === 1) { st.add(new THREE.ConeGeometry(0.85 * PS, 6.2, 8), px, fy + WH + 3.7, pz); gd.add(new THREE.SphereGeometry(0.3, 14, 10), px, fy + WH + 6.9, pz); }
+      else if (VV.cap === 2) { st.add(new THREE.CylinderGeometry(1.15 * PS, 1.3 * PS, 1.6, 8), px, fy + WH + 1.4, pz); gd.add(new THREE.SphereGeometry(0.85 * PS, 16, 12), px, fy + WH + 2.7, pz); }
+      else { st.add(new THREE.CylinderGeometry(0.95 * PS, 1.1 * PS, 2.6, 8), px, fy + WH + 1.9, pz); st.add(new THREE.ConeGeometry(1.2 * PS, 2.2, 8), px, fy + WH + 4.3, pz); gd.add(new THREE.SphereGeometry(0.28, 14, 10), px, fy + WH + 5.5, pz); }
+      const pc = W2(px, pz); addS({ type: 'circle', x: pc[0], z: pc[1], r: 1.3 * PS, y0: BOT, y1: fy + WH + 2 });
+      // moldura dourada na porta
+    }
+    for (const sd of [-1, 1]) { gd.box(0.45, DH + 0.2, 0.9, sd * (DW / 2 + 0.22), fy + DH / 2, R, 0); }
+    gd.box(DW + 1.1, 0.45, 0.9, 0, fy + DH + 0.22, R, 0);
+    // piso de ladrilho (octógono)
+    { const fr = (R - WT / 2) / Math.cos(Math.PI / 8) + 0.05, P = [0, fy + 0.02, 0], N = [0, 1, 0], UV = [0, 0], idx = [], pts = []; for (let k = 0; k < 8; k++) { const an = k * Math.PI / 4 + Math.PI / 8, x = Math.sin(an) * fr, z = Math.cos(an) * fr; P.push(x, fy + 0.02, z); N.push(0, 1, 0); UV.push(x / 3, z / 3); const c = W2(x, z); pts.push([c[0], c[1]]); }
+      for (let k = 0; k < 8; k++) idx.push(0, 1 + k, 1 + (k + 1) % 8);
+      // ordem dos vértices: ângulo crescente => normal +Y
+      const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); fg.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); fg.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); fg.setIndex(idx);
+      const fm = new THREE.Mesh(fg, M.tiles); fm.receiveShadow = true; g.add(fm);
+      addS({ type: 'poly', pts, y0: fy - 3, y1: fy, floor: true }); }
+    const mk = (b, m, tile) => { const me = b.mesh(m, tile); if (me) g.add(me); };
+    mk(st, M.stone, 2.6); mk(dk, M.stoneDark, 2.2); mk(gd, M.gold, 0); mk(gl, M.glass, 0);
+    // cúpula verde (mesmo material do templo central)
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(R * 1.09, 72, 30, 0, Math.PI * 2, 0, Math.PI / 2), cabinDome || M.stone); dome.scale.y = DS; dome.position.y = fy + WH + 0.6; dome.castShadow = true; dome.receiveShadow = true; g.add(dome);
+    const fin = new THREE.Mesh(mergeGeometries([prep(new THREE.CylinderGeometry(0.2, 0.55, 3, 12).translate(0, 1.5, 0)), prep(new THREE.SphereGeometry(0.6, 16, 10).translate(0, 3.3, 0))]), M.gold); fin.position.y = dome.position.y + R * 1.09 * DS - 0.3; g.add(fin);
+    // porta de pedra (indestrutível): desce para o chão quando abre
+    const dg = new THREE.Group(); dg.position.set(0, 0, R); g.add(dg);
+    { const sb = new Bucket(), gb = new Bucket(), lb = new Bucket(); sb.box(DW, DH, 0.7, 0, fy + DH / 2, 0); for (const sd of [-1, 1]) gb.box(0.18, DH - 0.4, 0.82, sd * (DW / 2 - 0.35), fy + DH / 2, 0); gb.box(DW - 0.5, 0.18, 0.82, 0, fy + DH - 0.35, 0); lb.box(0.35, DH * 0.55, 0.78, 0, fy + DH / 2, 0);
+      for (const [b, m, tl] of [[sb, M.stoneDark, 2.2], [gb, M.gold, 0], [lb, M.glass, 0]]) { const me = b.mesh(m, tl); if (me) dg.add(me); } }
+    const dc = W2(0, R), doorSolid = addS({ type: 'box', x: dc[0], z: dc[1], hx: DW / 2 + 0.05, hz: 0.45, rot: rot0, y0: fy - 0.2, y1: fy + DH });
+    // rampa de acesso por fora da porta
+    const out = W2(0, R + WT / 2 + 6), yLow = heightAt(out[0], out[1]);
+    if (Math.abs(yLow - fy) > 0.3) {
+      const L = 6, w = DW / 2 + 0.8, st0 = W2(0, R + WT / 2), rg = prep(new THREE.BoxGeometry(w * 2, 3, L, 1, 1, 1)); rg.translate(0, 0, L / 2);
+      const pp = rg.attributes.position; for (let k = 0; k < pp.count; k++) { const zr = pp.getZ(k) / L, yt = fy + (yLow - fy) * zr; pp.setY(k, pp.getY(k) > 0 ? yt : yt - 3); } rg.computeVertexNormals(); planarUV(rg, 2.6);
+      const rm = new THREE.Mesh(rg, M.stone); rm.position.set(0, 0, R + WT / 2); rm.receiveShadow = true; g.add(rm);
+      const cen = W2(0, R + WT / 2 + L / 2), nxw = Math.sin(rot0), nzw = Math.cos(rot0);
+      addS({ type: 'box', x: cen[0], z: cen[1], hx: w, hz: L / 2, rot: rot0, y0: Math.min(yLow, fy) - 3, y1: Math.max(yLow, fy), floor: true, topFn: (x, z) => { const d = Math.max(0, Math.min(L, (x - st0[0]) * nxw + (z - st0[1]) * nzw)); return fy + (yLow - fy) * d / L; } });
+    }
+    // luz de dentro (a cabana é fechada)
+    let light = null; if (t.light) { light = new THREE.PointLight(0xffe2b8, 55, R * 3, 1.5); light.position.set(0, fy + WH - 1.0, 0); g.add(light); const l2 = new THREE.PointLight(0xa070ff, 25, R * 2.4, 1.6); l2.position.set(0, fy + 1.2, 0); g.add(l2); light = [light, l2]; }
+    // cantinho do baú: no canto oposto à porta, encostado nas paredes
+    const cth = Math.PI + Math.PI / 8, crr = (R - WT / 2) / Math.cos(Math.PI / 8) - 2.0, cl = [Math.sin(cth) * crr, Math.cos(cth) * crr], cw = W2(cl[0], cl[1]);
+    let k = -1, DOOR_T = 1.5;
+    const cab = { g, fy, WH, R, rot0, DH, solids, light, chest: { x: cw[0], z: cw[1], y: fy, yaw: rot0 + cth + Math.PI },   // yaw: de frente para o centro
+      ceil: r => fy + WH + 0.6 + DS * Math.sqrt(Math.max(0, (R * 1.09) ** 2 - r * r)),
+      open() { if (k < 0) k = 0; },
+      update(dt) { if (k < 0 || k >= 1) return k >= 1; k = Math.min(1, k + dt / DOOR_T); const e = k * k * (3 - 2 * k); dg.position.y = -(DH + 0.3) * e; if (k > 0.7) doorSolid.dead = true; if (k >= 1) dg.visible = false; return k >= 1; } };
+    return cab;
+  }
+
   /* ---------- API ---------- */
   const wind = { x: 0.8, z: 0.6, strength: 0.6 };
   const focus = new THREE.Vector2(); let lightTimer = 0;
   const world = {
-    S, WATER_Y, bounds, spawnPoints, poi, minimap, wind, phys, theme: THEME, fires, U, ripples, sunDir, veg, CWc: CW, TC, topY, AW, inPlatform, hemi, sun, fogCol,
+    buildCabin, S, WATER_Y, bounds, spawnPoints, poi, minimap, wind, phys, theme: THEME, fires, U, ripples, sunDir, veg, CWc: CW, TC, topY, AW, inPlatform, hemi, sun, fogCol,
     nearestFire(x, z) { let b = 1e9; for (const f of fires) { const d = (f.x - x) ** 2 + (f.z - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); },
     nearestBush(x, z) { return veg.nearBush ? veg.nearBush(x, z) : 99; },
     nearestWater(x, z) { for (let r = 0; r <= 30; r += 3) for (let a = 0; a < 6.28; a += r ? 0.8 : 7) { if (heightAt(x + Math.cos(a) * r, z + Math.sin(a) * r) < WATER_Y) return r; } return 99; }, temple: { x: TC.x, z: TC.z, topY },

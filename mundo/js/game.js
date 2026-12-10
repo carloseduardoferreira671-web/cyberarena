@@ -1697,7 +1697,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug')) Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G });
+if (params.get('debug') && window.__ca) { Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G }); }
 /* CYBER · LÂMINA ÔMEGA: quatro investidas retas em ziguezague (dano no caminho); no fim, raios em ziguezague ao redor atordoam de leve e o Cyber fica um pouco mais rápido. */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;

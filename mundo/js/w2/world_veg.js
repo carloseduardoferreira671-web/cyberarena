@@ -78,7 +78,7 @@ export async function buildVegetation(ctx) {
       wpos.xyz += windDisp(base, hgt, ${stiff.toFixed(5)}, 0.) ;
       wpos.xyz += vec3(sin(uTime*5.7 + wpos.x*1.7 + wpos.y), cos(uTime*4.9 + wpos.z*1.9) * .5, sin(uTime*6.6 + wpos.y*2.1)) * ${flutter.toFixed(3)} * aLeaf * (.35 + uWind.z);
       ${inter ? 'wpos.xyz += interDisp(wpos.xyz, min(hgt, 1.6), ' + inter.toFixed(2) + ');' : ''}`,
-    { band, key: key + ((key === 'pine' || key === 'oak') && tex.bark && tex.leaf ? '-tri' : ''), vertexHead: 'attribute float aLeaf; varying vec3 vWp; varying float vLeaf;',
+    { band, mapBias: key === 'treeCard' ? 0.8 : 0, key: key + ((key === 'pine' || key === 'oak') && tex.bark && tex.leaf ? '-tri' : ''), vertexHead: 'attribute float aLeaf; varying vec3 vWp; varying float vLeaf;',
       fragment: (sh) => { const TRI = (key === 'pine' || key === 'oak') && tex.bark && tex.leaf; if (TRI) { sh.uniforms.uBarkT = { value: tex.bark.map }; sh.uniforms.uLeafT = { value: tex.leaf.map }; }
         sh.uniforms.uPlayer = U.uPlayer; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uPlayer; varying vec3 vWp; varying float vLeaf;' + (TRI ? 'uniform sampler2D uBarkT, uLeafT;' : '') + NOISE_GLSL)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
@@ -88,7 +88,7 @@ export async function buildVegetation(ctx) {
             float t = clamp(dot(vWp - cp, sd), 0., L); float dl = length(vWp - (cp + sd * t));
             float near = 1. - smoothstep(.9, 2.2, distance(vWp, cp));
             float occ = (1. - smoothstep(.7, 1.7, dl)) * step(t, L - .6);
-            float k = max(near * .8, occ * .45);   /* v253: vazado mais leve e menor (sem o "QR code" de pontinhos) */
+            float k = 0. * max(near, occ);   /* v256: sem vazado pontilhado (os "furos"): a câmera é afastada da copa pelo jogo */
             float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
             if (k > 0. && n < k) discard;
           }`)
@@ -182,6 +182,8 @@ export async function buildVegetation(ctx) {
   }
   if (FOREST) { const r2 = CW.mulberry32(404); for (const t of trees) if (r2() < 0.7) { const a = r2() * 6.28, d = t.r * (0.8 + r2() * 0.6), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d; if (!inPlatform(x, z, 6) && heightAt(x, z) > WATER_Y + 0.2) bushes.push({ x, y: heightAt(x, z) - 0.05, z, s: 0.9 + r2() * 0.6, ry: r2() * 6.28 }); } }
   if (ULTRA) { bushes.splice(0, bushes.length, ...bushes.filter((_, i) => i % 2 === 0)); flowers.length = 0; }
+  /* v255: arbustos também são sólidos (colisão baixa e estreita: dá pra contornar, não atravessa) */
+  for (const b of bushes) if (b.s >= 0.85) b.sol = phys.add({ type: 'circle', x: b.x, z: b.z, r: 0.34 * b.s, y0: b.y - 0.6, y1: b.y + 0.8 * b.s, noRay: true });
   if (FIRE) flowers.length = 0;
   KIND = 'tree';
   /* ---------- v144 · ÁRVORES DE VERDADE: tronco e galhos com casca PBR (UV real + normal), folhagem feita de cartões de folhas/agulhas ---------- */
@@ -217,17 +219,17 @@ export async function buildVegetation(ctx) {
     const accGeo = (acc) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(acc.P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(acc.N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(acc.UV, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(acc.C, 3)); g.setAttribute('aLeaf', new THREE.BufferAttribute(new Float32Array(acc.P.length / 3).fill(1), 1)); g.setIndex(acc.I); return g; };
     const trunkLean = (seed, t) => [Math.sin(t * 2.1 + seed) * 0.14 * t, Math.cos(t * 1.7 + seed * 1.3) * 0.11 * t];
     const realPine = (seed, lod = 0) => {
-      const r = CW.mulberry32(seed * 977 + 5), h = 10.5, tp = [], tr = [], parts = [], acc = newAcc(), cc = new V3(0, 6, 0), step = (Q >= 2 ? 0.4 : Q >= 1 ? 0.52 : 0.66) * (lod === 2 ? 2.3 : lod ? 1.7 : 1);
+      const r = CW.mulberry32(seed * 977 + 5), h = 10.5, tp = [], tr = [], parts = [], acc = newAcc(), cc = new V3(0, 6, 0), step = (Q >= 2 ? 0.62 : Q >= 1 ? 0.72 : 0.85) * (lod === 2 ? 2.3 : lod ? 1.7 : 1);
       for (let i = 0; i <= 8; i++) { const t = i / 8, [lx, lz] = trunkLean(seed, t); tp.push(new V3(lx, t * h, lz)); tr.push(0.3 * Math.pow(1 - t, 0.85) * (1 + (t < 0.1 ? 0.7 * (1 - t / 0.1) : 0)) + 0.04); }
       parts.push(tubeGeo(tp, tr, lod === 2 ? 4 : lod ? 5 : (Q >= 2 ? 10 : 8), 0.9));
       for (let y = 1.6; y < h - 0.3; y += step) {
-        const k = (y - 1.6) / (h - 1.9), L = 2.9 * Math.pow(1 - k, 0.85) + 0.5, nb = lod === 2 ? 4 : (k < 0.5 ? (Q >= 1 ? 7 : 6) : (Q >= 1 ? 6 : 5)), [lx, lz] = trunkLean(seed, y / h);
+        const k = (y - 1.6) / (h - 1.9), L = 2.9 * Math.pow(1 - k, 0.85) + 0.5, nb = lod === 2 ? 4 : (k < 0.5 ? 6 : 5), [lx, lz] = trunkLean(seed, y / h);
         for (let j = 0; j < nb; j++) {
           const a = j / nb * 6.2832 + y * 2.3 + r() * 0.6, dx = Math.cos(a), dz = Math.sin(a), up = k > 0.88 ? 0.55 : 0, drop = 0.3 + 0.12 * r(), p0 = new V3(lx, y, lz);
           const p1 = new V3(lx + dx * L * 0.5, y + up * L * 0.3 - drop * L * 0.2 + 0.05, lz + dz * L * 0.5), p2 = new V3(lx + dx * L, y + up * L * 0.7 - drop * L * 0.55, lz + dz * L);
           if (lod !== 2) parts.push(tubeGeo([p0, p1, p2], [0.05 * (1 - k * 0.5) + 0.02, 0.032 * (1 - k * 0.5) + 0.012, 0.01], 4, 0.5));
           const dir = new V3(dx, (p2.y - p0.y) / L, dz).normalize(), side = new V3(-dz, 0, dx), mid = p0.clone().lerp(p2, 0.52), shade = 0.62 + 0.38 * (0.35 + 0.65 * Math.min(1, L / 3));
-          for (const tilt of (lod ? [0] : (Q >= 2 ? [-0.6, 0, 0.6] : [-0.45, 0.45]))) { const upv = side.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(new V3(0, 1, 0), Math.sin(tilt)); addCard(acc, mid, dir, upv, L * (lod === 2 ? 2.1 : lod ? 1.5 : 1.12), L * (lod === 2 ? 1.5 : lod ? 1.1 : 0.85), (r() * 4) | 0, (r() * 2) | 0, 4, 2, cc, shade); }
+          for (const tilt of (lod ? [0] : [-0.5, 0.5])) { const upv = side.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(new V3(0, 1, 0), Math.sin(tilt)); addCard(acc, mid, dir, upv, L * (lod === 2 ? 2.0 : lod ? 1.4 : 0.98), L * (lod === 2 ? 1.4 : lod ? 1.0 : 0.72), (r() * 4) | 0, (r() * 2) | 0, 4, 2, cc, shade); }
         }
       }
       return { trunk: mergeGeometries(parts), cards: accGeo(acc) };
@@ -245,10 +247,10 @@ export async function buildVegetation(ctx) {
           parts.push(tubeGeo([t0, t0.clone().lerp(e, 0.55).add(new V3(0, 0.15, 0)), e], [0.085, 0.06, 0.03], 5, 0.6)); tips.push(e.clone()); }
       }
       const AT = tex.foliage && tex.foliage.map ? { cols: 4, rows: 2, cells: [0, 1, 4, 5, 6, 1, 5], k: 0.9 } : { cols: 3, rows: 3, cells: [2, 4, 5, 6, 7, 8, 2, 5, 8], k: 1.0 };
-      const n = (Q >= 2 ? 200 : Q >= 1 ? 135 : 80) * (lod === 2 ? 0.16 : lod ? 0.45 : 1) | 0, cells = AT.cells;          // só as células de folhas soltas (as de "bola" densa parecem blobs lisos)
+      const n = (Q >= 2 ? 105 : Q >= 1 ? 82 : 58) * (lod === 2 ? 0.16 : lod ? 0.45 : 1) | 0, cells = AT.cells;          // só as células de folhas soltas (as de "bola" densa parecem blobs lisos)
       for (let i = 0; i < n; i++) {
-        let c; if (i < tips.length * 2) c = tips[i % tips.length].clone().add(new V3((r() - 0.5) * 1.1, (r() - 0.2) * 1.0, (r() - 0.5) * 1.1));
-        else { const u = r() * 6.2832, v = Math.acos(2 * r() - 1), rad = 0.55 + 0.45 * Math.cbrt(r()); c = new V3(cc.x + Math.sin(v) * Math.cos(u) * 3.0 * rad, cc.y + Math.cos(v) * 2.1 * rad, cc.z + Math.sin(v) * Math.sin(u) * 3.0 * rad); }
+        let c; if (i < tips.length * 3) c = tips[i % tips.length].clone().add(new V3((r() - 0.5) * 1.3, (r() - 0.25) * 1.0, (r() - 0.5) * 1.3));   // v256: folhas em tufos nas pontas dos galhos (copa com vãos e galhos visíveis)
+        else { const u = r() * 6.2832, v = Math.acos(2 * r() - 1), rad = 0.72 + 0.28 * Math.cbrt(r()); c = new V3(cc.x + Math.sin(v) * Math.cos(u) * 3.0 * rad, cc.y + Math.cos(v) * 2.1 * rad, cc.z + Math.sin(v) * Math.sin(u) * 3.0 * rad); }
         const dist = Math.min(1, c.distanceTo(cc) / 3.2), shade = 0.64 + 0.36 * dist, sz = (1.7 + r() * 0.9) * AT.k * (lod === 2 ? 2.1 : lod ? 1.3 : 1), cell = cells[(r() * cells.length) | 0];
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 1.0, r() * 6.2832, (r() - 0.5) * 1.0));
         for (let k = 0; k < (lod === 2 ? 1 : 2); k++) { const rt = new V3(1, 0, 0).applyQuaternion(q), upv = new V3(0, 1, 0).applyQuaternion(q); if (k) { rt.set(0, 0, 1).applyQuaternion(q); } addCard(acc, c, rt, upv, sz, sz * 0.93, cell % AT.cols, (cell / AT.cols) | 0, AT.cols, AT.rows, cc, shade); }
@@ -299,7 +301,7 @@ export async function buildVegetation(ctx) {
       return mergeGeometries(parts);
     })();
     const spriteMat = patchWorldVertex(new THREE.MeshStandardMaterial({ map: tex.bushes.map, alphaTest: 0.42, side: THREE.FrontSide, roughness: 0.9, metalness: 0, color: 0xffffff }), U,
-      'wpos.xyz += windDisp(base, hgt, 0.03, 0.); wpos.xyz += vec3(sin(uTime*4.1 + wpos.x*1.3 + wpos.z), 0., cos(uTime*3.7 + wpos.z*1.1)) * .045 * (.35 + uWind.z) * hgt; wpos.xyz += interDisp(wpos.xyz, hgt * .9, .8);', { key: 'bushSprite' });
+      'wpos.xyz += windDisp(base, hgt, 0.03, 0.); wpos.xyz += vec3(sin(uTime*4.1 + wpos.x*1.3 + wpos.z), 0., cos(uTime*3.7 + wpos.z*1.1)) * .045 * (.35 + uWind.z) * hgt; wpos.xyz += interDisp(wpos.xyz, hgt * .9, .8);', { key: 'bushSprite', mapBias: 1.3 });
     const prevOBC = spriteMat.onBeforeCompile;
     spriteMat.onBeforeCompile = (sh, r) => { prevOBC(sh, r); sh.vertexShader = 'attribute float aCell;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = (vMapUv + vec2(mod(aCell, 3.), 2. - floor(aCell / 3.))) / 3.;\n#endif'); };
     spriteMat.customProgramCacheKey = () => 'bushSpriteAtlas';
@@ -348,7 +350,7 @@ export async function buildVegetation(ctx) {
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
       vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
         attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
-        varying vec3 vC; varying float vT; varying float vL; varying float vR;
+        varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
           vec2 uv = (wp - uDom.xy) / uDom.zw; float gh = texture2D(uH, uv).r; vec4 mk = texture2D(uM, uv);
@@ -366,19 +368,20 @@ export async function buildVegetation(ctx) {
           float n = vnoise(wp * .08) * .6 + vnoise(wp * .5) * .4;
           ${FIRE ? 'vec3 c0 = mix(vec3(.07,.045,.02), vec3(.1,.06,.03), n), c1 = mix(vec3(.28,.17,.06), vec3(.36,.24,.09), n);' : FOREST ? 'vec3 c0 = mix(vec3(.025,.09,.02), vec3(.05,.13,.03), n), c1 = mix(vec3(.09,.24,.05), vec3(.16,.3,.07), n);' : 'vec3 c0 = mix(vec3(.05,.12,.025), vec3(.09,.18,.035), n), c1 = mix(vec3(.16,.3,.06), vec3(.27,.34,.08), n);'}
           vC = mix(c0, c1, t) * mix(1., .7, mk.g);
-          vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
+          vTr = pow(max(dot(-normalize(cameraPosition - w), uSun), 0.), 4.);   /* luz que atravessa a lâmina (contra-luz) */
+          vB = blastBurn(base); vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
           vec4 mvPosition = viewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }`,
-      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL; varying float vR;
+      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr;
         void main(){ float bv = fract(vR * 13.7), dry = smoothstep(.72, 1., fract(vR * 5.3));   /* v253: variação por folha, base sombreada e pontas secas = grama menos "de desenho" */
-          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); gl_FragColor = vec4(c, 1.);
+          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); c += vec3(.32, .46, .06) * vTr * vT * .75; c *= 1. - .85 * vB; c = mix(c, vec3(dot(c, vec3(.3,.5,.2))) * .15, smoothstep(.25, .7, vB)); c += vec3(.5,.12,.01) * max(0., vB - .6) * vT; gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`
     });
-    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
+    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
     const grass = new THREE.Mesh(g, mat); grass.frustumCulled = false; scene.add(grass);
     ctx.grass = { mat, geo: g, base: GN };
   }
@@ -431,7 +434,7 @@ export async function buildVegetation(ctx) {
           #include <fog_fragment>
         }`
     });
-    Object.assign(fmat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
+    Object.assign(fmat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
     const fl = new THREE.Mesh(fg, fmat); fl.frustumCulled = false; scene.add(fl); ctx.flowersGPU = { mat: fmat, geo: fg, base: FN };
   }
 

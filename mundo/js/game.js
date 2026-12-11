@@ -79,6 +79,7 @@ if (SET.pad) document.body.classList.add('showpad');
 /* ---------- renderizador ---------- */
 const canvas = $('c');
 let renderer;
+globalThis.__MSAA = !!Q.aa;
 try { renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.aa, powerPreference: 'high-performance', stencil: false, precision: 'highp' }); }   // v158: 'mediump' deixava shaders pretos em GPUs Mali
 catch (e) { $('loadTip').textContent = 'WebGL indisponível neste aparelho.'; throw e; }
 const basePR = Q.ss ? Math.min(3, Math.max(window.devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight))) : Math.min(window.devicePixelRatio || 1, Q.pr); let curPR = basePR;
@@ -172,7 +173,8 @@ const FXK0 = DEV.profile === 'low' ? .45 : DEV.profile === 'mid' ? .7 : DEV.prof
 powers.setFxK(FXK0); powers.initStarLight(DEV.profile === 'desktop' || DEV.profile === 'high');   // celular fraco/médio: sem PointLight (o brilho do Sol vem dos flares)
 const phys = new PhysParticles(scene, (x, z, y) => { const f = me || G.spec; return f ? envOf(f).groundAt(x, z, y + 1.5) : y - 1.2; }); phys.gore = SET.gore !== false;
 const _UPV = new THREE.Vector3(0, 1, 0);
-fx.hook = { impact: (c, big) => { if (big) phys.sparks(c, _UPV, 14, 1.1); }, shock: (x, y, z) => phys.chips(new THREE.Vector3(x, y, z), 16, 1.5), dust: (x, y, z, k) => { if (k >= 2.5) phys.chips(new THREE.Vector3(x, y, z), Math.round(k * 2), .6); } };
+fx.hook = { beam: (a, b, bm) => plantBeam(a, b), water: (x, z, k) => ripple(x, z, k), impact: (c, big) => { if (big) phys.sparks(c, _UPV, 14, 1.1); plantRadial(c.x, c.y, c.z, big ? 5 : 3.2, big ? 1 : .7, big ? .55 : .4); }, shock: (x, y, z) => { phys.chips(new THREE.Vector3(x, y, z), 16, 1.5); plantRadial(x, y, z, 7.5, 1.15, .35); if (y < WATER_Y + 1.2) { fx.splash(x, WATER_Y, z, 2); ripple(x, z, 2.4); } }, dust: (x, y, z, k) => { if (k >= 2.5) phys.chips(new THREE.Vector3(x, y, z), Math.round(k * 2), .6); } };
+fx.waterY = WATER_Y;
 const fdt = (a, dt) => a._freeze > 0 ? dt * .04 : dt;   // hit stop: congela só atacante e vítima
 const ident = getIdentity(); const net = new Net(ident); if (FORCE_OFFLINE) net.online = false;
 const myId = ident.playerId;
@@ -502,10 +504,71 @@ function stepActor(a, dt, mx, mz, mag, wantJump) {
   if (mag > .1 && a.aimT <= 0) a.yaw += angDiff(Math.atan2(mx, mz), a.yaw) * Math.min(1, 14 * dt);
   // água: respingos, ondulações, sons
   if (a.inWater > .05) { if (!a.wasInWater) { fx.splash(a.x, WATER_Y, a.z, 1.4); sfx('splash', a); ripple(a.x, a.z, 1.4); } if (a.spd > 1 && Math.random() < dt * 8) { ripple(a.x, a.z, .8); if (Math.random() < .4) fx.splash(a.x, WATER_Y, a.z, .35); } }
+  /* v255: água vaza do corpo ao sair (gotas pingando), esteira de respingos ao correr na água */
+  if (a.wasInWater && a.inWater <= .05) a.wetT = 3.4;
+  if (a.wetT > 0 && a.alive) { a.wetT -= dt; if (Math.random() < dt * 14 * Math.min(1, a.wetT)) fx.emit(a.x + (Math.random() - .5) * .7, a.y + .4 + Math.random() * 1.3, a.z + (Math.random() - .5) * .7, 1, { color: [.7, .88, 1], speed: .35, up: -.2, life: .55, size: .07, grav: 13, drag: .3 }); }
+  if (a.inWater > .05 && a.spd > 4 && Math.random() < dt * 10) { const m = Math.hypot(a.vx, a.vz) || 1; fx.emit(a.x - a.vx / m * .5, WATER_Y + .05, a.z - a.vz / m * .5, 4, { color: [.8, .93, 1], speed: 1.6, up: 2.4, life: .55, size: .1, grav: 13, drag: .8 }); ripple(a.x, a.z, .6 + Math.min(1, a.spd / 9) * .7); }
   a.wasInWater = a.inWater > .05;
   if (inRealm(a) && a.y < -45 && a.simulated) { a.x = realm.spawn[0]; a.z = realm.spawn[1]; a.y = realm.groundAt(a.x, a.z) + 6; a.vx = a.vz = a.vy = 0; if (a === me) { banner('Você caiu no vazio… de volta à ilha', 1600); camS.init = false; } }
 }
 let ripK = 0; function ripple(x, z, s) { const r = U.uRip.value[ripK = (ripK + 1) % 8]; r.set(x, z, world.time, s); }
+
+/* ================= v255 · FOLHAGEM REAGE A ATAQUES + ÁGUA/POEIRA/VENTO ================= */
+const PFX = { blasts: [], cd: new Map(), t: 0, ashT: 0, dustT: 0, last: new Map(), n: 0 };
+function plantList() { const v = world && world.w && world.w.veg; return v || null; }
+function plantBlast(x, y, z, R, dx, dz, amp, burn, ash) {
+  const L = PFX.blasts, b = { x, y, z, r: R, dx, dz, a0: amp, amp, burn0: burn, burn, age: 0, ash: ash && burn > .1 };
+  if (L.length >= 8) L.shift(); L.push(b);
+  if (burn > .25) { fx.emit(x, y, z, 9, { color: [1, .5, .12], speed: 3, up: 2.2, life: .7, size: .1, grav: 6 }); fx.puff(x, y, z, 5, { color: [.1, .1, .1], r: R * .35, speed: .5, up: 1.3, size: .7, life: 1.6 }); }
+  try { world.w.leafBurst && world.w.leafBurst(x, y, z, burn > .25 ? 5 : 7); } catch (_) { }
+}
+const _pq = { d: 0, t: 0 };
+function segPt2(ax, az, bx, bz, px, pz) { const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz; let t = l2 > 1e-6 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const qx = ax + dx * t - px, qz = az + dz * t - pz; _pq.d = Math.hypot(qx, qz); _pq.t = t; return _pq.d; }
+function plantCool(o, cd) { const n = PFX.t; const l = PFX.cd.get(o); if (l && n - l < cd) return false; PFX.cd.set(o, n); if (PFX.cd.size > 400) { for (const [k, v] of PFX.cd) if (n - v > 3) PFX.cd.delete(k); } return true; }
+/* trecho do laser / corpo em movimento: árvore ou arbusto a menos de 2 m da superfície da copa */
+function plantSweep(ax, ay, az, bx, by, bz, reach, dirx, dirz, amp, burn) {
+  const v = plantList(); if (!v) return; const minx = Math.min(ax, bx) - 14, maxx = Math.max(ax, bx) + 14, minz = Math.min(az, bz) - 14, maxz = Math.max(az, bz) + 14;
+  for (const c of v.canopies) {
+    if (c.x < minx || c.x > maxx || c.z < minz || c.z > maxz) continue;
+    const d = segPt2(ax, az, bx, bz, c.x, c.z); if (d > c.r + reach) continue;
+    const yy = ay + (by - ay) * _pq.t; if (yy < c.y - c.r - 5 - reach || yy > c.y + c.r + 2 + reach) continue;
+    if (!plantCool(c, .45)) continue; plantBlast(c.x, c.y - c.r * .4, c.z, c.r * 2.4 + 2, dirx, dirz, amp * 1.25, burn, true);
+  }
+  for (const o of v.bushes) {
+    if (o.x < minx || o.x > maxx || o.z < minz || o.z > maxz) continue;
+    const d = segPt2(ax, az, bx, bz, o.x, o.z); if (d > .9 * o.s + reach) continue; if (Math.abs(ay - o.y) > 3.5) continue;
+    if (!plantCool(o, .45)) continue; plantBlast(o.x, o.y + .5, o.z, 1.9 * o.s + 1, dirx, dirz, amp, burn, true);
+  }
+}
+function plantBeam(a, b) { const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz); plantSweep(a.x, a.y, a.z, b.x, b.y, b.z, 2, l > 1e-4 ? dx / l : 0, l > 1e-4 ? dz / l : 0, .9, .55); }
+function plantRadial(x, y, z, R, amp, burn) {
+  const v = plantList(); if (!v) return;
+  for (const c of v.canopies) { if (Math.abs(c.x - x) > R + c.r || Math.abs(c.z - z) > R + c.r) continue; if (Math.hypot(c.x - x, c.z - z) > R + c.r) continue; if (!plantCool(c, .5)) continue; plantBlast(c.x, c.y - c.r * .4, c.z, c.r * 2.2 + 2, 0, 0, amp, burn, true); }
+  for (const o of v.bushes) { if (Math.abs(o.x - x) > R || Math.abs(o.z - z) > R) continue; if (Math.hypot(o.x - x, o.z - z) > R) continue; if (!plantCool(o, .5)) continue; plantBlast(o.x, o.y + .5, o.z, 1.9 * o.s + 1, 0, 0, amp * .9, burn, true); }
+}
+function plantFxUpdate(dt) {
+  PFX.t += dt; const L = PFX.blasts;
+  /* corpos em velocidade (dash, corrida de poder) perto de plantas: balançam e voltam */
+  if ((PFX.n++ & 1) === 0) for (const a of pushList) {
+    if (!a || !a.alive || actors.get(a.id) !== a) continue; const lp = PFX.last.get(a), now = PFX.t;
+    if (lp && now > lp.t) { const ddx = a.x - lp.x, ddz = a.z - lp.z, dd = now - lp.t, sp = Math.hypot(ddx, ddz) / dd;
+      if (sp > 11 && sp < 140) plantSweep(lp.x, a.y, lp.z, a.x, a.y + 1, a.z, 2, ddx / (sp * dd), ddz / (sp * dd), Math.min(1.1, .5 + sp / 45), (a.char === 'cyber' && sp > 18) ? .22 : 0); }
+    PFX.last.set(a, { x: a.x, z: a.z, t: now });
+  }
+  for (let i = L.length - 1; i >= 0; i--) {
+    const b = L[i]; b.age += dt; b.amp = b.a0 * Math.exp(-b.age * 2.4) * Math.cos(b.age * 11.5); b.burn = b.burn0 * Math.exp(-b.age * .2) * Math.min(1, b.age / .12);
+    if (b.age > 9) { L.splice(i, 1); continue; }
+    if (b.ash && b.age < 3.2 && b.burn > .12 && Math.random() < dt * 20 * (window.FX_SCALE ?? 1)) { const a = Math.random() * 6.283, d = Math.random() * b.r * .45; fx.puff(b.x + Math.cos(a) * d, b.y + Math.random() * 2.2, b.z + Math.sin(a) * d, 1, { color: Math.random() < .5 ? [.07, .07, .07] : [.26, .25, .24], r: .12, speed: .25, up: 1 + Math.random() * .8, size: .35 + Math.random() * .35, life: 2.1, vx: U.uWind.value.x * .5, vz: U.uWind.value.y * .5 }); }
+  }
+  try { world.w.setBlasts && world.w.setBlasts(L); } catch (_) { }
+  /* vento levantando poeira ao redor da câmera, empurrando na direção do vento */
+  PFX.dustT -= dt;
+  if (PFX.dustT <= 0 && MODE !== 'tutorial' && !(TENT && TENT.on && !TENT.open)) {
+    const W = U.uWind.value, str = Math.min(1.6, W.z * (.6 + .4 * Math.sin(world.time * .31)));
+    PFX.dustT = .3 / Math.max(.4, str); const a = Math.random() * 6.283, d = 5 + Math.random() * 15, x = camS.tx + Math.cos(a) * d, z = camS.tz + Math.sin(a) * d, h = world.w.heightAt(x, z);
+    if (h > WATER_Y + .3) fx.puff(x, h + .1, z, 1, { color: [.66, .6, .48], r: .5, speed: .25, up: .35, size: 1.2, life: 2.4, vx: W.x * 2.2 * str, vz: W.y * 2.2 * str });
+  }
+}
 
 /* ===================================================== combate ===================================================== */
 const DMG = { punch: [10, 12, 20], laser: 18, super: 42 };
@@ -636,7 +699,9 @@ function colorGrade(col, dur, col2) {   // vira a tela "anime": saturação alta
     document.body.appendChild(d); cv.style.transition = 'filter .4s'; cv.style.filter = 'saturate(1.38) contrast(1.07)'; requestAnimationFrame(() => { d.style.opacity = '.62'; });
     setTimeout(() => { d.style.opacity = '0'; cv.style.filter = ''; }, dur * 1000); setTimeout(() => { d.remove(); cv.style.transition = ''; }, dur * 1000 + 500); } catch (_) { }
 }
+const CINE_CAM = false;
 function cineStart(a, shots, o = {}) {
+  if (!CINE_CAM) return;   // v255: a câmera NÃO é mais tomada/deslizada para cenas durante o jogo (travava e virava a visão sozinha)
   if ((a !== me && o.victim !== me) || CIN.s || spaceSt || novaFocus || a.novaSequence || !a.alive) return;
   let pre = 0; for (const s of shots) if (s.w) pre += s.w; const k = o.pre && pre ? o.pre / pre : 1, list = []; let t = 0;
   for (const s of shots) { const d = s.w ? s.w * k : s.d; list.push({ ...s, t0: t, t1: t + d }); t += d; }
@@ -1697,7 +1762,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug') && window.__ca) { Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G }); }
+if (params.get('debug') && window.__ca) { Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G, fx, plantBlast, plantSweep, PFX, world }); }
 /* CYBER · LÂMINA ÔMEGA: quatro investidas retas em ziguezague (dano no caminho); no fim, raios em ziguezague ao redor atordoam de leve e o Cyber fica um pouco mais rápido. */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;
@@ -2293,6 +2358,16 @@ function tentOpenNow() {
   TENT.open = true; TENT.anim = 0; banner('AS PORTAS ABRIRAM! · BOA SORTE', 2400); sfx('go'); if (TENT.tEl) TENT.tEl.classList.add('hidden');
   for (const t of TENT.list) { t.cab.open(); try { const d = [t.x + Math.sin(t.rot) * t.R, t.z + Math.cos(t.rot) * t.R]; fx.ring(d[0], t.fy + .3, d[1], 0xd8c4a0, 6, .8, .3); } catch (_) { } }
 }
+function canopyCam(tx, ty, tz, ex, ey, ez) {
+  const v = world && world.w && world.w.veg; if (!v) return null; const L = [];
+  const mx = Math.min(tx, ex) - 6, Mx = Math.max(tx, ex) + 6, mz = Math.min(tz, ez) - 6, Mz = Math.max(tz, ez) + 6;
+  for (const c of v.canopies) { if (c.x < mx || c.x > Mx || c.z < mz || c.z > Mz) continue; const r = c.r * 1.08 + .35; if ((c.x - tx) ** 2 + (c.y - ty) ** 2 + (c.z - tz) ** 2 < r * r) continue; L.push(c.x, c.y, c.z, r); }
+  for (const o of v.bushes) { if (o.x < mx || o.x > Mx || o.z < mz || o.z > Mz) continue; const r = .85 * o.s + .3, y = o.y + .6 * o.s; if ((o.x - tx) ** 2 + (y - ty) ** 2 + (o.z - tz) ** 2 < r * r) continue; L.push(o.x, y, o.z, r); }
+  if (!L.length) return null;
+  const ok = (x, y, z) => { for (let i = 0; i < L.length; i += 4) { const dx = x - L[i], dy = y - L[i + 1], dz = z - L[i + 2]; if (dx * dx + dy * dy + dz * dz < L[i + 3] * L[i + 3]) return false; } return true; };
+  if (ok(ex, ey, ez)) return null; let lo = 0, hi = 1; for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; if (ok(tx + (ex - tx) * m, ty + (ey - ty) * m, tz + (ez - tz) * m)) lo = m; else hi = m; }
+  lo = Math.max(.12, lo); return [tx + (ex - tx) * lo, ty + (ey - ty) * lo, tz + (ez - tz) * lo];
+}
 function tentCam(tx, ty, tz, ex, ey, ez) {   // câmera nunca atravessa a cúpula/paredes da cabana (nem vê o lado de fora)
   if (!TENT.on || TENT.open || !TENT.mine || !TENT.mine.cab) return null; const t = TENT.mine, cab = t.cab, ok = (x, y, z) => { const r = Math.hypot(x - t.x, z - t.z); return r <= t.R - 1.1 && y <= cab.ceil(r) - .8 && y >= cab.fy + .2; };
   if (ok(ex, ey, ez)) return null; let lo = 0, hi = 1; for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (ok(tx + (ex - tx) * m, ty + (ey - ty) * m, tz + (ez - tz) * m)) lo = m; else hi = m; }
@@ -2622,6 +2697,7 @@ function updateCamera(dt) {
   const blk = (spatialCamera || (!tps && MODE === 'soccer')) ? null : envOf(f).rayBlocked(camS.tx, camS.ty, camS.tz, ex, ey, ez); let want = cd; if (blk) want = Math.max(1.4, cd * blk.t - .4);
   camS.cur = camS.cur == null ? want : (want < camS.cur ? want : lerp(camS.cur, want, 1 - Math.exp(-dt * 4))); ex = camS.tx + dx * camS.cur; ey = camS.ty + dy * camS.cur; ez = camS.tz + dz * camS.cur;
   { const tc = tentCam(camS.tx, camS.ty, camS.tz, ex, ey, ez); if (tc) { ex = tc[0]; ey = tc[1]; ez = tc[2]; } }
+  { const cc = canopyCam(camS.tx, camS.ty, camS.tz, ex, ey, ez); if (cc) { ex = cc[0]; ey = cc[1]; ez = cc[2]; } }   // v256: câmera não entra nas folhas (sem furos pontilhados)
   // No espaço cinematográfico a câmera não pode ser empurrada de volta para cima do terreno invisível.
   if (!spatialCamera) ey = Math.max(ey, envOf(f).groundAt(ex, ez, ey + 2) + .5, inRealm(f) ? -1e9 : WATER_Y + .4);
   G.shake = Math.max(0, G.shake - dt * 2.2); const sk = shake.update(dtS, G.shake); camera.position.set(ex + sk.x, ey + sk.y, ez + sk.z);
@@ -2900,7 +2976,7 @@ function tick(dt) {
   const push = U.uPush.value; let pi = 0;
   if (pushCtr++ % 8 === 0) pushList = [...actors.values()].sort((p, q) => Math.hypot(p.x - camS.tx, p.z - camS.tz) - Math.hypot(q.x - camS.tx, q.z - camS.tz)).slice(0, 8);
   for (const a of pushList) { if (pi >= 8) break; if (actors.get(a.id) !== a) continue; push[pi++].set(a.x, a.y, a.z, .55 + Math.min(1, a.spd / 7) * .25); } for (; pi < 8; pi++) push[pi].set(0, -999, 0, 0);
-  fx.update(dt, laserCollide); SOFTBODY.begin(); powers.update(dt); SOFTBODY.end();
+  plantFxUpdate(dt); fx.update(dt, laserCollide); SOFTBODY.begin(); powers.update(dt); SOFTBODY.end();
   updateItems(dt); updateAbsorb(dt); updateBau(); tentTick(dt);
   if (tut) tut.update(dt);
   if (zoneMesh && zoneMesh.visible && G.zone) { const z = G.zone.at(battleSec()); zoneMesh.position.set(z.x, 20, z.z); zoneMesh.scale.set(Math.max(.01, z.r), 1, Math.max(.01, z.r)); }

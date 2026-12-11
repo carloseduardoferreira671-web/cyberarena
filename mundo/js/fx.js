@@ -38,7 +38,7 @@ export class FX {
     const col = o.color || [.62, .55, .45];
     for (let i = 0; i < n; i++) { const k = this.dk = (this.dk + 1) % this.D, a = Math.random() * TAU, m = (o.speed ?? 2.5) * (.4 + Math.random() * .6);
       this.dp[k * 3] = x + Math.cos(a) * (o.r || .2); this.dp[k * 3 + 1] = y + Math.random() * .2; this.dp[k * 3 + 2] = z + Math.sin(a) * (o.r || .2);
-      this.dv[k * 3] = Math.cos(a) * m; this.dv[k * 3 + 1] = (o.up ?? .8) * (.5 + Math.random()); this.dv[k * 3 + 2] = Math.sin(a) * m;
+      this.dv[k * 3] = Math.cos(a) * m + (o.vx || 0); this.dv[k * 3 + 1] = (o.up ?? .8) * (.5 + Math.random()); this.dv[k * 3 + 2] = Math.sin(a) * m + (o.vz || 0);
       this.dc[k * 3] = col[0]; this.dc[k * 3 + 1] = col[1]; this.dc[k * 3 + 2] = col[2]; this.dl[k] = this.dmx[k] = (o.life ?? .9) * (.7 + Math.random() * .6); this.ds[k] = (o.size ?? .8) * (.6 + Math.random() * .8); }
   }
   /* laser: projétil com núcleo branco, brilho colorido e rastro */
@@ -64,6 +64,7 @@ export class FX {
   ring(x, y, z, color, r1 = 6, life = .5, w = .2) { const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); m.position.set(x, y + .08, z); m.renderOrder = 6; this.scene.add(m); this.rings.push({ m, t: 0, life, r1 }); }
   impact(p, color, big) {
     if (this.hook && this.hook.impact) this.hook.impact(p, big);
+    if (this.waterY != null && p.y < this.waterY + .5) { this.splash(p.x, this.waterY, p.z, big ? 1.8 : 1.2); this.puff(p.x, this.waterY + .1, p.z, 5, { color: [.9, .95, 1], r: .4, speed: 1.1, up: 1.4, size: 1.1, life: 1.2 }); if (this.hook && this.hook.water) this.hook.water(p.x, p.z, big ? 2.2 : 1.5); }
     const c = new THREE.Color(color); this.flash(p, color, big ? 2.2 : 1.2, .16);
     this.emit(p.x, p.y, p.z, big ? 40 : 22, { color: [c.r * .6 + .4, c.g * .6 + .4, c.b * .6 + .4], speed: big ? 10 : 7, up: 1.5, life: .45, size: .14 });
     this.emit(p.x, p.y, p.z, 8, { color: [1, 1, 1], speed: 3, up: .5, life: .2, size: .3, grav: 0 });
@@ -92,6 +93,8 @@ export class FX {
     for (const b of this.beams) {
       if (!b.dead) {
         const step = b.speed * dt, prev = b.pos.clone(); b.pos.addScaledVector(b.dir, step); b.t += dt;
+        if (this.hook && this.hook.beam) this.hook.beam(prev, b.pos, b);   // v255: folhagem reage ao laser
+        if (this.waterY != null && prev.y > this.waterY && b.pos.y <= this.waterY) { this.splash(b.pos.x, this.waterY, b.pos.z, .9); if (this.hook && this.hook.water) this.hook.water(b.pos.x, b.pos.z, 1.5); }
         const hit = collide ? collide(prev, b.pos, b) : null;
         if (hit) { b.pos.copy(hit.point); b.dead = true; b.fade = 0; this.impact(hit.point, b.color, hit.actor); }
         else if (b.pos.distanceTo(b.start) > b.range) { b.dead = true; b.fade = 0; this.emit(b.pos.x, b.pos.y, b.pos.z, 6, { color: [b.color.r, b.color.g, b.color.b], speed: 2, life: .25, grav: 0 }); }

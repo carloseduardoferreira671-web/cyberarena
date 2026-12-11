@@ -50,7 +50,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   const hB = CW.heightAt, heightAt = (x, z) => hB(x / S, z / S) * S;
   const WATER_Y = W.WATER_Y * S;
   const phys = new Physics(heightAt);
-  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) } };
+  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) } };
   const tex = makeTextures(quality);
   try { await upgradeWithPacks(tex, quality, prog); } catch (e) { console.warn('texturas do pack indisponíveis', e); }   // v142: materiais PBR reais, se o pack estiver instalado
   const yieldUI = () => new Promise(r => setTimeout(r, 0));
@@ -874,6 +874,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     resolve: (pos, r, h) => phys.resolve(pos, r, h),
     raycast: (o, d, m) => phys.raycast(o, d, m),
     waterAt(x, z) { const h = heightAt(x, z); if (h >= WATER_Y) return null; const g = phys.groundAt(x, z, WATER_Y + 0.1); if (g >= WATER_Y) return null; return { surfaceY: WATER_Y, depth: WATER_Y - h }; },
+    setBlasts(list) { const A = U.uBlast.value, D = U.uBlastD.value; for (let i = 0; i < 8; i++) { const b = list[i]; if (b) { A[i].set(b.x, b.y, b.z, b.r); D[i].set(b.dx, b.dz, b.amp, b.burn); } else { A[i].set(0, -999, 0, 0); D[i].set(0, 0, 0, 0); } } },
     setInteractors(list) { const a = U.uInter.value; for (let i = 0; i < 8; i++) { const p = list[i]; if (p) a[i].set(p.x, p.y, p.z, p.r || 1.1); else a[i].set(0, -999, 0, 0); } },
     setFocus(x, z, y) { focus.set(x, z); U.uPlayer.value.set(x, (y ?? heightAt(x, z)) + 1.1, z); },
     splash(x, y, z, k = 1) {

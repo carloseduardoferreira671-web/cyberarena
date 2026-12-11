@@ -6,7 +6,7 @@ float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
 float fbm2(vec2 p){ float a=.5,r=0.; for(int i=0;i<4;i++){ r+=a*vnoise(p); p=p*2.03+17.1; a*=.5; } return r; }
 `;
 export const WIND_GLSL = `
-uniform float uTime; uniform vec3 uWind; uniform vec4 uInter[8];
+uniform float uTime; uniform vec3 uWind; uniform vec4 uInter[8]; uniform vec4 uBlast[8]; uniform vec4 uBlastD[8];
 vec3 windDisp(vec3 wp, float hgt, float stiff, float flutter){
   float ph = uTime*1.6 + wp.x*0.07 + wp.z*0.05;
   float gust = 0.55 + 0.45*sin(uTime*0.31 + wp.x*0.013 + wp.z*0.007);
@@ -15,8 +15,21 @@ vec3 windDisp(vec3 wp, float hgt, float stiff, float flutter){
   d += vec3(sin(uTime*7.1+wp.y*3.+wp.x*2.), sin(uTime*6.3+wp.z*3.1)*.5, cos(uTime*7.7+wp.x*2.5+wp.z)) * flutter * (0.4 + uWind.z);
   return d;
 }
-vec3 interDisp(vec3 wp, float hgt, float amount){
+/* v255: impactos em plantas (laser / velocidade / explosão): empurra pra frente e volta balançando; D = (dirX, dirZ, amplitude com sinal, queimado) */
+vec3 blastDisp(vec3 wp, float hgt){
   vec3 d = vec3(0.);
+  for(int i=0;i<8;i++){ vec4 B=uBlast[i]; if(B.w<=0.) continue; vec4 D=uBlastD[i]; vec3 dv = wp - B.xyz; float k = 1.-smoothstep(0., B.w, length(dv));
+    if(k<=0.) continue; vec2 dir = (abs(D.x)+abs(D.y) > .001) ? D.xy : normalize(dv.xz + vec2(1e-4));
+    float hh = clamp(hgt, 0., 4.); d.xz += dir * D.z * k * hh * .24; d.y += abs(D.z) * k * hh * .05 * sin(uTime*28. + wp.x*3. + wp.z*2.); }
+  return d;
+}
+float blastBurn(vec3 wp){
+  float b = 0.;
+  for(int i=0;i<8;i++){ vec4 B=uBlast[i]; if(B.w<=0.) continue; float k = 1.-smoothstep(B.w*.25, B.w*1.15, length(wp - B.xyz)); b += uBlastD[i].w * k; }
+  return clamp(b, 0., 1.);
+}
+vec3 interDisp(vec3 wp, float hgt, float amount){
+  vec3 d = blastDisp(wp, hgt);
   for(int i=0;i<8;i++){ vec4 I=uInter[i]; if(I.w<=0.) continue; vec2 dv = wp.xz - I.xz; float dist=length(dv);
     float k = (1.-smoothstep(0., I.w, dist)) * (1.-smoothstep(1.5, 3.5, abs(wp.y - I.y - .6)));
     d.xz += normalize(dv+vec2(1e-4)) * k * amount * hgt; d.y -= k*amount*hgt*0.45; }
@@ -27,11 +40,12 @@ vec3 interDisp(vec3 wp, float hgt, float amount){
    body: GLSL que modifica 'wpos' (vec4) usando 'base' (origem da instância em mundo) e 'hgt' (altura acima da base). */
 class Vector2Ctor { constructor(x, y) { this.x = x; this.y = y; this.isVector2 = true; } }
 export function patchWorldVertex(mat, U, body, extra = {}) {
+  if (mat.alphaTest > 0 && globalThis.__MSAA) { mat.alphaToCoverage = true; mat.transparent = false; }   // v256: borda das folhas suave (sem serrilhado/ruído) quando há MSAA
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind; sh.uniforms.uInter = U.uInter;
+    sh.uniforms.uTime = U.uTime; sh.uniforms.uWind = U.uWind; sh.uniforms.uInter = U.uInter; sh.uniforms.uBlast = U.uBlast; sh.uniforms.uBlastD = U.uBlastD; sh.uniforms.uTimeB = U.uTime;
     Object.assign(sh.uniforms, extra.uniforms || {});
     if (extra.band) sh.uniforms.uBand = { value: new Vector2Ctor(extra.band[0], extra.band[1]) };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + NOISE_GLSL + WIND_GLSL + (extra.vertexHead || '') + (extra.band ? 'uniform vec2 uBand;' : ''))
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + NOISE_GLSL + WIND_GLSL + 'varying float vBurnG;' + (extra.vertexHead || '') + (extra.band ? 'uniform vec2 uBand;' : ''))
       .replace('#include <project_vertex>', `
         vec4 wpos = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
@@ -41,10 +55,15 @@ export function patchWorldVertex(mat, U, body, extra = {}) {
         #endif
         wpos = modelMatrix * wpos; float hgt = max(0., wpos.y - base.y);
         ${body}
+        vBurnG = clamp(blastBurn(wpos.xyz) * (.45 + 1.1 * vnoise(wpos.xz * 2.3 + wpos.y * 1.7)), 0., 1.);   // queima irregular (manchas)
         vec4 mvPosition = viewMatrix * wpos; gl_Position = projectionMatrix * mvPosition;
         ${extra.band ? 'float dBand = distance(base.xz, cameraPosition.xz); if (dBand < uBand.x || dBand >= uBand.y) gl_Position = vec4(2., 2., 2., 1.);' : ''}`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBurnG; uniform float uTimeB;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n { float bg = smoothstep(.12, .7, vBurnG); vec3 ch = vec3(dot(diffuseColor.rgb, vec3(.3, .5, .2))) * .16; diffuseColor.rgb = mix(diffuseColor.rgb, ch, bg * .93); }')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(1., .3, .03) * smoothstep(.5, .95, vBurnG) * (.7 + .5 * sin(uTimeB * 17. + vBurnG * 31.)) * 1.2;');
+    if (extra.mapBias) sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n diffuseColor *= texture2D( map, vMapUv, ' + extra.mapBias.toFixed(2) + ' );\n#endif');   // v256: levemente suavizado nos mips = sem granulado/pixels nas folhas
     if (extra.fragment) extra.fragment(sh);
   };
-  mat.customProgramCacheKey = () => body + (extra.key || '') + (extra.band ? '-band' : '');
+  mat.customProgramCacheKey = () => 'b255' + body + (extra.key || '') + (extra.band ? '-band' : '');
   return mat;
 }

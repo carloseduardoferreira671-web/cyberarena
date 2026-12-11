@@ -50,10 +50,13 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   const hB = CW.heightAt, heightAt = (x, z) => hB(x / S, z / S) * S;
   const WATER_Y = W.WATER_Y * S;
   const phys = new Physics(heightAt);
-  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) } };
+  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uWet: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, -9999, 0, 0)) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) } };
   const tex = makeTextures(quality);
   try { await upgradeWithPacks(tex, quality, prog); } catch (e) { console.warn('texturas do pack indisponíveis', e); }   // v142: materiais PBR reais, se o pack estiver instalado
   const yieldUI = () => new Promise(r => setTimeout(r, 0));
+  /* v257: fotos de referência (grama/areia sem emenda) — caminho próprio, independente do cache de packs */
+  const photo = (n) => new Promise(res => { const t = setTimeout(() => res(null), 6000); try { new THREE.TextureLoader().load(new URL('../../assets/photo/' + n, import.meta.url).href, (tx) => { clearTimeout(t); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = ultra ? 2 : 8; tx.generateMipmaps = true; tx.minFilter = THREE.LinearMipmapLinearFilter; res(tx); }, undefined, () => { clearTimeout(t); res(null); }); } catch (e) { clearTimeout(t); res(null); } });
+  const [phGrass, phSand] = await Promise.all([photo('grass_tile.webp'), photo('sand_tile.webp')]);
 
   /* domínio do terreno (metros) */
   const DOM = { minX: -(W.HX + W.EXT + 12) * S, maxX: (W.HX + W.EXT + 12) * S, minZ: -(W.HZ + W.EXT + 12) * S, maxZ: (W.HZ + W.EXT + 12) * S };
@@ -100,6 +103,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
 
   /* ---------- luzes, céu e neblina ---------- */
   const sunDir = new THREE.Vector3(-0.45, 0.72, 0.35).normalize();
+  let windBoost = 0; const wetS = [];
   const skyTop = new THREE.Color(FIRE ? 0x3a1408 : FOREST ? 0x2f6a5a : 0x3d7fd6), skyHor = new THREE.Color(FIRE ? 0xc8805a : FOREST ? 0x9fc8a8 : 0xbfdcf2), fogCol = new THREE.Color(FIRE ? 0x7a4a3a : FOREST ? 0x7fa890 : 0xb9d3e6);
   scene.fog = new THREE.Fog(fogCol, FIRE ? 40 : FOREST ? 35 : 70, ultra ? 150 : FOREST ? (Q === 0 ? 190 : 260) : Q === 0 ? 240 : 340);
   scene.background = fogCol;
@@ -121,6 +125,10 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         void main(){ vec3 d = normalize(vD); float y = max(d.y, 0.);
           vec3 col = mix(uHor, uTop, pow(y, .55)); col = mix(col, vec3(.72,.78,.8), smoothstep(0.,-.2,d.y));
           float sd = max(dot(d, uSun), 0.); col += vec3(1.,.86,.6) * (pow(sd, 6.) * .25 + pow(sd, 90.) * .9) + vec3(1.,.95,.85) * smoothstep(.9994,.9998,sd) * 4.;
+          { vec3 su = normalize(uSun); float fr = dot(d, su);
+            if (fr > 0.) { vec3 t1 = normalize(cross(su, vec3(0.,1.,0.))), t2 = cross(su, t1), dd = d - su * fr; float ang = atan(dot(dd, t2), dot(dd, t1)), r = length(dd);
+              float rays = (.5 + .5 * sin(ang * 9. + uTime * .22)) * (.55 + .45 * sin(ang * 23. - uTime * .13 + 1.7)) * (.7 + .3 * sin(ang * 5. + uTime * .07));
+              col += vec3(1., .8, .48) * rays * exp(-r * 8.) * .32 * (.9 + .1 * sin(uTime * .8)) + vec3(1., .9, .7) * exp(-r * 34.) * .55 * (.94 + .06 * sin(uTime * 1.3)); } }
           if (d.y > 0.) {
             vec2 uv = d.xz / (d.y + .12) * 1.3; vec2 drift = uTime * vec2(.012, .008) * (0.6 + uWind.z);
             float c = fbm5(uv * 1.1 + drift); float c2 = fbm5(uv * 2.6 - drift * 1.7 + 4.);
@@ -179,17 +187,19 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         uGrass: { value: (tex.grass || tex.tiles).map }, uDirt: { value: (tex.dirt || tex.tiles).map },
         uGrassN: { value: (tex.grass || tex.tiles).normalMap || flatN }, uDirtN: { value: (tex.dirt || tex.tiles).normalMap || flatN },
         uRockN: { value: tex.rock.normalMap || flatN }, uCaus: { value: tex.caustic ? tex.caustic.map : flatN }, uHasCaus: { value: tex.caustic ? 1 : 0 }, uCobN: { value: tex.tiles.normalMap || flatN }, uDecal: { value: tex.decal ? tex.decal.map : flatN }, uHasDecal: { value: tex.decal ? 1 : 0 },
-        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
+        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
         attribute vec4 aMask; attribute vec2 aMask2; varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         vMask = aMask; vMask2 = aMask2; vW = (modelMatrix * vec4(position,1.)).xyz; vNw = normal;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt, uGrassN, uDirtN, uRockN, uCobN; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D uCaus, uDecal, uRP, uAP;
-        float wGr, wRo, wDi, wCo; vec2 nG, nR, nD, nC;
+        uniform sampler2D uPhG, uPhS; uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt, uGrassN, uDirtN, uRockN, uCobN; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D uCaus, uDecal, uRP, uAP;
+        float wGr, wRo, wDi, wCo, wetK; vec2 nG, nR, nD, nC; uniform vec4 uWet[24];
         varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;` + NOISE_GLSL)
         .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 p = vW.xz;
+        wetK = 0.; for (int i = 0; i < ${ultra ? 8 : 24}; i++) { vec4 wq = uWet[i]; if (wq.w > .002) { float dd = length(p - wq.xy) + (vnoise(p * 1.6 + float(i) * 3.7) - .5) * wq.z * .55; wetK = max(wetK, wq.w * smoothstep(wq.z, wq.z * .45, dd)); } }
+        wetK = max(wetK, smoothstep(uWaterY + .7, uWaterY + .05, vW.y) * .92);
         float n1 = fbm2(p * .045), n2 = fbm2(p * .21 + 5.), n3 = vnoise(p * 1.9), n4 = vnoise(p * 7.3);
         vec3 g = mix(vec3(.105,.25,.055), vec3(.2,.36,.07), smoothstep(.3,.7,n1));
         g = mix(g, vec3(.34,.38,.1), smoothstep(.55,.85,n2) * .5);
@@ -197,10 +207,17 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         g = mix(g, vec3(.07,.15,.045) * (.8 + .4 * n3), vMask2.x * .55);
         vec3 gt = mix(texture2D(uGrass, p * .23).rgb, texture2D(uGrass, p * .037 + 7.3).rgb, smoothstep(.35,.65,n1)) * vec3(.74,1.22,.58) * (.78 + .5 * n2);
         g = mix(g, gt, uPBR * .85);
+        if (uHasPh > .5) {
+          vec2 q1 = p * .2, q2 = mat2(.8,-.6,.6,.8) * p * .047 + 7.3;
+          vec3 pg = mix(texture2D(uPhG, q1).rgb, texture2D(uPhG, q2).rgb, smoothstep(.3,.7,n1));
+          pg *= vec3(.98,1.02,.92) * (.8 + .42 * n2) * (.9 + .2 * n3);
+          g = mix(g, pg, mix(.94, .8, vMask2.x * .5));
+        }
         float slope = 1. - normalize(vNw).y;
         float rk = clamp(max(smoothstep(.2,.4,slope + (n2 - .5) * .15), vMask2.y * smoothstep(.1,.3,slope + .1)), 0., 1.);
         vec3 rock = texture2D(uRock, p * .09).rgb * mix(vec3(1.), vec3(.9,.82,.7), n1);
         vec3 sand = vec3(.47,.39,.24) * (.85 + .3 * n3);
+        if (uHasPh > .5) { vec3 st = mix(texture2D(uPhS, p * .17).rgb, texture2D(uPhS, mat2(.8,-.6,.6,.8) * p * .041 + 3.1).rgb, smoothstep(.3,.7,n1)); sand = st * (.88 + .28 * n3) * vec3(.95,.93,.9); }
         vec3 dirt = vec3(.3,.2,.11) * (.78 + .35 * n2) * (.92 + .12 * step(.82, vnoise(p * 5.)));
         vec3 dtx = texture2D(uDirt, p * .27).rgb * (.8 + .4 * n2) * vec3(1.05,.93,.82); dirt = mix(dirt, dtx, uPBR * .85);
         vec3 cob = texture2D(uTile, p * .36).rgb;
@@ -225,14 +242,15 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
           float ck = pow(1. - abs(vnoise(p * .6) * 2. - 1.), 14.) * smoothstep(.2,.7,vMask.y + vMask.x * .5 + .3) * (1. - under);
           col += vec3(1.,.32,.05) * ck * (.55 + .45 * sin(uTime * 2.3 + p.x * .7 + p.y * .4)); }` : ''}
         ${FOREST ? 'col *= vec3(.78,1.02,.8);' : ''}
+        col = pow(max(col, vec3(.001)), vec3(1. + .62 * wetK)) * (1. - wetK * (.16 + .16 * (wS + wD)));
         diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         float rb = .95; { float ws = wGr + wDi + wRo + wCo; if (uHasRP > .5 && ws > .001) { float rr = wGr * texture2D(uRP, p * .23).r + wDi * texture2D(uRP, p * .27).g + wRo * texture2D(uRP, p * .09).b + wCo * texture2D(uRP, p * .36).a; rb = mix(.95, clamp(rr / ws, .25, 1.), clamp(ws, 0., 1.)); } }
-        roughnessFactor = mix(rb, .35, smoothstep(uWaterY + .5, uWaterY, vW.y));`)
+        roughnessFactor = mix(rb, .35, smoothstep(uWaterY + .5, uWaterY, vW.y)); roughnessFactor = mix(roughnessFactor, .2, wetK * .85);`)
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         { float ws = wGr + wDi + wRo + wCo; if (uHasAP > .5 && ws > .001) { float ao = (wGr * texture2D(uAP, p * .23).r + wDi * texture2D(uAP, p * .27).g + wRo * texture2D(uAP, p * .09).b + wCo * texture2D(uAP, p * .36).a) / ws; reflectedLight.indirectDiffuse *= mix(1., ao, .85 * clamp(ws, 0., 1.)); } }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        { vec2 nn = (nG * wGr + nR * wRo + nD * wDi + nC * wCo) * uNS; normal = normalize(normal + (viewMatrix * vec4(nn.x, 0., -nn.y, 0.)).xyz); }`);
+        { vec2 nn = (nG * wGr + nR * wRo + nD * wDi + nC * wCo) * uNS * (1. - wetK * .6); normal = normalize(normal + (viewMatrix * vec4(nn.x, 0., -nn.y, 0.)).xyz); }`);
     };
     const terrain = new THREE.Mesh(g, mat); terrain.receiveShadow = true; terrain.castShadow = Q >= 1; scene.add(terrain);
   }
@@ -874,6 +892,9 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     resolve: (pos, r, h) => phys.resolve(pos, r, h),
     raycast: (o, d, m) => phys.raycast(o, d, m),
     waterAt(x, z) { const h = heightAt(x, z); if (h >= WATER_Y) return null; const g = phys.groundAt(x, z, WATER_Y + 0.1); if (g >= WATER_Y) return null; return { surfaceY: WATER_Y, depth: WATER_Y - h }; },
+    /* v258: molhado — cada ponto molhado escurece, deixa brilhante e cresce/seca com o tempo */
+    addWet(x, z, r, s = 1, dur = 10) { const N = ultra ? 8 : 24; let k = -1, lo = 1e9; for (let i = 0; i < N; i++) { const w = wetS[i]; if (!w) { k = i; break; } const d = Math.hypot(w.x - x, w.z - z); if (d < w.r * .45 && r <= w.r * 1.2) { w.s = Math.max(w.s, s); w.t = Math.max(w.t, dur); w.dur = Math.max(w.dur, dur); return; } const sc = w.s * w.t; if (sc < lo) { lo = sc; k = i; } } wetS[k] = { x, z, r, s, t: dur, dur }; },
+    wetAt(x, z) { let m = 0; for (const w of wetS) if (w) m = Math.max(m, w.s * Math.max(0, 1 - Math.hypot(w.x - x, w.z - z) / w.r)); return m; },
     setBlasts(list) { const A = U.uBlast.value, D = U.uBlastD.value; for (let i = 0; i < 8; i++) { const b = list[i]; if (b) { A[i].set(b.x, b.y, b.z, b.r); D[i].set(b.dx, b.dz, b.amp, b.burn); } else { A[i].set(0, -999, 0, 0); D[i].set(0, 0, 0, 0); } } },
     setInteractors(list) { const a = U.uInter.value; for (let i = 0; i < 8; i++) { const p = list[i]; if (p) a[i].set(p.x, p.y, p.z, p.r || 1.1); else a[i].set(0, -999, 0, 0); } },
     setFocus(x, z, y) { focus.set(x, z); U.uPlayer.value.set(x, (y ?? heightAt(x, z)) + 1.1, z); },
@@ -888,12 +909,18 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     cullProps(cam) { veg.cullProps && veg.cullProps(cam); },
     destroyAlong(ax, az, bx, bz, R) { return veg.destroyAlong ? veg.destroyAlong(ax, az, bx, bz, R) : []; },
     setGrassWind(on) { veg.setGrassWind && veg.setGrassWind(on); },
+    /* v258: terreno de areia (margens/praias) 0..1 e reforço de vento vindo do calor de combate */
+    sandAt(x, z) { const h = heightAt(x, z), ri = CW.riverInfo(x / S, z / S); return Math.max(ri && ri.t < 2.3 ? 1 - CW.smooth(1, 2.3, ri.t) : 0, 1 - CW.smooth(WATER_Y, WATER_Y + 0.9, h)); },
+    setWindBoost(v) { windBoost = v; },
     setGrassScale(k) { veg.setGrassScale && veg.setGrassScale(k); },
     update(dt, time, camera) {
       U.uTime.value = time; dropUpdate(dt);
+      { /* v257 · o sol percorre o céu devagar (volta completa em ~30 min) e sobe/desce um pouco; luz, sombras, água e grama seguem o mesmo vetor */
+        const az = 2.48 + time * 0.0035, el = 0.9 + 0.2 * Math.sin(time * 0.006 + 1), ce = Math.cos(el); sunDir.set(Math.cos(az) * ce, Math.sin(el), Math.sin(az) * ce); }
       /* vento com rajadas que mudam devagar */
       const ang = 0.6 + Math.sin(time * 0.05) * 0.6, str = 0.45 + 0.35 * Math.sin(time * 0.21) * Math.sin(time * 0.13 + 1) + 0.2 * Math.max(0, Math.sin(time * 0.7));
-      wind.x = Math.cos(ang); wind.z = Math.sin(ang); wind.strength = Math.max(0.15, str); U.uWind.value.set(wind.x, wind.z, wind.strength);
+      { const WA = U.uWet.value; for (let i = 0; i < 24; i++) { const w = wetS[i]; if (!w) { WA[i].w = 0; continue; } w.t -= dt; if (w.t <= 0) { wetS[i] = undefined; WA[i].set(0, -9999, 0, 0); continue; } WA[i].set(w.x, w.z, w.r * (1 + .25 * (1 - w.t / w.dur)), w.s * Math.min(1, w.t / (w.dur * .45))); } }
+      wind.x = Math.cos(ang); wind.z = Math.sin(ang); wind.strength = Math.max(0.15, str); wind.strength += windBoost; U.uWind.value.set(wind.x, wind.z, wind.strength);
       /* sombra acompanha o foco */
       const fx = Math.round(focus.x / 2) * 2, fz = Math.round(focus.y / 2) * 2, fy = heightAt(fx, fz);
       if (!ext.sun) { sun.target.position.set(fx, fy, fz); sun.position.set(fx + sunDir.x * 100, fy + sunDir.y * 100, fz + sunDir.z * 100); }

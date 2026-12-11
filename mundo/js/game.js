@@ -202,7 +202,14 @@ class Actor {
 const actors = new Map(); let me = null;
 const BOTS_ATLAS = false;   // bots voltam a ser aleatórios (Cyber, Nexus e Atlas) — os 3 personagens novos já estão prontos
 const addActor = (id, name, skin, kind, char) => { let a = actors.get(id); if (!a) { a = new Actor(id, name, skin, kind, char); actors.set(id, a); } else if (char && CHARS[char] && a.char !== char && a.kind !== 'me' && !(a.kind === 'bot' && BOTS_ATLAS)) { swapChar(a, char); } return a; };
-function swapChar(a, char) { const vis = a.hero.object.visible; a.hero.dispose(); a.char = char; { const f = a.maxHp ? a.hp / a.maxHp : 1; a.maxHp = CS.hpAt(char, a.lvl || 1); a.hp = Math.round(a.maxHp * f); } a.hero = makeCharacter(char, a.skin); a.hero.attach(scene); optimizeLowEndRoot(a.hero.object); if (blobShadowEnabled) ensureBlobShadow(a); a.hero.setVisible(vis); if (!a.alive) a.hero.play('death'); }
+/* material molhado por personagem: clona os materiais só enquanto molhado (mais liso/brilhante e mais escuro), devolve os originais ao secar */
+function wetApply(a, w) {
+  a._wa = w; const hero = a.hero; if (!hero || !hero.object) return;
+  if (w < .02) { if (a._wm) { for (const e of a._wm) { e.m.material = e.o; e.c.dispose(); } a._wm = null; } return; }
+  if (!a._wm) { a._wm = []; hero.object.traverse(m => { const o = m.material; if (m.isMesh && o && !Array.isArray(o) && o.isMeshStandardMaterial) { const c = o.clone(); c.onBeforeCompile = o.onBeforeCompile; c.customProgramCacheKey = o.customProgramCacheKey; a._wm.push({ m, o, c, r: o.roughness, col: o.color.clone(), env: o.envMapIntensity }); m.material = c; } }); }
+  for (const e of a._wm) { e.c.roughness = e.r + (Math.min(e.r, .2) - e.r) * w * .9; e.c.color.copy(e.col).multiplyScalar(1 - .32 * w); e.c.envMapIntensity = e.env * (1 + .9 * w); }
+}
+function swapChar(a, char) { if (a._wm) { wetApply(a, 0); } const vis = a.hero.object.visible; a.hero.dispose(); a.char = char; { const f = a.maxHp ? a.hp / a.maxHp : 1; a.maxHp = CS.hpAt(char, a.lvl || 1); a.hp = Math.round(a.maxHp * f); } a.hero = makeCharacter(char, a.skin); a.hero.attach(scene); optimizeLowEndRoot(a.hero.object); if (blobShadowEnabled) ensureBlobShadow(a); a.hero.setVisible(vis); if (!a.alive) a.hero.play('death'); }
 const removeActor = id => { const a = actors.get(id); if (a) { a.dispose(); actors.delete(id); } };
 /* grupo do lobby: colegas de grupo são aliados (não causam dano entre si e não entram em "inimigos" / mira) */
 let _team = null, _teamT = -1e9;
@@ -503,11 +510,15 @@ function stepActor(a, dt, mx, mz, mag, wantJump) {
   a.spd = Math.hypot(a.x - ox, a.z - oz) / Math.max(dt, 1e-4);
   if (mag > .1 && a.aimT <= 0) a.yaw += angDiff(Math.atan2(mx, mz), a.yaw) * Math.min(1, 14 * dt);
   // água: respingos, ondulações, sons
-  if (a.inWater > .05) { if (!a.wasInWater) { fx.splash(a.x, WATER_Y, a.z, 1.4); sfx('splash', a); ripple(a.x, a.z, 1.4); } if (a.spd > 1 && Math.random() < dt * 8) { ripple(a.x, a.z, .8); if (Math.random() < .4) fx.splash(a.x, WATER_Y, a.z, .35); } }
+  if (a.inWater > .05) { if (!a.wasInWater) { const sk = clamp(.9 + a.spd / 9 + Math.max(0, -a.vy) / 13, .9, 2.5); fx.splash(a.x, WATER_Y, a.z, sk, { dx: a.vx * .3, dz: a.vz * .3 }); sfx('splash', a); ripple(a.x, a.z, 1.4); } if (a.spd > 1 && Math.random() < dt * 8) { ripple(a.x, a.z, .8); if (Math.random() < .5) fx.nat.spray(a.x, WATER_Y + .05, a.z, 5, { speed: 1.2, up: 2.2, size: .035, vx: a.vx * .35, vz: a.vz * .35 }); } }
   /* v255: água vaza do corpo ao sair (gotas pingando), esteira de respingos ao correr na água */
-  if (a.wasInWater && a.inWater <= .05) a.wetT = 3.4;
-  if (a.wetT > 0 && a.alive) { a.wetT -= dt; if (Math.random() < dt * 14 * Math.min(1, a.wetT)) fx.emit(a.x + (Math.random() - .5) * .7, a.y + .4 + Math.random() * 1.3, a.z + (Math.random() - .5) * .7, 1, { color: [.7, .88, 1], speed: .35, up: -.2, life: .55, size: .07, grav: 13, drag: .3 }); }
-  if (a.inWater > .05 && a.spd > 4 && Math.random() < dt * 10) { const m = Math.hypot(a.vx, a.vz) || 1; fx.emit(a.x - a.vx / m * .5, WATER_Y + .05, a.z - a.vz / m * .5, 4, { color: [.8, .93, 1], speed: 1.6, up: 2.4, life: .55, size: .1, grav: 13, drag: .8 }); ripple(a.x, a.z, .6 + Math.min(1, a.spd / 9) * .7); }
+  if (a.wasInWater && a.inWater <= .05) a.wetT = 7;
+  /* v258 · molhado: o corpo encharca na água e seca devagar; deixa rastro úmido no chão por onde passa */
+  { const w0 = a.wet || 0; a.wet = a.inWater > .05 ? Math.min(1, w0 + dt * 2.5) : Math.max(0, w0 - dt / 18);
+    if (a.wet > .2 && a.inWater <= .05 && a.grounded && Math.hypot(a.x - camS.tx, a.z - camS.tz) < 70 && (!a._wx || Math.hypot(a.x - a._wx, a.z - a._wz) > .75)) { world.w.addWet(a.x, a.z, .8 + .35 * a.wet, Math.min(1, a.wet * 1.2), 7 + 9 * a.wet); a._wx = a.x; a._wz = a.z; }
+    if (!ULTRA && (Math.abs(a.wet - (a._wa || 0)) > .04 || (a.wet === 0 && a._wm))) wetApply(a, a.wet); }
+  if (a.wetT > 0 && a.alive) { a.wetT -= dt; if (Math.random() < dt * 16 * Math.min(1, a.wetT / 2)) fx.nat.drop(a.x + (Math.random() - .5) * .7, a.y + .3 + Math.random() * 1.4, a.z + (Math.random() - .5) * .7, (Math.random() - .5) * .3, -.2, (Math.random() - .5) * .3, .025 + Math.random() * .02, 1.4); }
+  if (a.inWater > .05 && a.spd > 4 && Math.random() < dt * 10) { const m = Math.hypot(a.vx, a.vz) || 1; fx.nat.spray(a.x - a.vx / m * .5, WATER_Y + .05, a.z - a.vz / m * .5, 7, { speed: 1.5, up: 2.6, size: .04, vx: -a.vx * .25, vz: -a.vz * .25 }); ripple(a.x, a.z, .6 + Math.min(1, a.spd / 9) * .7); }
   a.wasInWater = a.inWater > .05;
   if (inRealm(a) && a.y < -45 && a.simulated) { a.x = realm.spawn[0]; a.z = realm.spawn[1]; a.y = realm.groundAt(a.x, a.z) + 6; a.vx = a.vz = a.vy = 0; if (a === me) { banner('Você caiu no vazio… de volta à ilha', 1600); camS.init = false; } }
 }
@@ -520,6 +531,7 @@ function plantBlast(x, y, z, R, dx, dz, amp, burn, ash) {
   const L = PFX.blasts, b = { x, y, z, r: R, dx, dz, a0: amp, amp, burn0: burn, burn, age: 0, ash: ash && burn > .1 };
   if (L.length >= 8) L.shift(); L.push(b);
   if (burn > .25) { fx.emit(x, y, z, 9, { color: [1, .5, .12], speed: 3, up: 2.2, life: .7, size: .1, grav: 6 }); fx.puff(x, y, z, 5, { color: [.1, .1, .1], r: R * .35, speed: .5, up: 1.3, size: .7, life: 1.6 }); }
+  if (burn > .25 && R > 2.2) { try { const hh = world.w.heightAt(x, z); b.flames = []; const nF = burn > .5 ? 2 : 1; for (let q = 0; q < nF; q++) { const f = fx.nat.flame(x + (Math.random() - .5) * R * .35, Math.max(hh, y - R * .55) + q * .7, z + (Math.random() - .5) * R * .35, Math.min(4.8, R * .8), { ttl: 4.5 + 5 * burn }); if (f) b.flames.push(f); } } catch (_) { } }
   try { world.w.leafBurst && world.w.leafBurst(x, y, z, burn > .25 ? 5 : 7); } catch (_) { }
 }
 const _pq = { d: 0, t: 0 };
@@ -561,13 +573,28 @@ function plantFxUpdate(dt) {
     if (b.ash && b.age < 3.2 && b.burn > .12 && Math.random() < dt * 20 * (window.FX_SCALE ?? 1)) { const a = Math.random() * 6.283, d = Math.random() * b.r * .45; fx.puff(b.x + Math.cos(a) * d, b.y + Math.random() * 2.2, b.z + Math.sin(a) * d, 1, { color: Math.random() < .5 ? [.07, .07, .07] : [.26, .25, .24], r: .12, speed: .25, up: 1 + Math.random() * .8, size: .35 + Math.random() * .35, life: 2.1, vx: U.uWind.value.x * .5, vz: U.uWind.value.y * .5 }); }
   }
   try { world.w.setBlasts && world.w.setBlasts(L); } catch (_) { }
-  /* vento levantando poeira ao redor da câmera, empurrando na direção do vento */
-  PFX.dustT -= dt;
-  if (PFX.dustT <= 0 && MODE !== 'tutorial' && !(TENT && TENT.on && !TENT.open)) {
-    const W = U.uWind.value, str = Math.min(1.6, W.z * (.6 + .4 * Math.sin(world.time * .31)));
-    PFX.dustT = .3 / Math.max(.4, str); const a = Math.random() * 6.283, d = 5 + Math.random() * 15, x = camS.tx + Math.cos(a) * d, z = camS.tz + Math.sin(a) * d, h = world.w.heightAt(x, z);
-    if (h > WATER_Y + .3) fx.puff(x, h + .1, z, 1, { color: [.66, .6, .48], r: .5, speed: .25, up: .35, size: 1.2, life: 2.4, vx: W.x * 2.2 * str, vz: W.y * 2.2 * str });
-  }
+  /* v258 · areia/poeira e vento reagem ao "calor" do combate (poderes usados em volta): calmo normalmente, vira tempestade de areia quando a luta esquenta */
+  { const nat = fx.nat; nat.sun = U.uSun.value; nat.waterY = WATER_Y; if (!nat.groundY) { nat.groundY = (x, z) => world.w.heightAt(x, z); nat.onRipple = ripple; nat.onWet = (x, z, r, sv, d) => world.w.addWet(x, z, r, sv, d); nat.wind = U.uWind.value; }
+    const Iraw = nat.heatAt(camS.tx, camS.tz); PFX.I = (PFX.I || 0) + (Iraw - (PFX.I || 0)) * Math.min(1, dt * 2.2); const I = PFX.I; try { world.w.setWindBoost && world.w.setWindBoost(I * .95); } catch (_) { }
+    const W = U.uWind.value, sc = window.FX_SCALE ?? 1, earth = [.5, .43, .32], sandC = [.8, .66, .43], gy = (x, z) => world.w.heightAt(x, z);
+    const dustCol = (x, z) => { const sd = world.w.sandAt ? world.w.sandAt(x, z) : 0; return [earth[0] + (sandC[0] - earth[0]) * sd, earth[1] + (sandC[1] - earth[1]) * sd, earth[2] + (sandC[2] - earth[2]) * sd]; };
+    /* chuta areia/terra no ponto de cada poder usado (uma vez por evento) */
+    if (sc >= .35) for (let k = nat.heat.length - 1; k >= 0 && k > nat.heat.length - 10; k--) { const e = nat.heat[k]; if (e.d || nat.t - e.t > 1.2) continue; e.d = 1; if (e.w < .4 || Math.hypot(e.x - camS.tx, e.z - camS.tz) > 70) continue;
+      const h = gy(e.x, e.z); if (h < WATER_Y + .2) continue; const col = dustCol(e.x, e.z), n = Math.round((5 + 9 * Math.min(1.5, e.w)) * sc);
+      fx.puff(e.x, h + .1, e.z, n, { color: col, r: .6, speed: 2.2 + 3 * e.w, up: .9 + e.w, size: .9 + .8 * e.w, life: 1.6 });
+      fx.puff(e.x, h + .2, e.z, Math.round(n * 1.3), { color: [col[0] * 1.1, col[1] * 1.1, col[2] * 1.1], r: .3, speed: 5 + 4 * e.w, up: 1.2 + 2 * e.w, size: .13, life: .8, vx: W.x * 4, vz: W.y * 4 }); }
+    /* redemoinhos de areia ao redor dos pontos quentes */
+    if (I > .22 && sc >= .35 && Math.random() < dt * (8 + 26 * I) * sc) { const H = nat.heat; for (let k = H.length - 1, c = 0; k >= 0 && c < 8; k--, c++) { const e = H[k]; if (nat.t - e.t > 6 || e.w < .4) continue; const h = gy(e.x, e.z); if (h < WATER_Y + .2) break;
+        const th = Math.random() * 6.283, d = 1 + Math.random() * (3 + 5 * I), tx = -Math.sin(th), tz = Math.cos(th), sp = 2.2 + 4 * I; fx.puff(e.x + Math.cos(th) * d, h + .15, e.z + Math.sin(th) * d, 1, { color: dustCol(e.x, e.z), r: .2, speed: 0, up: 1 + 2.4 * I, size: 1 + 1.4 * I, life: 2.2, vx: tx * sp + W.x * 3, vz: tz * sp + W.y * 3 }); break; } }
+    /* poeira ambiente: leve e esparsa no calmo; densa, rápida e grande quando a intensidade sobe */
+    PFX.dustT -= dt;
+    if (PFX.dustT <= 0 && MODE !== 'tutorial' && !(TENT && TENT.on && !TENT.open)) {
+      const str = Math.min(2.4, (W.z) * (.6 + .4 * Math.sin(world.time * .31)) * (1 + I * 1.2)); PFX.dustT = .3 / Math.max(.4, str) / (1 + I * 5);
+      for (let q = 0, nq = 1 + ((I * 3 * Math.max(.4, sc)) | 0); q < nq; q++) { const a = Math.random() * 6.283, d = 5 + Math.random() * (15 + I * 14), x = camS.tx + Math.cos(a) * d, z = camS.tz + Math.sin(a) * d, h = gy(x, z);
+        if (h <= WATER_Y + .3) continue; const sd = world.w.sandAt ? world.w.sandAt(x, z) : 0; if (I < .25 && sd < .3 && Math.random() < .55) continue;
+        fx.puff(x, h + .1, z, 1, { color: dustCol(x, z), r: .5, speed: .25 + I * 1.2, up: .35 + I * 1.1, size: 1.2 + I * 1.7, life: 2.4, vx: W.x * (2.2 + I * 5) * str, vz: W.y * (2.2 + I * 5) * str }); } }
+    /* chamas de árvores/arbustos queimando se espalham quando o calor está alto */
+    if (I > .4) for (const b of L) if (b.flames && b.age < 4 && b.flames.length < 4 && Math.random() < dt * 1.5) { const f = fx.nat.flame(b.x + (Math.random() - .5) * b.r * .4, gy(b.x, b.z) + 1 + Math.random() * 1.2, b.z + (Math.random() - .5) * b.r * .4, Math.min(4.8, b.r * .7), { ttl: 4 }); if (f) b.flames.push(f); } }
 }
 
 /* ===================================================== combate ===================================================== */
@@ -2946,8 +2973,8 @@ function tick(dt) {
     // fora do campo de visão (com folga para a sombra, que cai até ~6 m) não desenha, não faz skinning nem entra no passe de sombra
     _cSph.center.set(a.x, a.y + 1, a.z); _cSph.radius = 6 + d * .04;
     const solarPair = !!solarFocus && ((!!solarFocus.novaSequence && a === solarFocus) || (!!solarFocus.solarSequence && (a === solarFocus || (a === solarFocus.solarSequence.victim && !a.solarHidden))) || (!!solarFocus.atlasSequence && (a === solarFocus || a === solarFocus.atlasSequence.victim)) || (!!solarFocus.velocityDuel && (a === solarFocus || a === solarFocus.velocityDuel.opponent)));
-    const vis = !(a.novaSequence && a.novaSequence.tour && a.novaSequence.tour.active) && (solarPair || (d < (TUT ? 62 : 170) && (!spaceSt || spaceSt.ids.has(a.id)) && !a.apart && (a === focus || _frus.intersectsSphere(_cSph))) );   // tutorial: só desenha quem está perto (partida mais leve)
-    a.hero.setVisible(vis); a.hero.cloth = d < 30;
+    const vis = !(a.novaSequence && a.novaSequence.tour && a.novaSequence.tour.active) && (solarPair || (d < (TUT ? 62 : ULTRA ? 95 : 170) && (!spaceSt || spaceSt.ids.has(a.id)) && !a.apart && (a === focus || _frus.intersectsSphere(_cSph))) );   // tutorial: só desenha quem está perto (partida mais leve)
+    a.hero.setVisible(vis); a.hero.cloth = d < (ULTRA ? 10 : 30);
     if (blobShadowEnabled) {
       const bs = ensureBlobShadow(a); bs.visible = vis && a.alive && !a.apart;
       if (bs.visible) {
@@ -2959,8 +2986,8 @@ function tick(dt) {
       }
     } else if (a._blobShadow) a._blobShadow.visible = false;
     // LOD do personagem: malha completa só em ultra e a <12 m · padrão: malha média (≈1/3 dos triângulos) · 28–55 m malha leve · >55 m leve, sem sombra e animação a 1/3 da taxa
-    const full = qName === 'ultra4k' || qName === 'max', lod = d < 12 && full ? 0 : d < (a.hero.lod >= 2 ? 25 : 28) ? 1 : d < 55 ? 2 : 3; a.hero.setLOD(lod);   // histerese de 3 m: sem troca de malha/material quando alguém está na fronteira
-    a._hdt = (a._hdt || 0) + dt; const every = lod === 3 ? 3 : lod === 2 ? 2 : 1; a._hk = ((a._hk || 0) + 1) % every; const upd = vis && a._hk === 0; const hdt = Math.min(a._hdt, .12); if (upd) a._hdt = 0;
+    const full = qName === 'ultra4k' || qName === 'max', lod = d < 12 && full ? 0 : ULTRA ? (d < (a.hero.lod >= 2 ? 11 : 13) ? 1 : d < 28 ? 2 : 3) : d < (a.hero.lod >= 2 ? 25 : 28) ? 1 : d < 55 ? 2 : 3; a.hero.setLOD(lod);   // histerese de 3 m: sem troca de malha/material quando alguém está na fronteira
+    a._hdt = (a._hdt || 0) + dt; const every = ULTRA ? (lod === 3 ? 4 : lod === 2 ? 3 : (a === focus ? 1 : 2)) : lod === 3 ? 3 : lod === 2 ? 2 : 1; a._hk = ((a._hk || 0) + 1) % every; const upd = vis && a._hk === 0; const hdt = Math.min(a._hdt, .12); if (upd) a._hdt = 0;
     const still = !!(a.atlasSequence || a.solarSequence || a.novaSequence || (CIN.s && CIN.s.a === a && CIN.s.t > 0));   // v217: personagem em cena de ataque = pose normal (sem pose de pulo duplo/torta)
     if (vis) { a.hero.object.position.set(a.x, a.y, a.z); a.hero.object.rotation.y = a.yaw;
       const c = Math.cos(a.yaw), s = Math.sin(a.yaw); if (!a.gfn) a.gfn = (x, z) => envOf(a).groundAt(x, z, a.y + .9, .9);

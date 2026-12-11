@@ -262,7 +262,7 @@ export async function buildVegetation(ctx) {
     /* v252: Alto/Supremo/Máx — árvores completas bem mais longe (sem aparecer aos poucos); Leve/Ultra mantêm as faixas curtas */
     const BANDS = (!ULTRA && Q >= 2) ? { near: [0, 110], mid: [110, 170], far2: [170, 270], old: [270, 1e9] }
       : (!ULTRA && Q >= 1) ? { near: [0, 80], mid: [80, 140], far2: [140, 240], old: [240, 1e9] }
-      : { near: [0, 26 * sc], mid: [26 * sc, 68 * sc], far2: [68 * sc, 170 * sc], old: [170 * sc, 1e9] };
+      : { near: [0, (ULTRA ? 24 : 26)], mid: [(ULTRA ? 24 : 26), 68 * sc], far2: [68 * sc, 170 * sc], old: [170 * sc, 1e9] };
     /* cada faixa de distância tem seu próprio material que recorta por ÁRVORE (não por bloco): nunca aparece a árvore nova e a antiga juntas */
     const barkB = {}, pineCardB = {}, oakCardB = {};
     for (const nm of ['near', 'mid', 'far2']) {
@@ -270,17 +270,33 @@ export async function buildVegetation(ctx) {
       pineCardB[nm] = foliage(0.0042, 0.035, 0.3, 'treeCard', { map: tex.conifer.map, alphaTest: 0.4, roughness: 0.85 }, BANDS[nm]);
       oakCardB[nm] = foliage(0.0065, 0.06, 0.3, 'treeCard', { map: (tex.foliage && tex.foliage.map) || tex.bushes.map, alphaTest: tex.foliage ? 0.5 : 0.42, roughness: 0.85 }, BANDS[nm]);
     }
-    const pineMatOld = foliage(0.0042, 0.025, 0, 'pine', {}, BANDS.old), oakMatOld = foliage(0.0065, 0.05, 0, 'oak', {}, BANDS.old);
+    /* v257 · árvores distantes = FOTOS reais (carvalho e pinheiro das referências) em planos cruzados, com vento; troca por distância sem aparecer de repente.
+       Ultra leve: árvore 3D só bem perto, o resto vira foto (bem mais leve). Alto/Supremo/Máx: árvore 3D até 270 m, foto depois. */
+    const phTex = (n) => { const t = new THREE.TextureLoader().load(new URL('../../assets/photo/' + n, import.meta.url).href); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = ULTRA ? 2 : 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; };
+    const boardGeo = (w, h, planes, bias) => {
+      const parts = [];
+      for (let k = 0; k < planes; k++) for (let side = 0; side < 2; side++) {
+        const g = new THREE.PlaneGeometry(w, h, 1, 4); g.translate(0, h / 2, 0); if (side) g.rotateY(Math.PI); g.rotateY(k * Math.PI / planes + bias);
+        const n = g.attributes.normal, ps = g.attributes.position, cnt = ps.count, col = new Float32Array(cnt * 3), lf = new Float32Array(cnt);
+        for (let v = 0; v < cnt; v++) { const x = ps.getX(v) * 0.22, z = ps.getZ(v) * 0.22, y = 1.0, l = Math.hypot(x, y, z); n.setXYZ(v, x / l, y / l, z / l); const t = ps.getY(v) / h, sh = 0.78 + 0.26 * t; col[v * 3] = sh; col[v * 3 + 1] = sh; col[v * 3 + 2] = sh * 0.96; lf[v] = Math.pow(t, 1.6) * 0.8; }
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('aLeaf', new THREE.BufferAttribute(lf, 1)); parts.push(g);
+      }
+      return mergeGeometries(parts);
+    };
+    const BP = ULTRA ? 2 : 3, bFrom = ULTRA ? BANDS.near[1] : Q >= 2 ? BANDS.far2[1] : Q >= 1 ? BANDS.far2[0] : BANDS.far2[0], bBand = [bFrom, 1e9];
+    const pineBoardMat = foliage(0.0042, 0.03, 0, 'treeBoard', { map: phTex('pine_card.webp'), alphaTest: 0.45, roughness: 0.88 }, bBand);
+    const oakBoardMat = foliage(0.0065, 0.05, 0, 'treeBoard', { map: phTex('oak_card.webp'), alphaTest: 0.45, roughness: 0.88 }, bBand);
+    const pineBoard = boardGeo(8.4, 11.4, BP, 0.3), oakBoard = boardGeo(9.2, 8.8, BP, 0.7);
     const NV = 2;
     for (let v = 0; v < NV; v++) {
       const pl = pines.filter((_, i) => i % NV === v), ol = oaks.filter((_, i) => i % NV === v), P = [realPine(v + 1), realPine(v + 1, 1), realPine(v + 1, 2)], O = [realOak(v + 1), realOak(v + 1, 1), realOak(v + 1, 2)];
-      const sets = [['near', 36, true], ['mid', 36, false], ['far2', 90, false]];
+      const sets = [['near', 36, true], ['mid', 36, false], ['far2', 90, false]].slice(0, ULTRA ? 1 : Q >= 2 ? 3 : 2);
       sets.forEach(([name, ch, sh], k) => {
         const o = { ch, band: BANDS[name], shadow: sh };
         instanced(pl, P[k].trunk, null, barkB[name], o); instanced(pl, P[k].cards, null, pineCardB[name], { ...o, shadow: name === 'near' && Q >= 2 });
         instanced(ol, O[k].trunk, null, barkB[name], o); instanced(ol, O[k].cards, null, oakCardB[name], { ...o, shadow: name === 'near' && Q >= 2 });
       });
-      instanced(pl, pineGeo(false), null, pineMatOld, { ch: 140, band: BANDS.old, shadow: false }); instanced(ol, oakGeo(false), null, oakMatOld, { ch: 140, band: BANDS.old, shadow: false });
+      instanced(pl, pineBoard, null, pineBoardMat, { ch: 140, band: bBand, shadow: false }); instanced(ol, oakBoard, null, oakBoardMat, { ch: 140, band: bBand, shadow: false });
     }
   } else {
     instanced(pines, pineGeo(true), pineGeo(false), pineMat, { lodDist: ULTRA ? 35 : 60 });
@@ -300,7 +316,22 @@ export async function buildVegetation(ctx) {
       }
       return mergeGeometries(parts);
     })();
-    const spriteMat = patchWorldVertex(new THREE.MeshStandardMaterial({ map: tex.bushes.map, alphaTest: 0.42, side: THREE.FrontSide, roughness: 0.9, metalness: 0, color: 0xffffff }), U,
+    /* v257 · atlas de arbustos refeito com a FOTO do arbusto de referência (9 variações: espelho, escala e posição) */
+    const bushAtlas = (() => {
+      try {
+        const CS = ULTRA ? 256 : 512, cv = document.createElement('canvas'); cv.width = cv.height = CS * 3; const cx = cv.getContext('2d');
+        const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = ULTRA ? 2 : 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
+        const im = new Image(); im.onload = () => {
+          for (let c = 0; c < 9; c++) {
+            const gx = (c % 3) * CS, gy = Math.floor(c / 3) * CS, k = 0.82 + ((c * 37) % 17) / 17 * 0.18, w = CS * k, h = w * im.height / im.width;
+            cx.save(); cx.beginPath(); cx.rect(gx, gy, CS, CS); cx.clip(); cx.translate(gx + CS / 2, gy + CS); if (c % 2) cx.scale(-1, 1); cx.drawImage(im, -w / 2, -h - CS * 0.01, w, h); cx.restore();
+          }
+          t.needsUpdate = true;
+        };
+        im.src = new URL('../../assets/photo/bush_card.webp', import.meta.url).href; return t;
+      } catch (e) { return tex.bushes.map; }
+    })();
+    const spriteMat = patchWorldVertex(new THREE.MeshStandardMaterial({ map: bushAtlas, alphaTest: 0.42, side: THREE.FrontSide, roughness: 0.9, metalness: 0, color: 0xffffff }), U,
       'wpos.xyz += windDisp(base, hgt, 0.03, 0.); wpos.xyz += vec3(sin(uTime*4.1 + wpos.x*1.3 + wpos.z), 0., cos(uTime*3.7 + wpos.z*1.1)) * .045 * (.35 + uWind.z) * hgt; wpos.xyz += interDisp(wpos.xyz, hgt * .9, .8);', { key: 'bushSprite', mapBias: 1.3 });
     const prevOBC = spriteMat.onBeforeCompile;
     spriteMat.onBeforeCompile = (sh, r) => { prevOBC(sh, r); sh.vertexShader = 'attribute float aCell;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = (vMapUv + vec2(mod(aCell, 3.), 2. - floor(aCell / 3.))) / 3.;\n#endif'); };
@@ -349,8 +380,8 @@ export async function buildVegetation(ctx) {
       side: THREE.DoubleSide, fog: true,
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
       vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
-        attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun;
-        varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr;
+        attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun; uniform vec4 uWet[24];
+        varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
           vec2 uv = (wp - uDom.xy) / uDom.zw; float gh = texture2D(uH, uv).r; vec4 mk = texture2D(uM, uv);
@@ -369,19 +400,19 @@ export async function buildVegetation(ctx) {
           ${FIRE ? 'vec3 c0 = mix(vec3(.07,.045,.02), vec3(.1,.06,.03), n), c1 = mix(vec3(.28,.17,.06), vec3(.36,.24,.09), n);' : FOREST ? 'vec3 c0 = mix(vec3(.025,.09,.02), vec3(.05,.13,.03), n), c1 = mix(vec3(.09,.24,.05), vec3(.16,.3,.07), n);' : 'vec3 c0 = mix(vec3(.05,.12,.025), vec3(.09,.18,.035), n), c1 = mix(vec3(.16,.3,.06), vec3(.27,.34,.08), n);'}
           vC = mix(c0, c1, t) * mix(1., .7, mk.g);
           vTr = pow(max(dot(-normalize(cameraPosition - w), uSun), 0.), 4.);   /* luz que atravessa a lâmina (contra-luz) */
-          vB = blastBurn(base); vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
+          vB = blastBurn(base); vWt = 0.; ${Q >= 1 ? 'for (int i = 0; i < 24; i++) { vec4 wq = uWet[i]; if (wq.w > .002) vWt = max(vWt, wq.w * smoothstep(wq.z, wq.z * .5, length(base.xz - wq.xy))); }' : ''} vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
           vec4 mvPosition = viewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }`,
-      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr;
+      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt;
         void main(){ float bv = fract(vR * 13.7), dry = smoothstep(.72, 1., fract(vR * 5.3));   /* v253: variação por folha, base sombreada e pontas secas = grama menos "de desenho" */
-          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); c += vec3(.32, .46, .06) * vTr * vT * .75; c *= 1. - .85 * vB; c = mix(c, vec3(dot(c, vec3(.3,.5,.2))) * .15, smoothstep(.25, .7, vB)); c += vec3(.5,.12,.01) * max(0., vB - .6) * vT; gl_FragColor = vec4(c, 1.);
+          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); c += vec3(.32, .46, .06) * vTr * vT * .75; c *= 1. - .85 * vB; c *= 1. - .3 * vWt; c += vec3(.05,.07,.08) * vWt * vT * vL; c = mix(c, vec3(dot(c, vec3(.3,.5,.2))) * .15, smoothstep(.25, .7, vB)); c += vec3(.5,.12,.01) * max(0., vB - .6) * vT; gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`
     });
-    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
+    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uWet: U.uWet, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
     const grass = new THREE.Mesh(g, mat); grass.frustumCulled = false; scene.add(grass);
     ctx.grass = { mat, geo: g, base: GN };
   }

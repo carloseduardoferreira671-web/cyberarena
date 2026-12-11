@@ -1,5 +1,6 @@
 /* CyberArena · efeitos visuais: laser animado, faíscas, poeira, respingos, ondas de choque, números de dano. */
 import * as THREE from '../lib/three.module.min.js';
+import { Nature } from './fx_nature.js';
 const TAU = Math.PI * 2;
 
 export class FX {
@@ -13,7 +14,8 @@ export class FX {
       fragmentShader: 'varying vec3 vC;varying float vL;void main(){if(vL<=0.)discard;vec2 d=gl_PointCoord-.5;float a=exp(-dot(d,d)*12.)*vL;gl_FragColor=vec4(vC*a*1.6,a);}' });
     this.points = new THREE.Points(g, this.pm); this.points.frustumCulled = false; this.points.renderOrder = 5; scene.add(this.points);
     // poeira (normal, não aditiva)
-    this.dm = this.pm.clone(); this.dm.blending = THREE.NormalBlending; this.dm.fragmentShader = 'varying vec3 vC;varying float vL;void main(){if(vL<=0.)discard;vec2 d=gl_PointCoord-.5;float a=smoothstep(.5,.1,length(d))*vL*.55;gl_FragColor=vec4(vC,a);}';
+    this.dm = this.pm.clone(); this.dm.blending = THREE.NormalBlending; this.dm.vertexShader = this.dm.vertexShader.replace('varying float vL;', 'varying float vL;varying float vS;').replace('vL=aLife;', 'vL=aLife;vS=aSize*91.7;');
+    this.dm.fragmentShader = 'varying vec3 vC;varying float vL;varying float vS;float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}void main(){if(vL<=0.)discard;vec2 d=gl_PointCoord-.5;float c=cos(vS),s=sin(vS);vec2 q=mat2(c,-s,s,c)*d;float n=vn(q*5.+vS)*.6+vn(q*11.-vS)*.4;float r=length(d)*2.;float a=smoothstep(1.,.15,r+(n-.5)*.7)*min(1.,(1.-vL)*7.+.1)*vL*.42;gl_FragColor=vec4(vC*(.78+.4*n),a);}';
     this.D = 600; this.dp = new Float32Array(this.D * 3); this.dv = new Float32Array(this.D * 3); this.dc = new Float32Array(this.D * 3); this.dl = new Float32Array(this.D); this.dmx = new Float32Array(this.D); this.ds = new Float32Array(this.D); this.dk = 0; this.dal = new Float32Array(this.D); this.das = new Float32Array(this.D);
     const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(this.dp, 3)); dg.setAttribute('aCol', new THREE.BufferAttribute(this.dc, 3)); dg.setAttribute('aLife', new THREE.BufferAttribute(this.dal, 1)); dg.setAttribute('aSize', new THREE.BufferAttribute(this.das, 1));
     this.dust = new THREE.Points(dg, this.dm); this.dust.frustumCulled = false; this.dust.renderOrder = 4; scene.add(this.dust);
@@ -22,6 +24,7 @@ export class FX {
     this.ringGeo = new THREE.RingGeometry(.85, 1, 64); this.ringGeo.rotateX(-Math.PI / 2);
     this.sphGeo = new THREE.SphereGeometry(1, 20, 14);
     this.dmgLayer = document.getElementById('dmg');
+    this.nat = new Nature(this);   // v258: água, fogo e calor de combate simulados
   }
   emit(x, y, z, n, o = {}) {
     n = Math.max(1, Math.floor(n * (window.FX_SCALE ?? 1)));
@@ -43,6 +46,7 @@ export class FX {
   }
   /* laser: projétil com núcleo branco, brilho colorido e rastro */
   laser(from, dir, color, speed = 70, range = 28) {
+    this.nat.pulse(from.x, from.z, .45);
     const c = new THREE.Color(color), core = new THREE.Mesh(this.beamGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false }));
     const glow = new THREE.Mesh(this.beamGeo, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false }));
     const head = new THREE.Mesh(this.sphGeo, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -59,10 +63,12 @@ export class FX {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return (this._star = t);
   }
   flash(p, color, size = 1, life = .15) {
+    this.nat.pulse(p.x, p.z, .08 + Math.min(.5, size * .03));
     if (size >= 3 && (this.nStar || 0) < 6) { this.nStar = (this.nStar || 0) + 1;   // brilho em estrela (lens flare de anime)
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.starTex(), color, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false })); sp.position.copy(p); const cap = Math.min(size * 2.2, Math.max(1.2, this.camera.position.distanceTo(p) * .55)); sp.scale.setScalar(cap); sp.renderOrder = 9; sp.material.rotation = Math.random() * 3; this.scene.add(sp); this.flashes.push({ m: sp, t: 0, life: Math.max(life, .18), size: cap / 2.2, star: true }); } const m = new THREE.Mesh(this.sphGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })); m.position.copy(p); m.scale.setScalar(size * .3); m.renderOrder = 7; this.scene.add(m); this.flashes.push({ m, t: 0, life, size }); }
-  ring(x, y, z, color, r1 = 6, life = .5, w = .2) { const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); m.position.set(x, y + .08, z); m.renderOrder = 6; this.scene.add(m); this.rings.push({ m, t: 0, life, r1 }); }
+  ring(x, y, z, color, r1 = 6, life = .5, w = .2) { this.nat.pulse(x, z, .12 + Math.min(.6, r1 * .02)); const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); m.position.set(x, y + .08, z); m.renderOrder = 6; this.scene.add(m); this.rings.push({ m, t: 0, life, r1 }); }
   impact(p, color, big) {
+    this.nat.pulse(p.x, p.z, big ? 1 : .55);
     if (this.hook && this.hook.impact) this.hook.impact(p, big);
     if (this.waterY != null && p.y < this.waterY + .5) { this.splash(p.x, this.waterY, p.z, big ? 1.8 : 1.2); this.puff(p.x, this.waterY + .1, p.z, 5, { color: [.9, .95, 1], r: .4, speed: 1.1, up: 1.4, size: 1.1, life: 1.2 }); if (this.hook && this.hook.water) this.hook.water(p.x, p.z, big ? 2.2 : 1.5); }
     const c = new THREE.Color(color); this.flash(p, color, big ? 2.2 : 1.2, .16);
@@ -73,12 +79,13 @@ export class FX {
     this.ring(p.x, p.y, p.z, color, big ? 4.2 : 2.6, .32, .1); this.puff(p.x, p.y, p.z, big ? 7 : 3, { r: .25, speed: 1.4, up: .7, size: 1, life: 1.1, color: [.3, .3, .34] });
   }
   hitSpark(p) { this.emit(p.x, p.y, p.z, 14, { color: [1, .85, .5], speed: 6, up: 1, life: .3, size: .12 }); this.flash(p, 0xffe0a0, .9, .1); }
-  shock(x, y, z, color) { if (this.hook && this.hook.shock) this.hook.shock(x, y, z); this.ring(x, y, z, color, 7, .6); this.ring(x, y, z, 0xffffff, 4.5, .35); this.puff(x, y, z, 40, { r: 1.2, speed: 6, up: .6, size: 1.3, life: 1.1 }); this.emit(x, y + .3, z, 60, { color: [.7, .5, 1], speed: 12, up: 4, life: .7, size: .18 });
+  shock(x, y, z, color) { this.nat.pulse(x, z, 1.4); if (this.hook && this.hook.shock) this.hook.shock(x, y, z); this.ring(x, y, z, color, 7, .6); this.ring(x, y, z, 0xffffff, 4.5, .35); this.puff(x, y, z, 40, { r: 1.2, speed: 6, up: .6, size: 1.3, life: 1.1 }); this.emit(x, y + .3, z, 60, { color: [.7, .5, 1], speed: 12, up: 4, life: .7, size: .18 });
     const hc = new THREE.Color(color), hh = {}; hc.getHSL(hh); hc.setHSL((hh.h + .17) % 1, 1, .6); this.emit(x, y + .5, z, 30, { color: [hc.r, hc.g, hc.b], speed: 9, up: 5, life: .8, size: .2, grav: 5 });
     setTimeout(() => this.ring(x, y, z, hc, 12, .8, .12), 110); setTimeout(() => this.ring(x, y, z, 0xffffff, 16, .95, .06), 240);   // ondas em cascata
     this.flash(new THREE.Vector3(x, y + 1, z), color, 5.5, .24); this.emit(x, y + .25, z, 44, { color: [1, 1, 1], speed: 20, up: .6, life: .22, size: .07, grav: 0 });
     this.emit(x, y + .4, z, 26, { color: [1, .55, .2], speed: 5, up: 8, life: 1.4, size: .12, grav: 12 }); }
-  splash(x, y, z, k = 1) { this.emit(x, y + .05, z, (14 * k) | 0, { color: [.75, .9, 1], speed: 2.5 * k, up: 3.5 * k, life: .6, size: .13, grav: 14, drag: .6 }); this.puff(x, y, z, (5 * k) | 0, { color: [.85, .95, 1], r: .3, speed: 1.2, up: .4, size: .6, life: .5 }); }
+  fire(x, y, z, w = 1.6, life = 2.2) { return this.nat.flame(x, y, z, w, { ttl: life }); }
+  splash(x, y, z, k = 1, o) { this.nat.splash(x, y, z, k, o); this.puff(x, y + .1, z, Math.max(1, (3 * k) | 0), { color: [.88, .95, 1], r: .3 * k, speed: 1.1, up: .5, size: .5 * Math.min(1.6, k), life: .6 }); }
   dustStep(x, y, z, k = 1) { if (this.hook && this.hook.dust) this.hook.dust(x, y, z, k); this.puff(x, y + .05, z, (3 * k) | 0, { r: .15, speed: .9 * k, up: .35, size: .45 * k, life: .7 }); }
   number(worldPos, text, color, big) {
     if (!this.dmgLayer) return; const v = worldPos.clone().project(this.camera); if (v.z > 1) return;
@@ -116,6 +123,7 @@ export class FX {
     this.flashes = this.flashes.filter(f => { if (f.t > f.life) { if (f.star) this.nStar--; f.m.removeFromParent(); f.m.material.dispose(); return false; } return true; });
     for (const r of this.rings) { r.t += dt; const k = r.t / r.life, e = 1 - (1 - k) ** 3; r.m.scale.setScalar(.3 + e * r.r1); r.m.material.opacity = Math.max(0, 1 - k) * .9; }
     this.rings = this.rings.filter(r => { if (r.t > r.life) { r.m.removeFromParent(); r.m.material.dispose(); return false; } return true; });
+    this.nat.update(dt);
     // partículas
     const P = this.p, V = this.v;
     for (let i = 0; i < this.N; i++) { if (this.life[i] <= 0) { this.aLife[i] = 0; continue; } this.life[i] -= dt; const dr = Math.exp(-this.drag[i] * dt); V[i * 3] *= dr; V[i * 3 + 1] = V[i * 3 + 1] * dr - this.grav[i] * dt; V[i * 3 + 2] *= dr; P[i * 3] += V[i * 3] * dt; P[i * 3 + 1] += V[i * 3 + 1] * dt; P[i * 3 + 2] += V[i * 3 + 2] * dt; this.aLife[i] = Math.max(0, this.life[i] / this.max[i]); this.aSize[i] = this.size[i]; }

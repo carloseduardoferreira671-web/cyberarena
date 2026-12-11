@@ -73,12 +73,15 @@ export async function buildVegetation(ctx) {
   }
 
   /* ---------- materiais com vento ---------- */
+  const BEND_KEYS = new Set(['pine', 'oak', 'treeBark', 'treeCard']), BENDON = Q >= 1;   // v257: dobra da árvore ao ser empurrada (só níveis Médio+)
+  const SSS = !ULTRA && Q >= 2;                                                            // v257: translucidez falsa da folha (contra a luz), só Alto+
   const foliage = (stiff, flutter, inter, key, base = {}, band = null) => patchWorldVertex(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, ...base }), U, `
       vWp = wpos.xyz; vLeaf = aLeaf;
       wpos.xyz += windDisp(base, hgt, ${stiff.toFixed(5)}, 0.) ;
       wpos.xyz += vec3(sin(uTime*5.7 + wpos.x*1.7 + wpos.y), cos(uTime*4.9 + wpos.z*1.9) * .5, sin(uTime*6.6 + wpos.y*2.1)) * ${flutter.toFixed(3)} * aLeaf * (.35 + uWind.z);
-      ${inter ? 'wpos.xyz += interDisp(wpos.xyz, min(hgt, 1.6), ' + inter.toFixed(2) + ');' : ''}`,
-    { band, mapBias: key === 'treeCard' ? 0.8 : 0, key: key + ((key === 'pine' || key === 'oak') && tex.bark && tex.leaf ? '-tri' : ''), vertexHead: 'attribute float aLeaf; varying vec3 vWp; varying float vLeaf;',
+      ${inter ? 'wpos.xyz += interDisp(wpos.xyz, min(hgt, 1.6), ' + inter.toFixed(2) + ');' : ''}
+      ${BENDON && BEND_KEYS.has(key) ? 'wpos.xyz += treeBend(base, hgt);' : ''}`,
+    { band, mapBias: key === 'treeCard' ? 0.8 : 0, key: key + ((key === 'pine' || key === 'oak') && tex.bark && tex.leaf ? '-tri' : '') + (SSS && key === 'treeCard' ? '-sss' : ''), vertexHead: 'attribute float aLeaf; varying vec3 vWp; varying float vLeaf;',
       fragment: (sh) => { const TRI = (key === 'pine' || key === 'oak') && tex.bark && tex.leaf; if (TRI) { sh.uniforms.uBarkT = { value: tex.bark.map }; sh.uniforms.uLeafT = { value: tex.leaf.map }; }
         sh.uniforms.uPlayer = U.uPlayer; sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uPlayer; varying vec3 vWp; varying float vLeaf;' + (TRI ? 'uniform sampler2D uBarkT, uLeafT;' : '') + NOISE_GLSL)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
@@ -100,7 +103,13 @@ export async function buildVegetation(ctx) {
           vec3 lfT = texture2D(uLeafT, vWp.zy * .8).rgb * wnT.x + texture2D(uLeafT, vWp.xz * .8).rgb * wnT.y + texture2D(uLeafT, vWp.xy * .8).rgb * wnT.z;
           diffuseColor.rgb *= mix(bkT * 3.4, lfT * 3.0, vLeaf);` : ''}`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-          reflectedLight.indirectDiffuse += diffuseColor.rgb * vLeaf * .18;`); } });
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vLeaf * .18;
+          ${SSS && key === 'treeCard' ? `#if NUM_DIR_LIGHTS > 0
+          { /* v257 · luz atravessando a folha: com o sol atrás da copa, as bordas ganham brilho verde-amarelado */
+            vec3 Lv = normalize(directionalLights[0].direction), Vv = normalize(vViewPosition);
+            float bl = pow(clamp(-dot(Vv, Lv), 0., 1.), 3.);
+            reflectedLight.directDiffuse += vec3(.62, .84, .2) * diffuseColor.rgb * directionalLights[0].color * bl * (.3 + .7 * vLeaf) * .85; }
+          #endif` : ''}`); } });
   const pineMat = foliage(0.0042, 0.025, 0, 'pine'), oakMat = foliage(0.0065, 0.05, 0, 'oak'), bushMat = foliage(0.03, 0.03, 0.55, 'bush'), flowerMat = foliage(0.35, 0.02, 0.4, 'flower'), wheatMat = foliage(0.22, 0.03, 0.5, 'wheat');
   const rockMat = new THREE.MeshStandardMaterial({ ...tex.rock, color: 0xc8c0b4, roughness: 1 });
 
@@ -165,13 +174,13 @@ export async function buildVegetation(ctx) {
   const CH = 72, lodGroups = [];
   if (globalThis.__DBGLOD !== undefined) globalThis.__lod = lodGroups;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
-  function instanced(items, geoHi, geoLo, mat, { shadow = true, color = false, lodDist = 70, ch = CH, band = null, prop = false } = {}) {
+  function instanced(items, geoHi, geoLo, mat, { shadow = true, color = false, lodDist = 70, ch = CH, band = null, prop = false, recv = true } = {}) {
     { const gc = globalThis.__GPUCLASS; if (gc === 'low') { shadow = false; lodDist *= .55; } else if (gc === 'mid') { lodDist *= .75; if (items.length > 40) shadow = false; } }   // v204: sombra das árvores é o que mais pesa no celular fraco
     const callNo = globalThis.__DBGLOD !== undefined ? (globalThis.__icall = (globalThis.__icall || 0) + 1) : 0;
     const buckets = new Map();
     for (const it of items) { const k = Math.floor(it.x / ch) + ',' + Math.floor(it.z / ch); let b = buckets.get(k); if (!b) buckets.set(k, b = []); b.push(it); }
     for (const list of buckets.values()) {
-      const m = new THREE.InstancedMesh(geoHi, mat, list.length); m.castShadow = shadow; m.receiveShadow = true;
+      const m = new THREE.InstancedMesh(geoHi, mat, list.length); m.castShadow = shadow; m.receiveShadow = recv;
       list.forEach((it, i) => { if (it.kind) { let r = REG.get(it); if (!r) REG.set(it, r = []); r.push({ m, i }); } _e.set(0, it.ry || 0, 0); _q.setFromEuler(_e); _p.set(it.x, it.y, it.z); _s.set(it.s, it.s * (it.sy || 1), it.s); _m.compose(_p, _q, _s); m.setMatrixAt(i, _m); if (color) m.setColorAt(i, new THREE.Color(...it.col)); });
       m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); scene.add(m);
       if (prop) registerProp(m);
@@ -293,8 +302,8 @@ export async function buildVegetation(ctx) {
       const sets = [['near', 36, true], ['mid', 36, false], ['far2', 90, false]].slice(0, ULTRA ? 1 : Q >= 2 ? 3 : 2);
       sets.forEach(([name, ch, sh], k) => {
         const o = { ch, band: BANDS[name], shadow: sh };
-        instanced(pl, P[k].trunk, null, barkB[name], o); instanced(pl, P[k].cards, null, pineCardB[name], { ...o, shadow: name === 'near' && Q >= 2 });
-        instanced(ol, O[k].trunk, null, barkB[name], o); instanced(ol, O[k].cards, null, oakCardB[name], { ...o, shadow: name === 'near' && Q >= 2 });
+        instanced(pl, P[k].trunk, null, barkB[name], o); instanced(pl, P[k].cards, null, pineCardB[name], { ...o, shadow: name === 'near' && Q >= 2, recv: false });   // v257: cartões de agulhas NÃO recebem sombra (a sombra de cartão recortado no mapa de sombra vira quadrados de ~3–5 cm = o "quadriculado"); o escurecimento já vem da cor por cartão
+        instanced(ol, O[k].trunk, null, barkB[name], o); instanced(ol, O[k].cards, null, oakCardB[name], { ...o, shadow: name === 'near' && Q >= 2, recv: false });
       });
       instanced(pl, pineBoard, null, pineBoardMat, { ch: 140, band: bBand, shadow: false }); instanced(ol, oakBoard, null, oakBoardMat, { ch: 140, band: bBand, shadow: false });
     }
@@ -513,9 +522,76 @@ export async function buildVegetation(ctx) {
     l.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6); l.spin.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 5, (Math.random() - 0.5) * 8);
     l.life = 1; l.rest = 0; l.ground = heightAt(x, z);
   };
+  /* ---------- v257 · ÁRVORES REAGEM A QUEM PASSA: mola amortecida (CPU) + dobra parabólica no vertex shader (uTreeB) ----------
+     No máx. 8 árvores ativas por vez; cada uma é uma mola (X,Z) com amortecimento fraco: dobra ao ser empurrada, volta oscilando e assenta sozinha.
+     A base fica presa ao chão (dobra ∝ altura²). Tudo é conta simples: não usa motor de física. Ao ser atingida com velocidade, solta folhas e chia. */
+  const TSP = { grid: new Map(), act: [], prev: [] };
+  for (const it of pines.concat(oaks)) { const k = Math.floor(it.x / 8) + ',' + Math.floor(it.z / 8); let a = TSP.grid.get(k); if (!a) TSP.grid.set(k, a = []); a.push(it); }
+  const TB = U.uTreeB ? U.uTreeB.value : null, TK = 55, TC = 2.6, TAMP = 0.006, TMAX = 0.02;
+  function treeHit(st, k) {
+    const it = st.it, cy = it.y + 5.2 * it.s;
+    if (veg.onTreeHit) { try { veg.onTreeHit(k, it.x, cy, it.z); } catch (_) { } }
+    if (Q >= 1 && !ULTRA && k > 0.45) veg.burst(it.x, cy, it.z, (Q >= 2 ? 10 : 6) + ((k * 8) | 0));   // 10–18 folhas (nível Alto), 6–14 (Médio)
+  }
+  function treeSpring(dt) {
+    if (!TB) return; dt = Math.min(dt, 0.05); if (dt <= 0) return;
+    const A = U.uInter.value, act = TSP.act;
+    for (let i = 0; i < 8; i++) {
+      const I = A[i]; if (I.w <= 0) { TSP.prev[i] = null; continue; }
+      const pv = TSP.prev[i] || (TSP.prev[i] = [I.x, I.z]); const sp = Math.hypot(I.x - pv[0], I.z - pv[1]) / dt; pv[0] = I.x; pv[1] = I.z;
+      if (sp > 40) continue;                       // teleporte (renascer, troca de mapa): não conta como empurrão
+      const cx = Math.floor(I.x / 8), cz = Math.floor(I.z / 8), v = Math.min(sp, 14);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++) {
+        const l = TSP.grid.get(gx + ',' + gz); if (!l) continue;
+        for (const it of l) {
+          if (it.dead) continue;
+          const dx = it.x - I.x, dz = it.z - I.z, R = 0.4 * it.s + I.w + 0.9, d2 = dx * dx + dz * dz; if (d2 >= R * R) continue;
+          const d = Math.sqrt(d2) || 1e-3, prox = 1 - d / R;
+          let st = it.spr; if (!st) { if (act.length >= 8) continue; st = it.spr = { it, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 0, cd: 0 }; act.push(st); }
+          const g = prox * (1 + 0.12 * v); st.fx += dx / d * g; st.fz += dz / d * g;
+          if (st.cd <= 0 && prox > 0.3 && v > 1.2) { st.cd = 0.9 + Math.random() * 0.5; treeHit(st, Math.min(1.2, 0.25 + v / 9)); }
+        }
+      }
+    }
+    for (let n = act.length - 1; n >= 0; n--) {
+      const st = act[n], f = Math.min(1.6, Math.hypot(st.fx, st.fz)), fs = f > 1e-4 ? Math.min(1.6, f) / f : 0; st.cd -= dt;
+      st.vx += (-TK * st.x - TC * st.vx + TK * TAMP * st.fx * fs) * dt; st.vz += (-TK * st.z - TC * st.vz + TK * TAMP * st.fz * fs) * dt;
+      st.x = Math.max(-TMAX, Math.min(TMAX, st.x + st.vx * dt)); st.z = Math.max(-TMAX, Math.min(TMAX, st.z + st.vz * dt)); st.fx = st.fz = 0;
+      if (st.it.dead || (Math.abs(st.x) + Math.abs(st.z) < 2e-5 && Math.abs(st.vx) + Math.abs(st.vz) < 2e-4)) { st.it.spr = null; act.splice(n, 1); }
+    }
+    for (let s = 0; s < 8; s++) { const st = act[s]; if (st) TB[s].set(st.it.x, st.it.z, st.x, st.z); else TB[s].set(-99999, -99999, 0, 0); }
+  }
+
+  /* ---------- v257 · POEIRA / PÓLEN flutuando no ar: pontinhos minúsculos e semitransparentes (opacidade .4) que oscilam devagar (sin/cos)
+     e acompanham a câmera dentro de uma caixa invisível. O brilho redondo (gradiente radial) é calculado no shader: sem textura e sem memória extra. ---------- */
+  let dustMat = null;
+  const DN = (ULTRA || FIRE) ? 0 : (Q >= 2 ? 150 : Q >= 1 ? 90 : 45);
+  if (DN > 0) {
+    const pos = new Float32Array(DN * 3), sd = new Float32Array(DN * 3), rr = CW.mulberry32(5757);
+    for (let i = 0; i < DN * 3; i++) { pos[i] = rr(); sd[i] = rr(); }
+    const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); dg.setAttribute('aSeed', new THREE.BufferAttribute(sd, 3));
+    dustMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: { uTime: U.uTime, uWind: U.uWind, uCam: { value: new THREE.Vector3() }, uScale: { value: 400 }, uOn: { value: 1 } },
+      vertexShader: `uniform float uTime, uScale, uOn; uniform vec3 uCam, uWind; attribute vec3 aSeed; varying float vA;
+        void main(){
+          vec3 box = vec3(30., 10., 30.);
+          vec3 p = position * box + vec3(uWind.x, .35, uWind.y) * uTime * (.06 + .1 * aSeed.z);
+          vec3 rel = mod(p - uCam + .5 * box, box) - .5 * box; float ry = rel.y; rel.y -= 1.5;
+          vec3 w = uCam + rel + vec3(sin(uTime * .5 + aSeed.x * 40.), sin(uTime * .37 + aSeed.y * 33.) * .5, cos(uTime * .43 + aSeed.z * 29.)) * .45;
+          vec4 mv = viewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mv;
+          vA = (1. - smoothstep(.55, 1., length(rel.xz) / 15.)) * (1. - smoothstep(.55, 1., abs(ry) / 5.)) * (.6 + .4 * sin(uTime * 1.3 + aSeed.x * 60.)) * uOn;
+          gl_PointSize = clamp(.06 * uScale / max(-mv.z, .5), 1.5, 8.);
+        }`,
+      fragmentShader: `varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(0., 1., d); a *= a; gl_FragColor = vec4(1., .93, .72, a * vA * .4); }`
+    });
+    const dust = new THREE.Points(dg, dustMat); dust.frustumCulled = false; dust.renderOrder = 4; scene.add(dust);
+  }
+
   const _lm = new THREE.Matrix4(), _lq = new THREE.Quaternion(), _ls = new THREE.Vector3(1, 1, 1);
   const veg = {
     trees, canopies, bushes,
+    onTreeHit: null,   // v257: game.js liga o chiado de folhas aqui: (força 0..1.2, x, y, z)
+    setDustOn(on) { if (dustMat) dustMat.uniforms.uOn.value = on ? 1 : 0; },
     nearBush(x, z) { let b = 1e9; for (const o of bushes) { const d = (o.x - x) ** 2 + (o.z - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); },
     cullProps,
     destroyAlong(ax, az, bx, bz, R) {
@@ -539,6 +615,8 @@ export async function buildVegetation(ctx) {
     burst(x, y, z, n = 8) { let k = 0; for (const l of leaves) { if (k >= n) break; if (l.life <= 0 || l.rest > 0) { spawnLeaf(l, x + (Math.random() - 0.5), y + Math.random(), z + (Math.random() - 0.5), true); k++; } } },
     update(dt, time, fx, fz, camera, wind) {
       ctx.grass.mat.uniforms.uFocus.value.set(fx, fz);
+      treeSpring(dt);
+      if (dustMat && camera && camera.position) { dustMat.uniforms.uCam.value.copy(camera.position); dustMat.uniforms.uScale.value = innerHeight / 2; }
       if (ctx.flowersGPU) ctx.flowersGPU.mat.uniforms.uFocus.value.set(fx, fz);
       /* LOD por bloco */
       if (camera) for (const gq of lodGroups) { const d = Math.hypot(gq.c.x - camera.position.x, gq.c.z - camera.position.z); if (gq.band) { gq.m.visible = (d + gq.rr >= gq.band[0]) && (d - gq.rr < gq.band[1]); continue; } const want = d < gq.d ? gq.hi : gq.lo; if (gq.m.geometry !== want) gq.m.geometry = want; }

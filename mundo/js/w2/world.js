@@ -50,7 +50,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   const hB = CW.heightAt, heightAt = (x, z) => hB(x / S, z / S) * S;
   const WATER_Y = W.WATER_Y * S;
   const phys = new Physics(heightAt);
-  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uWet: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, -9999, 0, 0)) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) } };
+  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uWet: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, -9999, 0, 0)) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uTreeB: { value: Array.from({ length: 8 }, () => new THREE.Vector4(-99999, -99999, 0, 0)) } };
   const tex = makeTextures(quality);
   try { await upgradeWithPacks(tex, quality, prog); } catch (e) { console.warn('texturas do pack indisponíveis', e); }   // v142: materiais PBR reais, se o pack estiver instalado
   const yieldUI = () => new Promise(r => setTimeout(r, 0));
@@ -130,7 +130,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
               float rays = (.5 + .5 * sin(ang * 9. + uTime * .22)) * (.55 + .45 * sin(ang * 23. - uTime * .13 + 1.7)) * (.7 + .3 * sin(ang * 5. + uTime * .07));
               col += vec3(1., .8, .48) * rays * exp(-r * 8.) * .32 * (.9 + .1 * sin(uTime * .8)) + vec3(1., .9, .7) * exp(-r * 34.) * .55 * (.94 + .06 * sin(uTime * 1.3)); } }
           if (d.y > 0.) {
-            vec2 uv = d.xz / (d.y + .12) * 1.3; vec2 drift = uTime * vec2(.012, .008) * (0.6 + uWind.z);
+            vec2 uv = d.xz / (d.y + .12) * 1.3; vec2 drift = uTime * vec2(.0042, .0028) * (0.75 + .5 * uWind.z);   /* v257: nuvens bem mais lentas (quase imperceptíveis, como na vida real) */
             float c = fbm5(uv * 1.1 + drift); float c2 = fbm5(uv * 2.6 - drift * 1.7 + 4.);
             float cov = smoothstep(.48, .78, c * .75 + c2 * .35);
             float light = clamp(.55 + (c - c2) * 1.4 + pow(sd, 4.) * .5, 0., 1.4);

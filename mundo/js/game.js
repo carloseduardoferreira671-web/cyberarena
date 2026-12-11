@@ -527,6 +527,8 @@ let ripK = 0; function ripple(x, z, s) { const r = U.uRip.value[ripK = (ripK + 1
 /* ================= v255 · FOLHAGEM REAGE A ATAQUES + ÁGUA/POEIRA/VENTO ================= */
 const PFX = { blasts: [], cd: new Map(), t: 0, ashT: 0, dustT: 0, last: new Map(), n: 0 };
 function plantList() { const v = world && world.w && world.w.veg; return v || null; }
+/* v257 · árvore empurrada/atingida com velocidade → chiado de folhas sintético (Web Audio, zero KB); liga uma vez quando o mundo já existe */
+function hookTreeFx() { const v = plantList(); if (!v || v.__fx) return; v.__fx = 1; v.onTreeHit = (k, x, y, z) => { try { if (audio.ctx) audio.play('rustle', { x, y, z }, Math.min(1.2, k)); } catch (_) { } }; }
 function plantBlast(x, y, z, R, dx, dz, amp, burn, ash) {
   const L = PFX.blasts, b = { x, y, z, r: R, dx, dz, a0: amp, amp, burn0: burn, burn, age: 0, ash: ash && burn > .1 };
   if (L.length >= 8) L.shift(); L.push(b);
@@ -3015,6 +3017,7 @@ function tick(dt) {
   // respiração do jogador (alta, por personagem)
   try { if (audio.ctx && me) { const ex = Math.max(0, Math.min(1, me.spd / 9 + (me.busyMove > 0 ? .45 : 0) + (hpPct(me) < 40 ? .25 : 0))); audio.breathe(dt, me.char, ex, me.alive && G.phase !== 'waiting' && !G.paused); } } catch (_) { }
   // ambiente sonoro
+  hookTreeFx();
   if (focus && audio.ctx) { const spatial = inRealm(focus); const ri = spatial ? null : CW.riverInfo(focus.x, focus.z), wd = ri ? Math.max(0, ri.d - ri.hw) : 30; let fd = 99; if (!spatial) for (const f of world.fires || []) fd = Math.min(fd, Math.hypot(f[0] - focus.x, f[2] - focus.z)); audio.ambient(dt, U.uWind.value.z, wd, fd, spatial, spatial ? 0 : CW.forestDensity(focus.x, focus.z)); }
 }
 /* ---- v157 · Mundo Aberto leve: camera.far curto + neblina ----
@@ -3034,7 +3037,7 @@ function applyOpenFar() {
 let worldObjs = [];
 const ENV = { ins: 0, realmOn: false, hemiI: hemi.intensity, sunI: sun.intensity, exp: renderer.toneMappingExposure, fogC: scene.fog.color.clone(), fogN: scene.fog.near, fogF: scene.fog.far, hemiC: hemi.color.clone(), hemiG: hemi.groundColor.clone(), sunC: sun.color.clone() };
 function setRealm(on) {
-  ENV.realmOn = on; if (on) { realm.build(); optimizeLowEndRoot(realm.group); applyCinematicToonScene(realm.group); } realm.group.visible = on;
+  ENV.realmOn = on; if (on) { realm.build(); optimizeLowEndRoot(realm.group); applyCinematicToonScene(realm.group); } realm.group.visible = on; try { const pv = plantList(); if (pv && pv.setDustOn) pv.setDustOn(!on); } catch (_) { }   // v257: sem poeira dourada no reino
   for (const o of worldObjs) { if (o.isLight || o === sun.target || o === realm.group) continue; if (on) { o.userData.wasVis = o.visible; o.visible = false; } else o.visible = o.userData.wasVis ?? true; }
   if (on && realm.light) { const L = realm.light; hemi.color.set(L.hemiC); hemi.groundColor.set(L.hemiG); hemi.intensity = L.hemiI; sun.color.set(L.sunC); sun.intensity = L.sunI; scene.fog.color.set(L.fogC); scene.fog.near = L.fogN; scene.fog.far = L.fogF; renderer.toneMappingExposure = L.exp; }
   else if (on) { hemi.color.set(0x9a8cff); hemi.groundColor.set(0x1a1030); hemi.intensity = 1.0; sun.color.set(0xb8c4ff); sun.intensity = 1.6; scene.fog.color.set(0x140b2c); scene.fog.near = 70; scene.fog.far = 330; renderer.toneMappingExposure = 1.15; }

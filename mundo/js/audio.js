@@ -342,6 +342,10 @@ export class Audio {
       case 'land': this.thud(o, t, 110, 40, .16, .8 * k); break;
       case 'step': { const p = .85 + Math.random() * .3, hv = ch === 'nexus' ? 1.25 : 1; this.noise(o, t, .11, 320 * p, 90, .5, 'lowpass', 1.5 * hv); this.tone(o, t, .06, 70 * p, 42, 'sine', .7 * hv, .004); this.noise(o, t + .03, .09, 1100 * p, 350, .45, 'lowpass', .5); this.noise(o, t + .08, .08, 700, 250, .4, 'lowpass', .22); } break;
       case 'stepWater': this.noise(o, t, .2, 700, 300, .8, 'lowpass', .4); this.thud(o, t, 120, 60, .1, .4); break;
+      case 'rustle': {   // v257: folhagem/galhos balançando — ruído filtrado em rajadas curtas; tom e volume variam com a força do impacto (k) e a cada vez
+        const f0 = 1700 + 1100 * Math.min(1.2, k) + Math.random() * 900, n = 3 + (Math.random() * 3 | 0);
+        for (let i = 0; i < n; i++) this.noise(o, t + i * (.022 + Math.random() * .035), .08 + Math.random() * .09, f0 * (1 + Math.random() * .5), f0 * (.55 + Math.random() * .3), 1.1 + Math.random() * 1.2, 'bandpass', .2 * (.55 + Math.random() * .6));
+        this.noise(o, t, .22, 4200, 2600, .8, 'highpass', .06 * Math.min(1.2, k)); break; }
       case 'splash': this.noise(o, t, .5, 700, 3000, .8, 'bandpass', .8); this.noise(o, t + .05, .4, 3000, 900, 1, 'bandpass', .4); break;
       case 'vault': this.grunt(o, t, 190, .14, .2); this.tone(o, t + .15, .1, 150, 70, 'sine', .4); break;
       case 'death': this.grunt(o, t, 230, .7, .35); this.splat(o, t + .1, .8); this.squelch(o, t + .2, .5, .6); this.thud(o, t + .75, 80, 28, .4, .8); this.splat(o, t + .8, .5); break;
@@ -356,22 +360,32 @@ export class Audio {
       case 'heal': this.tone(o, t, .5, 500, 1000, 'sine', .2, .1); break;
     }
   }
+  mkPink() {   // v257: ruído rosa (Paul Kellet) — mais grave e natural que o ruído branco
+    const c = this.ctx, n = c.sampleRate * 4, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .11; b6 = w * .115926; }
+    return b;
+  }
   startAmbient() {
-    const c = this.ctx, mk = (f, q, type) => { const s = c.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(this.master); s.start(); return { g, fl }; };
-    this.amb = { wind: mk(420, .6, 'lowpass'), realmWind: mk(1650, .45, 'bandpass'), foliage: mk(920, .75, 'bandpass'), river: mk(1400, .5, 'bandpass'), fire: mk(2500, 1.5, 'highpass') };
+    const c = this.ctx, mk = (f, q, type, buf) => { const s = c.createBufferSource(); s.buffer = buf || this.noiseBuf; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(this.master); s.start(); return { g, fl }; };
+    this.pinkBuf = this.pinkBuf || this.mkPink();
+    this.amb = { wind: mk(300, .6, 'lowpass', this.pinkBuf), realmWind: mk(1650, .45, 'bandpass'), foliage: mk(920, .75, 'bandpass'), river: mk(600, .9, 'bandpass'), fire: mk(2500, 1.5, 'highpass') };
     this.birdT = 2;
   }
   ambient(dt, wind, waterDist, fireDist, isRealm = false, forestDensity = 0) {
     if (!this.amb) return; const t = this.ctx.currentTime;
     // Brisa ambiente fixa e discreta; nunca acompanha a velocidade do personagem.
-    this.amb.wind.g.gain.setTargetAtTime(isRealm ? 0 : .009 + wind * .006, t, .8);
-    this.amb.wind.fl.frequency.setTargetAtTime(300 + wind * 260, t, .9);
+    // v257: vento em rajadas suaves — ruído rosa + lowpass cujo corte sobe e desce devagar (LFO) entre 150 e 450 Hz
+    const gl = .65 * (.5 + .5 * Math.sin(t * .37 + Math.sin(t * .11) * 2.2)) + .35 * (.5 + .5 * Math.sin(t * .9 + 1.3));
+    this.amb.wind.g.gain.setTargetAtTime(isRealm ? 0 : (.0075 + wind * .005) * (.55 + .45 * gl), t, .5);
+    this.amb.wind.fl.frequency.setTargetAtTime(150 + 300 * gl, t, .35);
     this.amb.realmWind.g.gain.setTargetAtTime(isRealm ? .006 + wind * .002 : 0, t, .9);
     this.amb.realmWind.fl.frequency.setTargetAtTime(1450 + wind * 220, t, 1);
     const forest = Math.max(0, Math.min(1, forestDensity || 0));
     this.amb.foliage.g.gain.setTargetAtTime(isRealm ? 0 : .0015 + forest * .0065, t, .9);
     this.amb.foliage.fl.frequency.setTargetAtTime(720 + wind * 360, t, 1.1);
-    this.amb.river.g.gain.setTargetAtTime(isRealm ? 0 : Math.max(0, .14 * (1 - waterDist / 22)), t, .3);
+    // v257: riacho = ruído em bandpass entre 400 e 800 Hz com pequenas modulações rápidas (borbulhas); o volume já segue a distância até a água/ponte
+    this.amb.river.fl.frequency.setTargetAtTime(600 + 200 * (Math.sin(t * 9.1) * .6 + Math.sin(t * 5.3 + 1.7) * .4), t, .08);
+    this.amb.river.g.gain.setTargetAtTime(isRealm ? 0 : Math.max(0, .14 * (1 - waterDist / 22)) * (.88 + .12 * Math.sin(t * 13.7)), t, .12);
     this.amb.fire.g.gain.setTargetAtTime(isRealm ? 0 : Math.max(0, .05 * (1 - fireDist / 10)) * (.6 + Math.random() * .8), t, .05);
     this.birdT -= dt; if (false && this.birdT < 0) { this.birdT = 3 + Math.random() * 7; const o = this.out(null, .5); const f = 2400 + Math.random() * 1600; for (let i = 0; i < 2 + (Math.random() * 4 | 0); i++) this.tone(o, t + i * .11, .08, f, f * (1.2 + Math.random() * .3), 'sine', .05); }
   }

@@ -154,18 +154,25 @@ const seeded = (seed, n) => { let s = seed >>> 0 || 1; const a = Array.from({ le
 const dayNo = t => Math.floor(t / DAY), weekNo = t => Math.floor((t - 4 * DAY) / (7 * DAY));   // semana começa na segunda (UTC)
 
 /* ======================================================================= */
-export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive = () => false, now = () => Date.now() }) {
+export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive = () => false, pendingRoom = () => false, now = () => Date.now() }) {
+  /* v264 · troféus da conta = soma dos troféus dos personagens (como no Brawl Stars). Antes, perder com um personagem sem troféus baixava a conta mas não o personagem (e bônus soltos subiam só a conta), então os números divergiam. */
+  const sumCt = p => CHARS.reduce((n, c) => n + (p.ct[c] | 0), 0);
+  function reconcile(p) {
+    if (!p.ct) return; const s = sumCt(p), t = p.trophies | 0;
+    if (t > s) { const main = CHARS.includes(p.char) ? p.char : CHARS.slice().sort((a, b) => (p.ct[b] | 0) - (p.ct[a] | 0))[0]; p.ct[main] = (p.ct[main] | 0) + (t - s); markDirty(); }
+    else if (s > t) { p.trophies = s; markDirty(); }
+  }
   const cache = new Map();   // board key -> { at, list }
   const sidMap = new Map();  // id curto -> perfil
   const sid = p => String(p.id).slice(0, 8);
   const fresh = () => ({ matches: 0, kills: 0, wins: 0, top3: 0, top5: 0, top8: 0, killm: 0, streak: 0, tier: 0, cw: { cyber: 0, nexus: 0, atlas: 0 } });
 
   function ensure(p) {
-    if (p._rk) return p;
+    if (p._rk) { reconcile(p); return p; }
     p.region = p.region || ''; p.ct = p.ct || { cyber: 0, nexus: 0, atlas: 0 }; p.hist = p.hist || []; p.mas = p.mas || {}; p.cos = p.cos || []; p.eq = p.eq || {}; p.items = p.items || {};
     p.act = p.act || { xp: 0, tp: 0, shield: false }; p.streak = p.streak || 0; p.best_streak = p.best_streak || 0; p.peak_all = Math.max(p.peak_all || 0, p.trophies || 0); p.road = p.road || {}; p.mail = p.mail || []; p.slog = p.slog || [];
     p.season = p.season || seasonInfo(now()).n; p.peak_s = Math.max(p.peak_s || 0, p.trophies || 0); p.mis = p.mis || { d: 0, w: 0, s: 0, D: fresh(), W: fresh(), S: fresh(), claimed: {}, rr: {} };
-    p.rk = p.rk || { rp: 0, peak: 0, w: 0, m: 0, t3: 0, st: 0 }; p.rank_chg = p.rank_chg || 0; Object.defineProperty(p, '_rk', { value: true, enumerable: false }); return p;
+    p.rk = p.rk || { rp: 0, peak: 0, w: 0, m: 0, t3: 0, st: 0 }; p.rank_chg = p.rank_chg || 0; Object.defineProperty(p, '_rk', { value: true, enumerable: false }); reconcile(p); return p;
   }
   const bumpAll = () => { cache.clear(); sidMap.clear(); };
 
@@ -197,7 +204,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
         p.slog.unshift({ s: ended, peak: p.peak_s, tier: tierOf(p.peak_s, sobFinal ? rp : null).label, gpos: gp, rpos: rp, region: p.region, final: p.trophies }); p.slog.length = Math.min(p.slog.length, 24);
         p.mail.length = Math.min(p.mail.length, 30);
       }
-      p.trophies = softReset(p.trophies); for (const c of CHARS) p.ct[c] = softReset(p.ct[c] || 0);
+      for (const c of CHARS) p.ct[c] = softReset(p.ct[c] || 0); p.trophies = sumCt(p);
       p.peak_s = p.trophies; p.season = S; p.streak = 0; p.mis.S = fresh(); p.mis.s = S; p.act.shield = false;
       for (const k of Object.keys(p.mis.claimed)) if (k.startsWith('s_')) delete p.mis.claimed[k];
     }
@@ -300,7 +307,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
     if (evs.some(e => e.id === 'weekend')) { const add = Math.floor(xp * 0.5); xp += add; bonus.weekend = add; }
     if (p.act.xp > 0) { const add = Math.floor(xp * 0.5); xp += add; bonus.xpBoost = add; }
     if (p.act.xp > 0) p.act.xp--; if (p.act.tp > 0) p.act.tp--;
-    p.trophies = Math.max(0, before + delta); realDelta = p.trophies - before; p.ct[ch] = Math.max(0, (p.ct[ch] || 0) + realDelta);
+    { const cb = p.ct[ch] | 0, cn = Math.max(0, cb + delta); p.ct[ch] = cn; p.trophies = Math.max(0, before + (cn - cb)); realDelta = p.trophies - before; }
     p.peak_s = Math.max(p.peak_s || 0, p.trophies); p.peak_all = Math.max(p.peak_all || 0, p.trophies);
     tierAfter = tierOf(p.trophies).index;
     }
@@ -348,7 +355,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
     return { unlocked: p.trophies >= RANKED_UNLOCK, need: RANKED_UNLOCK, wm: [(rk.wm && rk.wm[1]) | 0, (rk.wm && rk.wm[2]) | 0, (rk.wm && rk.wm[4]) | 0], rp: rk.rp, peak: rk.peak, peakIndex: rtierOf(rk.peak).index, tier: { ...T, progress: nx ? (rk.rp - T.min) / (nx - T.min) : 1 }, matches: rk.m, wins: rk.w, top3: rk.t3, streak: rk.st,
       pos: { global: rk.m ? g.pos.get(p.id) || null : null, region: rk.m ? rp : null }, season: { ...S, resetTo: rSoftReset(rk.rp) },
       ladder: RTIERS.map((x, i) => ({ index: i, name: x.n, color: x.c, min: x.min, endRewards: rankedTierRewards(i, S.n).map(describe), claim: RT_ITEMS[i].map(describe), reached: rk.peak >= x.min, claimed: !!rtSt(p).c[i], current: T.index === i })), claimable: rtReady(p),
-      recent: (p.hist || []).filter(x => x.rk).slice(0, 20).map(x => ({ t: x.t, pl: x.pl, k: x.k, d: x.d, rp: x.tr, h: x.h, ch: x.ch, rep: x.rep && (x.rep.exp || 0) > now() && replayAlive(x.rep.id) ? x.rep.id : undefined })) };
+      recent: (p.hist || []).filter(x => x.rk && !(x.pend && pendingRoom(x.pend))).slice(0, 20).map(x => ({ t: x.t, pl: x.pl, k: x.k, d: x.d, rp: x.tr, h: x.h, ch: x.ch, rep: x.rep && (x.rep.exp || 0) > now() && replayAlive(x.rep.id) ? x.rep.id : undefined })) };
   }
   function diagnostics() {   // por que alguém pode não aparecer nos rankings
     const d = { total: 0, semPartidas: 0, comPartidas: 0, visiveisNoRanking: 0, ocultosPorBackupImplausivel: 0, suspensos: 0, jogadoresRanqueada: 0, restauradosAssinado: 0, restauradosLegado: 0, restauradosLegadoImplausivel: 0, porRegiao: {} };
@@ -356,7 +363,7 @@ export function createRanking({ players, markDirty, rankOf, levelOf, replayAlive
       if (!p.matches) { d.semPartidas++; continue; } d.comPartidas++; if (p.mod && p.mod.excl > now()) d.suspensos++; else if (p.hide_until_m && p.matches < p.hide_until_m) d.ocultosPorBackupImplausivel++; else { d.visiveisNoRanking++; const g = p.region || 'BR'; d.porRegiao[g] = (d.porRegiao[g] || 0) + 1; } if (p.rk.m > 0) d.jogadoresRanqueada++; }
     return d;
   }
-  const history = (p, off = 0, lim = 20) => ({ matches: p.hist.slice(off, off + lim).map(x => ({ ...x, rep: x.rep && (x.rep.exp || 0) > now() && replayAlive(x.rep.id) ? x.rep.id : undefined, rm: undefined, w: undefined })), total: p.hist.length, stats: stats(p) });
+  const history = (p, off = 0, lim = 20) => { const vis = p.hist.filter(x => !(x.pend && pendingRoom(x.pend))); return ({ matches: vis.slice(off, off + lim).map(x => ({ ...x, pend: undefined, rep: x.rep && (x.rep.exp || 0) > now() && replayAlive(x.rep.id) ? x.rep.id : undefined, rm: undefined, w: undefined })), total: vis.length, stats: stats(p) }); };
   function publicProfile(id) {
     board('global', 'all'); const p = sidMap.get(String(id).slice(0, 8)) || [...players.values()].find(x => sid(x) === String(id).slice(0, 8)); if (!p) return null; ensure(p);
     const g = board('global', 'all'), r = board('region', p.region || 'BR'), rp = r.pos.get(p.id) || null, T = tierOf(p.trophies, rp);

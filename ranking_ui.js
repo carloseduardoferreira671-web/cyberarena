@@ -109,9 +109,11 @@ const modeOf = x => { const m = MODES[x.md] || (x.rk ? MODES.ranked : MODES.batt
 const hum = x => x.ro ? x.ro.filter(e => e[2]).length : (x.h || 1);
 const dur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
 const bonusText = b => b ? [b.streak ? '🔥+' + b.streak : '', b.tpBoost ? '🏆boost +' + b.tpBoost : '', b.shield ? '🛡️' + b.shield : '', b.xpBoost ? '⚡XP' : '', b.golden ? '⏰+' + b.golden : ''].filter(Boolean).join(' ') : '';
+const REPLAY_MIN = 100, canRep = () => ((st.me && st.me.trophies) | 0) >= REPLAY_MIN;   // v264: replays só com 100 troféus na conta
+const repBtn = (id, cls, label) => canRep() ? `<button class="ax-btn ${cls}" data-a="replay" data-id="${esc(id)}" ${cls === 'y' ? 'style="width:100%;margin-bottom:8px"' : ''}>${label}</button>` : `<button class="ax-btn ${cls}" data-a="replock" ${cls === 'y' ? 'style="width:100%;margin-bottom:8px;opacity:.6"' : 'style="opacity:.6"'}>🔒 ${REPLAY_MIN} 🏆</button>`;
 function matchCard(x, n) {
   const m = modeOf(x), ch = CH[x.ch];
-  return `<div class="ax-hi hx" data-a="match" data-n="${n}" style="cursor:pointer"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${m[0]} ${m[1]}</b> <small style="color:${ch ? ch[1] : '#fff'}">${ch ? ch[0] : ''}</small><br><small>${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl} de 16 · ${x.k} abates · +${x.xp} XP · ${ago(x.t)} atrás${x.dur ? ' · ' + dur(x.dur) : ''}${hum(x) > 1 ? ' · ' + hum(x) + ' jogadores reais' : ' · você e bots'}</small></span>${x.rep ? `<button class="ax-btn s" data-a="replay" data-id="${esc(x.rep)}">▶ REPLAY</button>` : '<span></span>'}<span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d}<small>${x.rk ? 'RP ' + x.tr : '🏆 ' + x.tr}</small></span></div>`;
+  return `<div class="ax-hi hx" data-a="match" data-n="${n}" style="cursor:pointer"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${m[0]} ${m[1]}</b> <small style="color:${ch ? ch[1] : '#fff'}">${ch ? ch[0] : ''}</small><br><small>${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl} de 16 · ${x.k} abates · +${x.xp} XP · ${ago(x.t)} atrás${x.dur ? ' · ' + dur(x.dur) : ''}</small></span>${x.rep ? repBtn(x.rep, 's', '▶ REPLAY') : '<span></span>'}<span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d}<small>${x.rk ? 'RP ' + x.tr : '🏆 ' + x.tr}</small></span></div>`;
 }
 const hashN = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 function botProfile(e) {   // perfil de bot: gerado a partir do nome (sempre o mesmo), identificado como BOT
@@ -125,11 +127,11 @@ function matchSheet(x) {
   const rows = ro ? ro.map(e => { const c = CH[e[1]], you = e[5] && e[5] === me; return `<div class="ax-hi mr ${you ? 'you' : ''}" data-a="prof" data-bot="${e[2] ? '' : '1'}" data-i="${ro.indexOf(e)}" style="cursor:pointer;grid-template-columns:34px 1fr auto"><span class="ax-pl ${e[3] === 1 ? 'w' : e[3] <= 3 ? 't' : ''}">#${e[3]}</span><span>${avatar(e[0], null, 24)} <b style="font-size:12px">${esc(e[0])}</b>${you ? ' <small style="color:#38f2ff">(você)</small>' : ''} <small style="color:${c ? c[1] : '#fff'}">${c ? c[0] : ''}</small><br><small>${e[2] ? '👤 JOGADOR' : '🤖 BOT'}</small></span><span class="ax-d">${e[4]} ⚔️</span></div>`; }).join('') : '<div class="ax-note">Os jogadores desta partida não foram guardados (partida antiga ou servidor reiniciado).</div>';
   const sh = sheet(`<button class="ax-x" data-x="1">✕</button><h3 style="margin:0 0 2px;font:900 20px BigShoulders,Outfit">${m[0]} ${m[1]}</h3><p style="margin:0 0 8px;font-size:12px;opacity:.8">${esc(m[2])}</p>
    <div class="ax-stats"><div><b>#${x.pl}</b><small>COLOCAÇÃO</small></div><div><b>${x.k}</b><small>ABATES</small></div><div><b>${x.d >= 0 ? '+' : ''}${x.d}</b><small>${x.rk ? 'RP' : 'TROFÉUS'}</small></div><div><b>+${x.xp}</b><small>XP</small></div></div>
-   <p style="margin:6px 0;font-size:11px;opacity:.75">${when}${x.dur ? ' · duração ' + dur(x.dur) : ''} · ${hum(x) > 1 ? hum(x) + ' jogadores reais' : 'só você de jogador real'}${bonusText(x.b) ? ' · ' + bonusText(x.b) : ''}</p>
-   ${x.rep ? `<button class="ax-btn y" data-a="replay" data-id="${esc(x.rep)}" style="width:100%;margin-bottom:8px">▶ ASSISTIR REPLAY DA PARTIDA</button>` : '<p style="font-size:11px;opacity:.6;margin:0 0 8px">Replay indisponível (expira em 7 dias).</p>'}
+   <p style="margin:6px 0;font-size:11px;opacity:.75">${when}${x.dur ? ' · duração ' + dur(x.dur) : ''} ${bonusText(x.b) ? ' · ' + bonusText(x.b) : ''}</p>
+   ${x.rep ? repBtn(x.rep, 'y', '▶ ASSISTIR REPLAY DA PARTIDA') : '<p style="font-size:11px;opacity:.6;margin:0 0 8px">Replay indisponível (expira em 7 dias).</p>'}
    <div class="ax-h"><b>JOGADORES DA PARTIDA</b><small>toque para ver o perfil</small></div><div style="display:grid;gap:5px">${rows}</div>`);
   sh.addEventListener('click', e => {
-    const r = e.target.closest('[data-a=replay]'); if (r) { sh.remove(); return import('./replay_ui.js').then(m => m.openReplay(net, r.dataset.id)); }
+    const rl = e.target.closest('[data-a=replock]'); if (rl) return toast('Replays são liberados com ' + REPLAY_MIN + ' troféus na conta'); const r = e.target.closest('[data-a=replay]'); if (r && !canRep()) return; if (r) { sh.remove(); return import('./replay_ui.js').then(m => m.openReplay(net, r.dataset.id)); }
     const p = e.target.closest('[data-a=prof]'); if (!p || !ro) return; const en = ro[+p.dataset.i]; if (!en) return;
     if (en[2] && en[5]) openPlayer(en[5]); else openPlayer('', botProfile(en));
   });
@@ -160,7 +162,8 @@ async function onClick(e) {
   if (a === 'player') return openPlayer(b.dataset.id);
   if (a === 'match') { const x = (st.hist || [])[+b.dataset.n]; if (x) matchSheet(x); return; }
   if (a === 'gotoranked') { window.openScreen('ranked'); return; }
-  if (a === 'replay') { const m = await import('./replay_ui.js'); return m.openReplay(net, b.dataset.id); }
+  if (a === 'replock') return toast('Replays são liberados com ' + REPLAY_MIN + ' troféus na conta');
+  if (a === 'replay') { if (!canRep()) return toast('Replays são liberados com ' + REPLAY_MIN + ' troféus na conta'); const m = await import('./replay_ui.js'); return m.openReplay(net, b.dataset.id); }
   if (a === 'account') return import('./moderation_ui.js').then(m => m.accountStatus(net));
   const act = async (path, body, ok, again) => { b.disabled = true; const r = await call(path, body); b.disabled = false; if (r) { if (r.me) { st.me = r.me; drawTop(); drawSide(); } const g = gotText(r.got); toast(ok ? ok + (g ? ': ' + g : '') : g || 'Pronto'); if (r.unlocked && r.unlocked.length) toast('Nível de maestria! ' + r.unlocked.map(u => gotText(u.got)).join(' · ')); again && again(); } return r; };
   if (a === 'claimM') { const id = b.dataset.id, xp = id[0] === 'd' ? 40 : id[0] === 'w' ? 150 : 500; return act('claim', { kind: 'mission', id }, `Missão resgatada · +${xp} XP do Passe`, tMis).then(ok => { if (ok && window.cyberAddPassXP) window.cyberAddPassXP(xp); }); }

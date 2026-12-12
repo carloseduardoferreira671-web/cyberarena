@@ -139,7 +139,7 @@ const activeCount = (r, ms) => { let n = 0; for (const m of r.members.values()) 
 const chatGuard = (p, text) => { const u = mod.isMuted(p); if (u) throw new HttpError(403, 'Você está silenciado até ' + new Date(u).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + ' (BRT)'); mod.logChat(p, text, 'grupo'); };
 const social = createSocial({ players, rooms, live, rankOf, levelOf, markDirty: () => { dirty = true; }, HttpError, cleanText, cleanCode, chatGuard });
 let replaysRef = null;
-const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf, replayAlive: id => !!(replaysRef && replaysRef.has(id)) });
+const ranking = createRanking({ players, markDirty: () => { dirty = true; }, rankOf, levelOf, replayAlive: id => !!(replaysRef && replaysRef.has(id)), pendingRoom: id => { const r = rooms.get(id); return !!(r && r.mode === 'battle' && !r.replayDone); } });
 /* moderação: casos/auditoria/apelos ficam em moddata.json (e no Redis, se ligado). Painel: /admin com ADMIN_TOKEN (24+ caracteres) no ambiente. */
 const mod = createModeration({ players, markDirty: () => { dirty = true; }, sid: p => String(p.id).slice(0, 8), adminToken: process.env.ADMIN_TOKEN || '',
   persist: store.docPersist('mod', { fileName: 'moddata.json', legacyKey: RKEY + ':mod',
@@ -287,7 +287,7 @@ function finish(p, body) {
   const base = TROPHY_TABLE[placement] + 2 * kills, xpBase = 40 + 15 * kills + 6 * (17 - placement);
   const x = ranking.onMatch(p, { ranked: !!r.ranked, placement, kills, base, xpBase, humans: Math.max(1, activeCount(r, 20000)), extra: { dur: Math.max(0, Math.round((nowMs() - r.start_at) / 1000)), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) } });   // streak, boosts, escudo, maestria, missões e histórico
   clubs.onMatch(p, { placement, kills });
-  if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: nowMs() + REPLAY_TTL };   // replay disponível ~30 s após o fim da partida
+  if (p.hist[0] && p.hist[0].t >= t - 5000) { p.hist[0].rep = { id: r.id, exp: nowMs() + REPLAY_TTL }; if (r.mode === 'battle' && !r.replayDone) p.hist[0].pend = r.id; }   // replay disponível ~30 s após o fim da partida
   const trophiesDelta = x.trophiesDelta, xpGain = x.xpGain;
   p.xp += xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
   p.best_placement = Math.min(p.best_placement ?? 99, placement); dirty = true;
@@ -358,7 +358,7 @@ async function api(req, res, route) {
     if (route === 'replay' && req.method === 'GET') {
       const id = new URL(req.url, 'http://x').searchParams.get('id') || ''; if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw new HttpError(400, 'Replay inválido');
       const buf = await replays.get(id); if (!buf) throw new HttpError(404, 'Replay não encontrado ou expirado (guardamos por 7 dias)');
-      res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cache-control': 'public, max-age=600', ...CORS }); return res.end(buf);
+      let raw; try { raw = zlib.gunzipSync(buf); } catch (_) { throw new HttpError(404, 'Replay corrompido'); } res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...CORS }); return res.end(raw);
     }
     if (route === 'player' && req.method === 'GET') {
       const r = ranking.publicProfile(new URL(req.url, 'http://x').searchParams.get('id') || ''); if (!r) throw new HttpError(404, 'Jogador não encontrado'); return send(res, 200, r);

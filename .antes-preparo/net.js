@@ -116,7 +116,7 @@ export class Net {
   post(path, body) { return this._post(path, body); }
   /* sistema competitivo (rank/*): null se estiver offline */
   async rk(path, body) { if (!this.online) return null; try { return await this._post('rank/' + path, body || {}); } catch (e) { if (!e.status) this.online = false; throw e; } }
-  async replay(id) { if (!this.online) return null; try { const r = await fetch(API + 'replay?id=' + encodeURIComponent(id)); if (!r.ok) { const j = await r.json().catch(() => ({})); return { error: j.error || 'Replay indisponível' }; } return await r.json(); } catch (_) { return { error: 'Sem conexão' }; } }
+  async replay(id) { if (!this.online) return { error: 'Sem conexão' }; let r; try { r = await fetch(API + 'replay?id=' + encodeURIComponent(id), { cache: 'no-store' }); } catch (_) { return { error: 'Sem conexão' }; } if (!r.ok) { const j = await r.json().catch(() => ({})); return { error: j.error || 'Replay indisponível' }; } try { return await r.json(); } catch (_) { return { error: 'Replay indisponível (arquivo inválido)' }; } }   // v264: separa 'sem conexão' de replay inexistente/corrompido
   async publicPlayer(id) { if (!this.online) return null; try { const r = await fetch(API + 'player?id=' + encodeURIComponent(id)); return r.ok ? await r.json() : null; } catch (_) { return null; } }   // chamadas avulsas (amigos/grupo do lobby)
   async queue({ mode, code, party, ranked, ts }) {
     this.mode = mode;

@@ -65,7 +65,7 @@ async function more(add) {
 /* ---------- partidas ---------- */
 function tHist() {
   const r = st.r;
-  ui.body().innerHTML = `<div class="ax-h"><b>SUAS PARTIDAS RANQUEADAS</b><small>replays ficam 7 dias</small></div>` + (r.recent.length ? r.recent.map(x => `<div class="ax-hi"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl}</b><br><small>${x.k} abates · ${x.h > 1 ? x.h + ' jogadores reais · ' : ''}${ago(x.t)} atrás</small></span>${x.rep ? `<button class="ax-btn s" data-a="replay" data-id="${esc(x.rep)}">▶ REPLAY</button>` : '<span></span>'}<span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d} RP<small>${x.rp} RP</small></span></div>`).join('') : '<div class="ax-note">Nenhuma partida ranqueada ainda. Toque em JOGAR RANQUEADA!</div>');
+  ui.body().innerHTML = `<div class="ax-h"><b>SUAS PARTIDAS RANQUEADAS</b><small>replays ficam 7 dias</small></div>` + (r.recent.length ? r.recent.map(x => `<div class="ax-hi"><span class="ax-pl ${x.pl === 1 ? 'w' : x.pl <= 3 ? 't' : ''}">#${x.pl}</span><span><b style="font-size:12px">${x.pl === 1 ? 'Vitória' : 'Colocação #' + x.pl}</b><br><small>${x.k} abates · ${ago(x.t)} atrás</small></span>${x.rep ? (((st.me && st.me.trophies) | 0) >= 100 ? `<button class="ax-btn s" data-a="replay" data-id="${esc(x.rep)}">▶ REPLAY</button>` : '<button class="ax-btn s" data-a="replock" style="opacity:.6">🔒 100 🏆</button>') : '<span></span>'}<span class="ax-d ${x.d >= 0 ? 'up' : 'dn'}">${x.d >= 0 ? '+' : ''}${x.d} RP<small>${x.rp} RP</small></span></div>`).join('') : '<div class="ax-note">Nenhuma partida ranqueada ainda. Toque em JOGAR RANQUEADA!</div>');
 }
 
 /* ---------- regras ---------- */
@@ -87,6 +87,7 @@ async function onClick(e) {
   if (a === 'play') { if (window.startRanked) window.startRanked(); return; }
   if (a === 'bscope') { st.bscope = b.dataset.s; return tTop(); }
   if (a === 'more') { b.textContent = 'Carregando…'; return more(true); }
-  if (a === 'replay') { const m = await import('./replay_ui.js'); return m.openReplay(net, b.dataset.id); }
+  if (a === 'replock') return toast('Replays são liberados com 100 troféus na conta');
+  if (a === 'replay') { if (((st.me && st.me.trophies) | 0) < 100) return toast('Replays são liberados com 100 troféus na conta'); const m = await import('./replay_ui.js'); return m.openReplay(net, b.dataset.id); }
   if (a === 'claim' || a === 'claimall') { b.disabled = true; const r = await call('claim', a === 'claim' ? { kind: 'rtier', id: +b.dataset.i } : { kind: 'rtierAll' }); b.disabled = false; if (r) { toast('Coletado: ' + gotText(r.got)); await refresh(); tPath(); } }
 }

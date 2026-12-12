@@ -5,6 +5,7 @@ import { createRanking, RANKED_UNLOCK } from './ranking.mjs';
 import { createModeration } from './moderation.mjs';
 import { createClubs } from './clubs.mjs';
 import { createReplays, REPLAY_TTL } from './replays.mjs';
+import zlib from 'node:zlib';
 import { createSupport } from './support.mjs';
 import adminHtml from './admin.html';
 
@@ -127,7 +128,7 @@ export class CyberArenaHub extends DurableObject {
         write: async str => { if (this.remoteOn) await this.redisCmd(['SET', this.RKEY + ':mod', str], 8000); },
       },
     });
-    this.ranking = createRanking({ players: this.players, markDirty, rankOf, levelOf, replayAlive: id => !!(this.replays && this.replays.has(id)) });
+    this.ranking = createRanking({ players: this.players, markDirty, rankOf, levelOf, replayAlive: id => !!(this.replays && this.replays.has(id)), pendingRoom: id => { const r = this.rooms && this.rooms.get(id); return !!(r && r.mode === 'battle' && !r.replayDone); } });
     this.clubs = createClubs({
       players: this.players, markDirty, ranking: this.ranking, mod: this.mod,
       sid: p => String(p.id).slice(0, 8), HttpError, cleanText,
@@ -413,7 +414,7 @@ export class CyberArenaHub extends DurableObject {
       extra: { dur: Math.max(0, Math.round((Date.now() - r.start_at) / 1000)), md: r.ranked ? 'ranked' : (r.code ? 'code' : 'battle'), ...(TS > 1 ? { ts: TS } : {}), ...(r.bm ? { hb: 1 } : {}), rm: r.id.slice(0, 8), ...(others.length ? { w: others } : {}) },
     });
     this.clubs.onMatch(p, { placement, kills });
-    if (p.hist[0] && p.hist[0].t >= t - 5000) p.hist[0].rep = { id: r.id, exp: Date.now() + REPLAY_TTL };
+    if (p.hist[0] && p.hist[0].t >= t - 5000) { p.hist[0].rep = { id: r.id, exp: Date.now() + REPLAY_TTL }; if (r.mode === 'battle' && !r.replayDone) p.hist[0].pend = r.id; }   // v264: a partida só entra no histórico (com replay) quando ela TERMINA, como no Brawl Stars
     p.xp += x.xpGain; p.wins += placement === 1 ? 1 : 0; p.kills += kills; p.matches++;
     p.best_placement = Math.min(p.best_placement ?? 99, placement); this.dirty = true;
     if (!r.bm && !r.code) p.lossRun = seq > 8 ? Math.min(3, (p.lossRun | 0) + 1) : 0;   // derrota = ficar na metade de baixo
@@ -559,7 +560,8 @@ export class CyberArenaHub extends DurableObject {
       if (route === 'replay' && request.method === 'GET') {
         const id = url.searchParams.get('id') || ''; if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw new HttpError(400, 'Replay inválido');
         const buf = await this.replays.get(id); if (!buf) throw new HttpError(404, 'Replay não encontrado ou expirado');
-        return new Response(buf, { status: 200, headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cache-control': 'public, max-age=600', ...CORS } });
+        let raw; try { raw = zlib.gunzipSync(buf); } catch (_) { raw = null; } if (!raw) throw new HttpError(404, 'Replay corrompido');   // v264: entrega JSON puro (o gzip com content-encoding fazia o app mostrar "sem conexão" em alguns aparelhos)
+        return new Response(raw, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...CORS } });
       }
       if (route === 'player' && request.method === 'GET') {
         const r = this.ranking.publicProfile(url.searchParams.get('id') || ''); if (!r) throw new HttpError(404, 'Jogador não encontrado');

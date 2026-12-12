@@ -8,7 +8,7 @@ import { createReplays, REPLAY_TTL } from './replays.mjs';
 import { createSupport } from './support.mjs';
 import adminHtml from './admin.html';
 
-const MAX_PLAYERS = 16, BATTLE_MS = 8 * 60 * 1000;
+const MAX_PLAYERS = 16, BATTLE_MS = 10 * 60 * 1000;
 const TROPHY_TABLE = [0, 32, 24, 18, 13, 8, 8, 4, 4, 0, 0, -4, -4, -7, -7, -10, -10];
 const CORS = {
   'access-control-allow-origin': '*',

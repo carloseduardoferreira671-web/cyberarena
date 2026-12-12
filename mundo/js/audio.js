@@ -180,6 +180,7 @@ export class Audio {
   tone(dst, t, dur, f0, f1, type = 'sine', g0 = .5, attack = .005) { const c = this.ctx, o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur); const g = c.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(g0, t + attack); g.gain.exponentialRampToValueAtTime(.0001, t + dur); o.connect(g); g.connect(dst); o.start(t); o.stop(t + dur + .05); }
   /* sons de carne, sangue e osso (estilo luta realista) */
   thud(o, t, f0, f1, dur, g) { this.tone(o, t, dur, f0, f1, 'sine', g, .002); this.noise(o, t, dur * .7, 420, 70, .7, 'lowpass', g * .9); }
+  crackle(o, t, g = .5) { const f = 2200 + Math.random() * 3500; this.noise(o, t, .012 + Math.random() * .02, f, f * .45, 2.2, 'bandpass', g); if (Math.random() < .4) this.noise(o, t + .004, .03, 500 + Math.random() * 500, 200, 1.2, 'lowpass', g * .5); }
   crack(o, t, g = .5) { this.noise(o, t, .035, 1500, 600, 1.4, 'bandpass', g); this.noise(o, t + .015, .03, 1000, 400, 1.6, 'bandpass', g * .7); }
   squelch(o, t, dur = .25, g = .5) { for (let i = 0; i < 3; i++) this.noise(o, t + i * dur / 4, dur / 3, 380 + Math.random() * 260, 260 + Math.random() * 300, 1.6, 'lowpass', g * (1 - i * .2)); }
   splat(o, t, g = .6) { this.noise(o, t, .3, 900, 160, .8, 'lowpass', g); this.squelch(o, t + .03, .26, g * .7); }
@@ -349,6 +350,11 @@ export class Audio {
         const f0 = 1700 + 1100 * Math.min(1.2, k) + Math.random() * 900, n = 3 + (Math.random() * 3 | 0);
         for (let i = 0; i < n; i++) this.noise(o, t + i * (.022 + Math.random() * .035), .08 + Math.random() * .09, f0 * (1 + Math.random() * .5), f0 * (.55 + Math.random() * .3), 1.1 + Math.random() * 1.2, 'bandpass', .2 * (.55 + Math.random() * .6));
         this.noise(o, t, .22, 4200, 2600, .8, 'highpass', .06 * Math.min(1.2, k)); break; }
+      /* v259 · fogo: ignição (sopro + estalos), crepitar (estalinhos secos), rugido de chama e galho quebrando */
+      case 'ignite': this.noise(o, t, .9, 250, 2400, 1.1, 'bandpass', .7); this.noise(o, t + .1, .7, 900, 200, .8, 'lowpass', .8); for (let i = 0; i < 5; i++) this.crackle(o, t + .05 + i * .07 + Math.random() * .05, .5); break;
+      case 'crackle': { const n = 1 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) this.crackle(o, t + i * (.02 + Math.random() * .05), (.35 + Math.random() * .5) * k); break; }
+      case 'fireRoar': this.noise(o, t, .7, 380, 700, .7, 'bandpass', .5 * k); this.noise(o, t + .02, .6, 160, 260, .6, 'lowpass', .75 * k); this.noise(o, t + .1, .5, 3800, 5200, .8, 'highpass', .06 * k); break;
+      case 'branchSnap': this.crack(o, t, .9); this.crack(o, t + .03, .6); this.thud(o, t + .05, 150, 55, .25, .6); this.noise(o, t + .06, .5, 900, 200, .9, 'lowpass', .5); break;
       case 'splash': this.noise(o, t, .5, 700, 3000, .8, 'bandpass', .8); this.noise(o, t + .05, .4, 3000, 900, 1, 'bandpass', .4); break;
       case 'vault': this.grunt(o, t, 190, .14, .2); this.tone(o, t + .15, .1, 150, 70, 'sine', .4); break;
       case 'death': this.grunt(o, t, 230, .7, .35); this.splat(o, t + .1, .8); this.squelch(o, t + .2, .5, .6); this.thud(o, t + .75, 80, 28, .4, .8); this.splat(o, t + .8, .5); break;

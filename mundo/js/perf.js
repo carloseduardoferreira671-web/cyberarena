@@ -70,7 +70,7 @@ export function detectDevice() {
   const gl = probeGL(), mem = navigator.deviceMemory || 0, cores = navigator.hardwareConcurrency || 0;
   let profile = classify({ touch, gpu: gl.gpu, mem, cores });
   const force = URLQ.get('perf');
-  if (force && (PROFILES.includes(force) || force === 'desktop')) profile = force;
+  if (force && (PROFILES.includes(force) || force === 'desktop' || force === 'unleashed')) profile = force;
   else {   // teste de fluidez do tutorial (probe=1) e resultado guardado (gfxproof=max)
     let proof = ''; try { proof = localStorage.getItem('cyberarena.gfxproof') || ''; } catch (e) { }
     const hopeless = gpuClass(gl.gpu) === 0 && (/swiftshader|llvmpipe|software/i.test(gl.gpu) || (mem > 0 && mem <= 2));

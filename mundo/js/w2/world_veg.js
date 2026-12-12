@@ -114,6 +114,8 @@ export async function buildVegetation(ctx) {
   const rockMat = new THREE.MeshStandardMaterial({ ...tex.rock, color: 0xc8c0b4, roughness: 1 });
 
   /* ---------- distribuição ---------- */
+  /* v259: pedra em encosta afunda até o ponto mais baixo da base (antes ficava pairando no lado de baixo) */
+  const lowG = (x, z, s) => { let m = heightAt(x, z); const c = m; for (let k = 0; k < 8; k++) { const a = k * .785; m = Math.min(m, heightAt(x + Math.cos(a) * s * .85, z + Math.sin(a) * s * .85)); } return Math.max(m, c - 1.4 * s); };
   const trees = [], pines = [], oaks = [], bushes = [], rocks = [], flowers = [], canopies = [];
   const ix0 = Math.floor(-(W.HX + W.EXT + 4) / CW.CS), ix1 = Math.ceil((W.HX + W.EXT + 4) / CW.CS), iz0 = Math.floor(-(W.HZ + W.EXT + 4) / CW.CS), iz1 = Math.ceil((W.HZ + W.EXT + 4) / CW.CS);
   const bush3 = Q === 0 ? 0.6 : 1, TREE_SC = .66;   // v252: árvores menores (proporção com o personagem)
@@ -128,13 +130,13 @@ export async function buildVegetation(ctx) {
         tit.sol = phys.add({ type: 'circle', x, z, r, y0: y - 1, y1: y + 9 * s });
         tit.canopy = phys.add({ type: 'circle', x, z, r: (o.t === 'pine' ? 2.2 : 2.5) * s, y0: y + (o.t === 'pine' ? 2.5 : 3.1) * s, y1: y + 9 * s, noRay: true });   // v248: a copa também é sólida (folhas não atravessam); tiros passam
       } else if (o.t === 'bush') { if ((o.seed % 100) / 100 < bush3) bushes.push({ x, y: y - 0.05, z, s: o.s * 1.15, ry: (o.seed % 628) / 100 }); }
-      else if (o.t === 'rock') { const s = o.s * 0.9 * S; const rit = { x, y: y - 0.25 * s, z, s, ry: (o.seed % 628) / 100, sy: 0.8 + (o.seed % 50) / 100, kind: 'rock' }; rocks.push(rit); const top = y + s * 0.6; rit.sol = phys.add({ type: 'circle', x, z, r: s * 0.85, y0: y - 1, y1: top, vault: top - y < 1.3, floor: true }); }
+      else if (o.t === 'rock') { const s = o.s * 0.9 * S; const rit = { x, y: lowG(x, z, s) - 0.25 * s, z, s, ry: (o.seed % 628) / 100, sy: 0.8 + (o.seed % 50) / 100, kind: 'rock' }; rocks.push(rit); const top = y + s * 0.6; rit.sol = phys.add({ type: 'circle', x, z, r: s * 0.85, y0: y - 1, y1: top, vault: top - y < 1.3, floor: true }); }
       else if (o.t === 'flowers') { const r = CW.mulberry32(o.seed); const pal = [[0.9, 0.2, 0.25], [0.95, 0.85, 0.2], [0.85, 0.85, 0.95], [0.6, 0.3, 0.9], [1, 0.5, 0.15]], col = pal[(r() * pal.length) | 0];
         for (let i = 0; i < o.n; i++) { const fx = x + (r() - 0.5) * 3, fz = z + (r() - 0.5) * 3; flowers.push({ x: fx, y: heightAt(fx, fz) - 0.02, z: fz, s: 0.8 + r() * 0.6, ry: r() * 6.28, col }); } }
     }
     if (ix % 12 === 0) { ctx.prog(0.6 + 0.2 * (ix - ix0) / (ix1 - ix0), 'Plantando a floresta'); await yieldUI(); }
   }
-  for (const c of CW.crags) { const x = c.x * S, z = c.z * S, y = heightAt(x, z), s = c.s * S * 0.75; if ((c.seed % 3) === 0) continue; rocks.push({ x, y: y - 0.45 * s, z, s: s * 0.8, ry: (c.seed % 628) / 100, sy: 1.1 }); phys.add({ type: 'circle', x, z, r: s * 0.8, y0: y - 1, y1: y + s * 0.6, floor: true }); }
+  for (const c of CW.crags) { const x = c.x * S, z = c.z * S, y = heightAt(x, z), s = c.s * S * 0.75; if ((c.seed % 3) === 0) continue; rocks.push({ x, y: lowG(x, z, s * 0.8) - 0.45 * s, z, s: s * 0.8, ry: (c.seed % 628) / 100, sy: 1.1 }); phys.add({ type: 'circle', x, z, r: s * 0.8, y0: y - 1, y1: y + s * 0.6, floor: true }); }
   const wheat = [];
   for (const f of CW.LAYOUT.fields) { const r = CW.mulberry32(f.x0 * 31 + f.z0); for (let z = f.z0 * S + 0.6; z < f.z1 * S - 0.3; z += 0.95) for (let x = f.x0 * S + 0.4; x < f.x1 * S - 0.3; x += 0.7) { const jx = x + (r() - 0.5) * 0.2, jz = z + (r() - 0.5) * 0.2; wheat.push({ x: jx, y: heightAt(jx, jz) - 0.05, z: jz, s: 0.9 + r() * 0.3, ry: r() * 6.28 }); } }
 
@@ -302,8 +304,8 @@ export async function buildVegetation(ctx) {
       const sets = [['near', 36, true], ['mid', 36, false], ['far2', 90, false]].slice(0, ULTRA ? 1 : Q >= 2 ? 3 : 2);
       sets.forEach(([name, ch, sh], k) => {
         const o = { ch, band: BANDS[name], shadow: sh };
-        instanced(pl, P[k].trunk, null, barkB[name], o); instanced(pl, P[k].cards, null, pineCardB[name], { ...o, shadow: name === 'near' && Q >= 2, recv: false });   // v257: cartões de agulhas NÃO recebem sombra (a sombra de cartão recortado no mapa de sombra vira quadrados de ~3–5 cm = o "quadriculado"); o escurecimento já vem da cor por cartão
-        instanced(ol, O[k].trunk, null, barkB[name], o); instanced(ol, O[k].cards, null, oakCardB[name], { ...o, shadow: name === 'near' && Q >= 2, recv: false });
+        instanced(pl, P[k].trunk, null, barkB[name], o); instanced(pl, P[k].cards, null, pineCardB[name], { ...o, shadow: name === 'near' && Q >= 1, recv: false });   // v257: cartões de agulhas NÃO recebem sombra (a sombra de cartão recortado no mapa de sombra vira quadrados de ~3–5 cm = o "quadriculado"); o escurecimento já vem da cor por cartão
+        instanced(ol, O[k].trunk, null, barkB[name], o); instanced(ol, O[k].cards, null, oakCardB[name], { ...o, shadow: name === 'near' && Q >= 1, recv: false });
       });
       instanced(pl, pineBoard, null, pineBoardMat, { ch: 140, band: bBand, shadow: false }); instanced(ol, oakBoard, null, oakBoardMat, { ch: 140, band: bBand, shadow: false });
     }
@@ -385,18 +387,19 @@ export async function buildVegetation(ctx) {
     const off = new Float32Array(GN * 3), r = CW.mulberry32(55);
     for (let i = 0; i < GN; i++) { off[i * 3] = r() * GR * 2; off[i * 3 + 1] = r() * GR * 2; off[i * 3 + 2] = r(); }
     g.setAttribute('aOff', new THREE.InstancedBufferAttribute(off, 3)); g.instanceCount = GN;
+    const GSH = !!globalThis.__SHADOWS && Q >= 1;   // v259: a grama também RECEBE a sombra real (árvore, personagem, pedra) — usa os mesmos trechos de sombra do three
     const mat = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
-      vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
+      side: THREE.DoubleSide, fog: true, lights: GSH,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, ...(GSH ? [THREE.UniformsLib.lights] : []), { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
+      vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + (GSH ? '#include <shadowmap_pars_vertex>\n' : '') + NOISE_GLSL + WIND_GLSL + `
         attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun; uniform vec4 uWet[24]; ${HOT_GLSL}
-        varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt;
+        varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt; varying float vBp;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
           vec2 uv = (wp - uDom.xy) / uDom.zw; float gh = texture2D(uH, uv).r; vec4 mk = texture2D(uM, uv);
           float r = aOff.z, dist = length(wp - uFocus);
           float keep = step(r, mk.r * 1.05 - .05) * (1. - smoothstep(uR * .65, uR, dist));
-          float hgt = (.32 + .45 * fract(r * 7.31) + mk.b * .25) * keep;
+          float hgt = (.32 + .45 * fract(r * 7.31) + mk.b * .25) * keep; float bpg = burnMapAt(wp); hgt *= 1. - smoothstep(.12, .75, bpg) * .93; vBp = bpg;
           float ang = r * 81.7, t = position.y;
           vec3 local = vec3(position.x * cos(ang), 0., position.x * sin(ang));
           vec3 base = vec3(wp.x, gh - .03, wp.y);
@@ -412,18 +415,19 @@ export async function buildVegetation(ctx) {
           vTr = pow(max(dot(-normalize(cameraPosition - w), uSun), 0.), 4.);   /* luz que atravessa a lâmina (contra-luz) */
           vB = blastBurn(base); vWt = 0.; ${Q >= 1 ? 'for (int i = 0; i < 24; i++) { vec4 wq = uWet[i]; if (wq.w > .002) vWt = max(vWt, wq.w * smoothstep(wq.z, wq.z * .5, length(base.xz - wq.xy))); }' : ''} vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
           vec4 mvPosition = viewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mvPosition;
+          ${GSH ? 'vec4 worldPosition = vec4(w, 1.); vec3 transformedNormal = normalMatrix * vec3(0., 1., 0.);\n#include <shadowmap_vertex>' : ''}
           #include <fog_vertex>
         }`,
-      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + `varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt;
+      fragmentShader: '#include <common>\n#include <fog_pars_fragment>\n' + (GSH ? '#include <packing>\n#include <lights_pars_begin>\n#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>\n' : '') + `varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt; varying float vBp;
         void main(){ float bv = fract(vR * 13.7), dry = smoothstep(.72, 1., fract(vR * 5.3));   /* v253: variação por folha, base sombreada e pontas secas = grama menos "de desenho" */
-          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); c += vec3(.32, .46, .06) * vTr * vT * .75; c *= 1. - .85 * vB; c *= 1. - .3 * vWt; c += vec3(.05,.07,.08) * vWt * vT * vL; c = mix(c, vec3(dot(c, vec3(.3,.5,.2))) * .15, smoothstep(.25, .7, vB)); c += vec3(.5,.12,.01) * max(0., vB - .6) * vT; gl_FragColor = vec4(c, 1.);
+          vec3 c = vC * (vL * 1.25 + .25) * (.8 + .4 * bv) * mix(.5, 1., smoothstep(0., .45, vT)); c += vec3(.06,.08,.02) * vT * vT; c = mix(c, c * vec3(1.35,1.15,.6) + vec3(.03,.025,0.), dry * vT * .8); c += vec3(.32, .46, .06) * vTr * vT * .75; c = mix(c, vec3(.05, .045, .04) * (.7 + bv * .8), smoothstep(.08, .6, vBp)); c *= 1. - .85 * vB; c *= 1. - .3 * vWt; c += vec3(.05,.07,.08) * vWt * vT * vL; c = mix(c, vec3(dot(c, vec3(.3,.5,.2))) * .15, smoothstep(.25, .7, vB)); c += vec3(.5,.12,.01) * max(0., vB - .6) * vT; ${GSH ? 'float shw = getShadowMask(); c *= mix(vec3(.4, .45, .55), vec3(1.), shw);' : ''} gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`
     });
-    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uWet: U.uWet, uHot: U.uHot, uSmog: U.uSmog, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
-    const grass = new THREE.Mesh(g, mat); grass.frustumCulled = false; scene.add(grass);
+    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uWet: U.uWet, uHot: U.uHot, uSmog: U.uSmog, uBlast: U.uBlast, uBlastD: U.uBlastD, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
+    const grass = new THREE.Mesh(g, mat); grass.frustumCulled = false; grass.receiveShadow = GSH; scene.add(grass);
     ctx.grass = { mat, geo: g, base: GN };
   }
 
@@ -475,7 +479,7 @@ export async function buildVegetation(ctx) {
           #include <fog_fragment>
         }`
     });
-    Object.assign(fmat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
+    Object.assign(fmat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uBlast: U.uBlast, uBlastD: U.uBlastD, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
     const fl = new THREE.Mesh(fg, fmat); fl.frustumCulled = false; scene.add(fl); ctx.flowersGPU = { mat: fmat, geo: fg, base: FN };
   }
 

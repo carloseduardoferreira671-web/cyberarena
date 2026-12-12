@@ -69,6 +69,8 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   /* ---------- texturas de altura e máscara (para grama, água e vegetação na GPU) ---------- */
   prog(0.05, 'Gerando terreno');
   const HW = Math.ceil(DOM.w), HH = Math.ceil(DOM.h), hData = new Uint16Array(HW * HH), mData = new Uint8Array(HW * HH * 4), hF = new Float32Array(HW * HH);
+  const fData = new Uint8Array(HW * HH * 4), bData = new Uint8Array(HW * HH); for (let q = 0; q < HW * HH; q++) { fData[q * 4] = 128; fData[q * 4 + 1] = 128; }   // v259: fluxo dos rios (RG = direção, B = distância ao centro) e mapa permanente de queimado
+  const rivById = {}; for (const r of CW.rivers) rivById[r.id] = r;
   const T = L.temple, TC = { x: T.x * S, z: T.z * S }, TH = CW.TF, tRot = Math.atan2(TH.s, TH.c);
   const tLocal = (x, z) => { const dx = x - TC.x, dz = z - TC.z; return [dx * TH.c - dz * TH.s, dx * TH.s + dz * TH.c]; };
   const tWorld = (lx, lz) => [TC.x + lx * TH.c + lz * TH.s, TC.z - lx * TH.s + lz * TH.c];
@@ -95,11 +97,15 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
       if (ri && ri.t < 1.3) g = 0; if (CW.campDist(bx, bz) < 4.6) g *= 0.2;
       for (const sp of spots) { const dd = Math.hypot(x - sp[0], z - sp[1]); if (dd < sp[2]) g *= CW.smooth(sp[2] * 0.5, sp[2], dd); }
       for (const q of tentL) if (Math.hypot(x - q.x, z - q.z) < q.R * 1.1 + 3.5) { g = 0; break; }
+      if (ri && ri.t < 2.2) { const R = rivById[ri.id]; if (R) { const a = R.d[ri.i], b = R.d[Math.min(R.d.length - 1, ri.i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; fData[k * 4] = (dx / L * .5 + .5) * 255; fData[k * 4 + 1] = (dz / L * .5 + .5) * 255; fData[k * 4 + 2] = Math.min(1, ri.t / 1.3) * 255; fData[k * 4 + 3] = 255; } }
       mData[k * 4] = g * 255; mData[k * 4 + 1] = CW.forestDensity(bx, bz) * 255; mData[k * 4 + 2] = CW.meadow(bx, bz) * 255; mData[k * 4 + 3] = road * 255;
     }
     if (j % 40 === 0) { prog(0.05 + 0.15 * j / HH, 'Gerando terreno'); await yieldUI(); }
   }
   const heightTex = new THREE.DataTexture(hData, HW, HH, THREE.RedFormat, THREE.HalfFloatType); heightTex.magFilter = heightTex.minFilter = THREE.LinearFilter; heightTex.needsUpdate = true;
+  const flowTex = new THREE.DataTexture(fData, HW, HH, THREE.RGBAFormat, THREE.UnsignedByteType); flowTex.magFilter = flowTex.minFilter = THREE.LinearFilter; flowTex.needsUpdate = true;
+  const burnTex = new THREE.DataTexture(bData, HW, HH, THREE.RedFormat, THREE.UnsignedByteType); burnTex.magFilter = burnTex.minFilter = THREE.LinearFilter; burnTex.needsUpdate = true; let burnDirty = false, burnT = 0;
+  U.uBurnMap = { value: burnTex }; U.uBurnDom = { value: new THREE.Vector4(DOM.minX, DOM.minZ, HW, HH) };
   const maskTex = new THREE.DataTexture(mData, HW, HH, THREE.RGBAFormat); maskTex.magFilter = maskTex.minFilter = THREE.LinearFilter; maskTex.needsUpdate = true;
   const uDomain = { value: new THREE.Vector4(DOM.minX, DOM.minZ, HW, HH) };
   const hFast = (x, z) => { const i = Math.max(0, Math.min(HW - 1, Math.floor(x - DOM.minX))), j = Math.max(0, Math.min(HH - 1, Math.floor(z - DOM.minZ))); return hF[j * HW + i]; };
@@ -204,19 +210,20 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         uGrass: { value: (tex.grass || tex.tiles).map }, uDirt: { value: (tex.dirt || tex.tiles).map },
         uGrassN: { value: (tex.grass || tex.tiles).normalMap || flatN }, uDirtN: { value: (tex.dirt || tex.tiles).normalMap || flatN },
         uRockN: { value: tex.rock.normalMap || flatN }, uCaus: { value: tex.caustic ? tex.caustic.map : flatN }, uHasCaus: { value: tex.caustic ? 1 : 0 }, uCobN: { value: tex.tiles.normalMap || flatN }, uDecal: { value: tex.decal ? tex.decal.map : flatN }, uHasDecal: { value: tex.decal ? 1 : 0 },
-        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uHot: U.uHot, uSmog: U.uSmog, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
+        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uHot: U.uHot, uSmog: U.uSmog, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
         attribute vec4 aMask; attribute vec2 aMask2; varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         vMask = aMask; vMask2 = aMask2; vW = (modelMatrix * vec4(position,1.)).xyz; vNw = normal;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         uniform sampler2D uPhG, uPhS; uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt, uGrassN, uDirtN, uRockN, uCobN; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D uCaus, uDecal, uRP, uAP;
-        float wGr, wRo, wDi, wCo, wetK; vec2 nG, nR, nD, nC; uniform vec4 uWet[24];
+        float wGr, wRo, wDi, wCo, wetK; vec2 nG, nR, nD, nC; uniform vec4 uWet[24]; uniform sampler2D uBurnMap; uniform vec4 uBurnDom;
         varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;` + HOT_GLSL + NOISE_GLSL)
         .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 p = vW.xz;
         wetK = 0.; for (int i = 0; i < ${ultra ? 8 : 24}; i++) { vec4 wq = uWet[i]; if (wq.w > .002) { float dd = length(p - wq.xy) + (vnoise(p * 1.6 + float(i) * 3.7) - .5) * wq.z * .55; wetK = max(wetK, wq.w * smoothstep(wq.z, wq.z * .45, dd)); } }
         wetK = max(wetK, smoothstep(uWaterY + .7, uWaterY + .05, vW.y) * .92);
+        float burnK = 0.; { vec2 buv = (p - uBurnDom.xy) / uBurnDom.zw + (vec2(vnoise(p * 1.1), vnoise(p * 1.1 + 9.)) - .5) * .006; burnK = smoothstep(.12, .6, texture2D(uBurnMap, buv).r); wetK *= 1. - burnK; }
         float n1 = fbm2(p * .045), n2 = fbm2(p * .21 + 5.), n3 = vnoise(p * 1.9), n4 = vnoise(p * 7.3);
         vec3 g = mix(vec3(.105,.25,.055), vec3(.2,.36,.07), smoothstep(.3,.7,n1));
         g = mix(g, vec3(.34,.38,.1), smoothstep(.55,.85,n2) * .5);
@@ -259,12 +266,13 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
           float ck = pow(1. - abs(vnoise(p * .6) * 2. - 1.), 14.) * smoothstep(.2,.7,vMask.y + vMask.x * .5 + .3) * (1. - under);
           col += vec3(1.,.32,.05) * ck * (.55 + .45 * sin(uTime * 2.3 + p.x * .7 + p.y * .4)); }` : ''}
         ${FOREST ? 'col *= vec3(.78,1.02,.8);' : ''}
-        col = pow(max(col, vec3(.001)), vec3(1. + .62 * wetK)) * (1. - wetK * (.16 + .16 * (wS + wD)));
+        { float lumW = dot(col, vec3(.3, .55, .15)); col = mix(col, vec3(lumW) * vec3(1.02, .98, .93), wetK * .35); col *= 1. - wetK * (.34 + .12 * (wS + wD)); }   // molhado: escurece SEM saturar (areia molhada = marrom-acinzentado)
+        if (burnK > .001) { float bn2 = vnoise(p * 3.3) * .6 + vnoise(p * 9.1) * .4; vec3 ash = mix(vec3(.035, .032, .03), vec3(.2, .19, .18), smoothstep(.55, .85, bn2) * .65) * (.7 + .6 * bn2); col = mix(col, ash, burnK * .94); }
         diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         { float hp = hotPoll(vW.xz); vec3 gp = vec3(dot(diffuseColor.rgb, vec3(.3, .5, .2))) * vec3(.62, .56, .5); diffuseColor.rgb = mix(diffuseColor.rgb, gp, hp * .7) * (1. - .28 * hp); }   /* v258: chão sujo de fumaça */
         float rb = .95; { float ws = wGr + wDi + wRo + wCo; if (uHasRP > .5 && ws > .001) { float rr = wGr * texture2D(uRP, p * .23).r + wDi * texture2D(uRP, p * .27).g + wRo * texture2D(uRP, p * .09).b + wCo * texture2D(uRP, p * .36).a; rb = mix(.95, clamp(rr / ws, .25, 1.), clamp(ws, 0., 1.)); } }
-        roughnessFactor = mix(rb, .35, smoothstep(uWaterY + .5, uWaterY, vW.y)); roughnessFactor = mix(roughnessFactor, .2, wetK * .85);`)
+        roughnessFactor = mix(rb, .35, smoothstep(uWaterY + .5, uWaterY, vW.y)); roughnessFactor = mix(roughnessFactor, .24, wetK * .8);`)
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         { float ws = wGr + wDi + wRo + wCo; if (uHasAP > .5 && ws > .001) { float ao = (wGr * texture2D(uAP, p * .23).r + wDi * texture2D(uAP, p * .27).g + wRo * texture2D(uAP, p * .09).b + wCo * texture2D(uAP, p * .36).a) / ws; reflectedLight.indirectDiffuse *= mix(1., ao, .85 * clamp(ws, 0., 1.)); } }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -276,7 +284,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
 
   /* ---------- água ---------- */
   prog(0.36, 'Enchendo os rios');
-  const ripples = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)); let rippleI = 0;
+  const ripples = Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, -99, 0)); let rippleI = 0;
   {
     const g = new THREE.PlaneGeometry(DOM.w, DOM.h, 1, 1); g.rotateX(-Math.PI / 2); g.translate(DOM.minX + DOM.w / 2, WATER_Y, DOM.minZ + DOM.h / 2);
     const mat = new THREE.ShaderMaterial({
@@ -288,39 +296,74 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         #include <common>
         #include <fog_pars_fragment>
         ` + NOISE_GLSL + `
-        uniform float uTime; uniform sampler2D uH; uniform vec4 uDom; uniform vec3 uSun, uTop, uHor; uniform float uWaterY; uniform vec4 uRip[8];
+        ${ultra ? '#define LQ' : ''}
+        uniform float uTime; uniform sampler2D uH, uFlow; uniform vec4 uDom; uniform vec3 uSun, uTop, uHor; uniform float uWaterY; uniform vec4 uRip[16];
         varying vec3 vW;
-        float wh(vec2 p){ return vnoise(p * .55 + uTime * vec2(.35,.22)) * .6 + vnoise(p * 1.4 - uTime * vec2(.25,.4)) * .3 + vnoise(p * 3.7 + uTime * vec2(.6,-.3)) * .12; }
+        float rdg(vec2 p){ return 1. - abs(vnoise(p) * 2. - 1.); }
+        /* altura da água no ponto p, esticada ao longo da correnteza (fd) — cristas afiadas = água de verdade, não pudim */
+        float wh(vec2 p, vec2 fd, float chop){
+          vec2 q = vec2(dot(p, fd) * .42, dot(p, vec2(-fd.y, fd.x)) * 1.05);
+          float h = rdg(q * 1.1) * .5 + rdg(q * 2.4 + 7.3) * .3 * chop;
+          #ifndef LQ
+          h += vnoise(q * 5.3 - 3.1) * .16 * chop + vnoise(p * 11. + 2.7) * .06 * chop;
+          #endif
+          return h;
+        }
         void main(){
           vec2 uv = (vW.xz - uDom.xy) / uDom.zw; float th = texture2D(uH, uv).r; float depth = uWaterY - th;
           if (depth < -.08) discard;
-          vec2 p = vW.xz; float e = .12; float h0 = wh(p);
-          vec3 n = normalize(vec3((h0 - wh(p + vec2(e,0.))) * 3.2, 1., (h0 - wh(p + vec2(0.,e))) * 3.2));
+          vec2 p = vW.xz; vec4 fl = texture2D(uFlow, uv); bool river = fl.a > .5; vec2 fd = fl.xy * 2. - 1.; float fm = river ? length(fd) : 0.; bool flow = fm > .06; fd = flow ? fd / fm : vec2(.8, .6);
+          float ce = river ? fl.b : 1.; float spd = flow ? mix(2.1, .6, ce) * clamp(fm * 1.3, 0., 1.) : 0.;
+          vec2 vel = flow ? fd * spd : vec2(.3, .2) * .6;
+          float chop = flow ? .8 + .7 * (1. - ce) : .75;
+          float ph = fract(uTime * .33), w0 = 1. - abs(2. * ph - 1.); vec2 pa = p - vel * ph * 3.1, pb = p - vel * fract(ph + .5) * 3.1; float e = .1;
+          #ifdef LQ
+          float h0 = wh(pa, fd, chop); vec2 g = vec2(h0 - wh(pa + vec2(e, 0.), fd, chop), h0 - wh(pa + vec2(0., e), fd, chop)); float hc = h0;
+          #else
+          float ha = wh(pa, fd, chop), hb = wh(pb, fd, chop);
+          vec2 ga = vec2(ha - wh(pa + vec2(e, 0.), fd, chop), ha - wh(pa + vec2(0., e), fd, chop)), gb = vec2(hb - wh(pb + vec2(e, 0.), fd, chop), hb - wh(pb + vec2(0., e), fd, chop));
+          vec2 g = mix(gb, ga, w0); float hc = mix(hb, ha, w0);
+          #endif
+          float S = flow ? 5.2 + 2.4 * (1. - ce) : 3.6;
+          vec3 n = vec3(g.x * S, 1., g.y * S);
+          /* ondulação longa que rola (vento) */
+          { vec2 d1 = vec2(.82, .57), d2 = vec2(-.36, .93); n.xz -= (d1 * cos(dot(p, d1) * .62 - uTime * 1.25) * .05 + d2 * cos(dot(p, d2) * .93 - uTime * 1.6 + 1.3) * .035); }
           float rip = 0.;
-          for (int i = 0; i < 8; i++) { vec4 R = uRip[i]; float age = uTime - R.z; if (age < 0. || age > 2.5) continue;
-            float d = length(p - R.xy); float ring = sin((d - age * 3.) * 9.) * exp(-abs(d - age * 3.) * 2.) * (1. - age / 2.5) * R.w;
-            rip += ring; n.xz += normalize(p - R.xy + 1e-4) * ring * .35; }
+          for (int i = 0; i < 16; i++) { vec4 R = uRip[i]; float age = uTime - R.z; if (age < 0. || age > 3.2) continue;
+            float d = length(p - R.xy); float rr = d - age * 2.8; float ring = sin(rr * 10.) * exp(-abs(rr) * 1.8) * (1. - age / 3.2) * R.w;
+            rip += ring; n.xz += normalize(p - R.xy + 1e-4) * ring * .42; }
           n = normalize(n);
           vec3 v = normalize(cameraPosition - vW);
-          float fres = .03 + .97 * pow(1. - max(dot(n, v), 0.), 5.);
-          vec3 r = reflect(-v, n); vec3 sky = mix(uHor, uTop, pow(max(r.y, 0.), .6));
-          float spec = pow(max(dot(r, uSun), 0.), 240.) * 6. + pow(max(dot(r, uSun), 0.), 30.) * .25;
-          vec3 shallow = vec3(.12,.42,.4), deep = vec3(.02,.1,.14);
-          vec3 body = mix(shallow, deep, smoothstep(0., 1.8, depth));
+          /* brilho de sol: micro-ondas rápidas só para o brilho */
+          vec2 mp = p * 6.7 - vel * uTime * .9; vec3 nm = normalize(n + vec3(vnoise(mp) - .5, 0., vnoise(mp + 5.3) - .5) * (.55 + .4 * chop));
+          float fres = .02 + .98 * pow(1. - max(dot(n, v), 0.), 5.);
+          vec3 r = reflect(-v, n); vec3 sky = mix(uHor, uTop, pow(max(r.y, 0.), .55));
+          { float cl = vnoise(r.xz / (r.y + .3) * 1.1 + uTime * .012) * .65 + vnoise(r.xz / (r.y + .3) * 2.6 - uTime * .02) * .35; sky = mix(sky, vec3(1.), smoothstep(.52, .8, cl) * .45 * smoothstep(0., .25, r.y)); }
+          vec3 rm = reflect(-v, nm); float sd = max(dot(rm, uSun), 0.); float spec = pow(sd, 520.) * 9. + pow(sd, 60.) * .5 + pow(max(dot(r, uSun), 0.), 24.) * .12;
+          vec3 shallow = vec3(.1, .42, .4), deep = vec3(.012, .085, .12);
+          vec3 body = mix(shallow, deep, smoothstep(0., 1.9, depth));
           ${FIRE ? 'body = mix(body, vec3(.28,.12,.06), .55);' : FOREST ? 'body = mix(body, vec3(.05,.22,.16), .5);' : ''}
-          float caus = pow(1. - abs(vnoise(p * .9 + uTime * .3) * 2. - 1.), 8.) * (1. - smoothstep(0., 1.4, depth));
-          body += vec3(.3,.45,.4) * caus * .35;
-          vec3 col = mix(body, sky, fres * .85) + vec3(1.,.95,.85) * spec;
-          float foam = (1. - smoothstep(0., .22 + .15 * vnoise(p * 2. + uTime), depth)) * (.6 + .4 * vnoise(p * 4. - uTime));
-          col = mix(col, vec3(.92,.96,.97), clamp(foam + abs(rip) * .25, 0., 1.) * .8);
-          float a = clamp(.55 + depth * .5 + fres * .4 + foam, 0., .96) * smoothstep(-.08, .03, depth);
+          /* fundo visível e luz do sol dançando nele (cáusticas deformadas pela superfície) */
+          float shl = 1. - smoothstep(0., 1.1, depth);
+          vec2 cq = p * 1.5 + n.xz * 1.3 + vel * uTime * .35; float caus = pow(rdg(cq) * rdg(cq * 1.7 + 3.1 - uTime * .12), 2.) * 1.7;
+          vec3 bed = vec3(.34, .31, .22) * (.75 + .5 * vnoise(p * 2.7)); body = mix(body, bed * (.55 + caus * .7), shl * .5);
+          body += vec3(.03, .17, .15) * smoothstep(.62, 1., hc) * .5;   /* luz atravessando as cristas */
+          vec3 col = mix(body, sky, fres * .88) + vec3(1., .95, .85) * spec;
+          /* espuma: batendo na margem (ondas que vão e voltam), nas pedras/desníveis, nas cristas da correnteza e em fios ao longo do fluxo */
+          float sh = 1. - smoothstep(0., .5, depth); float lap = sin(depth * 26. - uTime * 2.3 + vnoise(p * 1.6) * 5.) * .5 + .5;
+          float foam = (1. - smoothstep(0., .09, depth)) * .95 + sh * smoothstep(.62, .95, lap) * (.5 + .5 * vnoise(p * 4. - uTime));
+          float gr = length(vec2(dFdx(depth), dFdy(depth))); foam += smoothstep(.012, .06, gr) * (.45 + .55 * rdg(p * 3.4 - vel * uTime)) * (1. - smoothstep(.2, 1.4, depth));
+          if (flow) { float st = vnoise(vec2(dot(p, vec2(-fd.y, fd.x)) * 3.6, dot(p, fd) * .5 - uTime * spd * .55)); foam += smoothstep(.74, .92, st) * (spd / 2.1) * .45 * (1. - smoothstep(0., 1.3, depth)); foam += smoothstep(.8, .98, hc) * (1. - ce) * .3; }
+          foam = clamp(foam + abs(rip) * .35, 0., 1.);
+          col = mix(col, vec3(.93, .97, .98), foam * .85);
+          float a = clamp(.5 + depth * .5 + fres * .4 + foam, 0., .96) * smoothstep(-.08, .03, depth);
           gl_FragColor = vec4(col, a);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`
     });
-    Object.assign(mat.uniforms, { uTime: U.uTime, uH: { value: heightTex }, uDom: uDomain, uSun: { value: sunDir }, uTop: { value: skyTop }, uHor: { value: skyHor }, uWaterY: { value: WATER_Y }, uRip: { value: ripples } });
+    Object.assign(mat.uniforms, { uTime: U.uTime, uH: { value: heightTex }, uDom: uDomain, uSun: { value: sunDir }, uTop: { value: skyTop }, uHor: { value: skyHor }, uWaterY: { value: WATER_Y }, uRip: { value: ripples }, uFlow: { value: flowTex } });
     const water = new THREE.Mesh(g, mat); water.renderOrder = 2; scene.add(water);
   }
 
@@ -983,16 +1026,20 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     raycast: (o, d, m) => phys.raycast(o, d, m),
     waterAt(x, z) { const h = heightAt(x, z); if (h >= WATER_Y) return null; const g = phys.groundAt(x, z, WATER_Y + 0.1); if (g >= WATER_Y) return null; return { surfaceY: WATER_Y, depth: WATER_Y - h }; },
     /* v258: molhado — cada ponto molhado escurece, deixa brilhante e cresce/seca com o tempo */
+    /* v259: queimado PERMANENTE — carimba um disco no mapa (nível 0..1); árvores, arbustos, grama e chão leem o mesmo mapa */
+    burnStamp(x, z, r, lvl) { const i0 = Math.max(0, Math.floor(x - r - DOM.minX)), i1 = Math.min(HW - 1, Math.ceil(x + r - DOM.minX)), j0 = Math.max(0, Math.floor(z - r - DOM.minZ)), j1 = Math.min(HH - 1, Math.ceil(z + r - DOM.minZ)); const v0 = Math.max(0, Math.min(1, lvl));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const d = Math.hypot(DOM.minX + i + .5 - x, DOM.minZ + j + .5 - z) / r; if (d >= 1) continue; const f = 1 - Math.max(0, (d - .55) / .45) ** 1.6; const v = Math.round(255 * v0 * Math.max(0, f)); const k = j * HW + i; if (v > bData[k]) { bData[k] = v; burnDirty = true; } } },
+    burnAt(x, z) { const i = Math.floor(x - DOM.minX), j = Math.floor(z - DOM.minZ); if (i < 0 || j < 0 || i >= HW || j >= HH) return 0; return bData[j * HW + i] / 255; },
     addWet(x, z, r, s = 1, dur = 10) { const N = ultra ? 8 : 24; let k = -1, lo = 1e9; for (let i = 0; i < N; i++) { const w = wetS[i]; if (!w) { k = i; break; } const d = Math.hypot(w.x - x, w.z - z); if (d < w.r * .45 && r <= w.r * 1.2) { w.s = Math.max(w.s, s); w.t = Math.max(w.t, dur); w.dur = Math.max(w.dur, dur); return; } const sc = w.s * w.t; if (sc < lo) { lo = sc; k = i; } } wetS[k] = { x, z, r, s, t: dur, dur }; },
     wetAt(x, z) { let m = 0; for (const w of wetS) if (w) m = Math.max(m, w.s * Math.max(0, 1 - Math.hypot(w.x - x, w.z - z) / w.r)); return m; },
     setBlasts(list) { const A = U.uBlast.value, D = U.uBlastD.value; for (let i = 0; i < 8; i++) { const b = list[i]; if (b) { A[i].set(b.x, b.y, b.z, b.r); D[i].set(b.dx, b.dz, b.amp, b.burn); } else { A[i].set(0, -999, 0, 0); D[i].set(0, 0, 0, 0); } } },
     setInteractors(list) { const a = U.uInter.value; for (let i = 0; i < 8; i++) { const p = list[i]; if (p) a[i].set(p.x, p.y, p.z, p.r || 1.1); else a[i].set(0, -999, 0, 0); } },
     setFocus(x, z, y) { focus.set(x, z); U.uPlayer.value.set(x, (y ?? heightAt(x, z)) + 1.1, z); },
     splash(x, y, z, k = 1) {
-      ripples[rippleI].set(x, z, U.uTime.value, Math.min(1.5, k)); rippleI = (rippleI + 1) % 8;
+      ripples[rippleI].set(x, z, U.uTime.value, Math.min(1.5, k)); rippleI = (rippleI + 1) % 16;
       const n = Math.round(8 + 14 * k); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, s = (1 + Math.random() * 2.5) * k; emit(x, WATER_Y + 0.05, z, Math.cos(a) * s, 2 + Math.random() * 3.5 * k, Math.sin(a) * s, 0.6 + Math.random() * 0.4, 0.09 + Math.random() * 0.1, 0.85, 0.95, 1, 0.85, 12); }
     },
-    ripple(x, z, k = 0.4) { ripples[rippleI].set(x, z, U.uTime.value, k); rippleI = (rippleI + 1) % 8; },
+    ripple(x, z, k = 0.4) { ripples[rippleI].set(x, z, U.uTime.value, k); rippleI = (rippleI + 1) % 16; },
     dust(x, y, z, k = 1) { const n = Math.round(4 + 8 * k); for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, s = (0.4 + Math.random()) * k; emit(x, y + 0.05, z, Math.cos(a) * s, 0.3 + Math.random() * 0.8, Math.sin(a) * s, 0.7 + Math.random() * 0.5, 0.25 + Math.random() * 0.3 * k, 0.62, 0.55, 0.45, 0.45, -0.3); } },
     leafBurst(x, y, z, n = 8) { veg.burst(x, y, z, n); },
     /* v157 · Mundo Aberto leve (só chamados quando ext.lite está ligado) */
@@ -1010,6 +1057,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         const az = 2.48 + time * 0.0035, el = 0.9 + 0.2 * Math.sin(time * 0.006 + 1), ce = Math.cos(el); sunDir.set(Math.cos(az) * ce, Math.sin(el), Math.sin(az) * ce); }
       /* vento com rajadas que mudam devagar */
       const ang = 0.6 + Math.sin(time * 0.05) * 0.6, str = 0.45 + 0.35 * Math.sin(time * 0.21) * Math.sin(time * 0.13 + 1) + 0.2 * Math.max(0, Math.sin(time * 0.7));
+      if (burnDirty) { burnT -= dt; if (burnT <= 0) { burnTex.needsUpdate = true; burnDirty = false; burnT = .2; } }
       { const WA = U.uWet.value; for (let i = 0; i < 24; i++) { const w = wetS[i]; if (!w) { WA[i].w = 0; continue; } w.t -= dt; if (w.t <= 0) { wetS[i] = undefined; WA[i].set(0, -9999, 0, 0); continue; } WA[i].set(w.x, w.z, w.r * (1 + .25 * (1 - w.t / w.dur)), w.s * Math.min(1, w.t / (w.dur * .45))); } }
       wind.x = Math.cos(ang); wind.z = Math.sin(ang); wind.strength = Math.max(0.15, str); wind.strength += windBoost; U.uWind.value.set(wind.x, wind.z, wind.strength);
       /* sombra acompanha o foco */

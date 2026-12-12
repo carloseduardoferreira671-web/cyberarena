@@ -110,7 +110,7 @@ const F_COMP = /* glsl */`
 uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth;
 uniform mat4 uInvVP; uniform mat4 uPrevVP;
 uniform float uBloom; uniform float uAO; uniform float uMB; uniform float uVig; uniform float uGrain; uniform float uAb; uniform float uTime;
-uniform float uVib; uniform float uSharp; uniform vec2 uTexel; uniform float uDim; uniform float uInv; uniform float uPinch; uniform float uBoost;
+uniform float uVib; uniform float uSharp; uniform vec2 uTexel; uniform float uDim; uniform float uInv; uniform float uPinch; uniform float uBoost; uniform float uBlow; uniform float uWarp; uniform vec2 uWarpC;
 uniform float uSat; uniform float uCon; uniform vec3 uTintS; uniform vec3 uTintH; uniform vec3 uGain;
 varying vec2 vUv;
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
@@ -118,6 +118,7 @@ vec3 scn(vec2 uv){ return texture2D(tScene, uv).rgb; }
 void main(){
   vec2 uv = vUv, dc = uv - .5;
   if (abs(uPinch) > 1e-4) { dc *= 1. - uPinch * (.42 - length(dc) * .5); uv = .5 + dc; }   // distorção radial (lente sofrendo com a gravidade/radiação)
+  float wk = uWarp;
   vec3 c;
   vec2 vel = vec2(0.);
   if (uMB > 0.) {
@@ -126,12 +127,13 @@ void main(){
       vec4 w = uInvVP * vec4(uv * 2. - 1., d * 2. - 1., 1.); w /= w.w;
       vec4 pc = uPrevVP * w; vec2 puv = pc.xy / pc.w * .5 + .5;
       vel = (uv - puv) * uMB;
-      float l = length(vel); if (l > .035) vel *= .035 / l;
     }
+    vel += dc * wk * .13;   // v260: golpe grande = "travada proposital": zoom radial em TODA a tela (inclusive céu), como o quadro que repete nas travadas
+    float l = length(vel), cap = .035 + .05 * wk; if (l > cap) vel *= cap / l;
   }
   if (dot(vel, vel) > 1e-8) {
-    float j = ign(gl_FragCoord.xy) - .5; c = vec3(0.);
-    for (int i = 0; i < 8; i++) { float t = (float(i) + j) / 8. - .5; c += scn(uv + vel * t); }
+    float j = ign(gl_FragCoord.xy) - .5; c = vec3(0.); vec2 ab = dc * length(dc) * (uAb + wk * .03);   // aberração (franjas vermelho/azul) junto com o borrão de movimento
+    for (int i = 0; i < 8; i++) { float t = (float(i) + j) / 8. - .5; vec2 q = uv + vel * t; c += vec3(scn(q + ab).r, scn(q).g, scn(q - ab).b); }
     c /= 8.;
   } else if (uAb > 1e-5) {
     vec2 ab = dc * length(dc) * uAb; c = vec3(scn(uv + ab).r, scn(uv).g, scn(uv - ab).b);   // aberração radial: puxa vermelho/azul só nas bordas
@@ -149,6 +151,7 @@ void main(){
   c *= 1. - uVig * smoothstep(.25, .95, length(dc) * 1.45);
   c += (ign(gl_FragCoord.xy + uTime * 61.) - .5) * uGrain * (.4 + .6 * (1. - smoothstep(0., 1., l)));
   c *= uDim;
+  if (uBlow > .001) { c = mix(c, vec3(1.04, .88, .93) * (1. + uBlow * .5), clamp(uBlow, 0., .92)); }   // v262: estouro branco/rosa do "quadro travado"
   if (uInv > .001) { vec3 iv = smoothstep(.15, .85, vec3(1.) - clamp(c, 0., 1.)); c = mix(c, iv, uInv); }   // negativo de alto contraste   // inversão de alto contraste por 2-3 quadros
   gl_FragColor = vec4(max(c, 0.), 1.);
   #include <tonemapping_fragment>
@@ -162,6 +165,8 @@ export function triggerImpactFlash(durationMs = 45, chromaticAmount = 0.035) {
   const P = _active; if (!P) return;
   P.invert(durationMs); P.fl = { t0: performance.now(), ch: chromaticAmount }; P.flB = .6; P.flAb = chromaticAmount;   // bloom 1.25 (= 0.65 + 0.6) e aberração no pico
 }
+/** Distorção cinemática (golpes grandes). cx/cy: centro na tela (0..1). */
+export function triggerWarp(a = 1, dur = .9, cx = .5, cy = .5) { const P = _active; if (P) P.warp(a, dur, cx, cy); }
 export const GRADES = {
   arena: { sat: 1.1, con: 1.1, vig: .32, tintS: [.90, 1., 1.08], tintH: [1.08, 1., .92], gain: [1, 1, 1] },
   realm: { sat: 1.18, con: 1.14, vig: .42, tintS: [.95, .88, 1.18], tintH: [1.05, .94, 1.12], gain: [1, .98, 1.04] },
@@ -183,17 +188,17 @@ export class PostFX {
     const t = { value: null }, v2 = () => ({ value: new THREE.Vector2() });
     this.mAO = mk(F_AO, { tDepth: { value: null }, uProj: { value: new THREE.Matrix4() }, uProjInv: { value: new THREE.Matrix4() }, uTexel: v2(), uRadius: { value: .6 }, uStr: { value: 1.15 } });
     this.mAOB = mk(F_AOBLUR, { tAO: { value: null }, tDepth: { value: null }, uProjInv: { value: new THREE.Matrix4() }, uTexel: v2() });
-    this.mBright = mk(F_BRIGHT, { tScene: { value: null }, uTexel: v2(), uThr: { value: .82 }, uKnee: { value: .04 } });
+    this.mBright = mk(F_BRIGHT, { tScene: { value: null }, uTexel: v2(), uThr: { value: 1.4 }, uKnee: { value: .3 } });
     this.mDown = mk(F_DOWN, { tSrc: { value: null }, uTexel: v2() });
     this.mUp = mk(F_UP, { tLow: { value: null }, tCur: { value: null }, uTexel: v2(), uScatter: { value: .55 } });
     this.mComp = mk(F_COMP, {
       tScene: { value: null }, tBloom: { value: null }, tAO: { value: this.white }, tDepth: { value: null },
       uInvVP: { value: new THREE.Matrix4() }, uPrevVP: { value: new THREE.Matrix4() },
-      uBloom: { value: .32 }, uAO: { value: 0 }, uMB: { value: 0 }, uVig: { value: .32 }, uGrain: { value: .014 }, uAb: { value: 0 }, uTime: { value: 0 }, uDim: { value: 1 }, uInv: { value: 0 }, uPinch: { value: 0 }, uBoost: { value: 0 },
+      uBloom: { value: .32 }, uAO: { value: 0 }, uMB: { value: 0 }, uVig: { value: .32 }, uGrain: { value: .014 }, uAb: { value: 0 }, uTime: { value: 0 }, uDim: { value: 1 }, uInv: { value: 0 }, uPinch: { value: 0 }, uBoost: { value: 0 }, uBlow: { value: 0 }, uWarp: { value: 0 }, uWarpC: { value: new THREE.Vector2(.5, .5) },
       uVib: { value: 0 }, uSharp: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uSat: { value: 1.1 }, uCon: { value: 1.1 }, uTintS: { value: new THREE.Vector3(.9, 1, 1.08) }, uTintH: { value: new THREE.Vector3(1.08, 1, .92) }, uGain: { value: new THREE.Vector3(1, 1, 1) },
     }, { toneMapped: true });
     this.grade = Object.assign({}, GRADES.arena); this.gradeT = GRADES.arena;
-    _active = this; this.kickAb = 0; this.boost = 0; this.pinch = 0; this.pinchT = 0; this.dim = 1; this.dimT = 1; this.inv = 0; this.t = 0; this.vp = new THREE.Matrix4(); this.prevVP = new THREE.Matrix4(); this.hasPrev = false;
+    _active = this; this.kickAb = 0; this.boost = 0; this.pinch = 0; this.pinchT = 0; this.wp = null; this.dim = 1; this.dimT = 1; this.inv = 0; this.t = 0; this.vp = new THREE.Matrix4(); this.prevVP = new THREE.Matrix4(); this.prevVP = new THREE.Matrix4(); this.vh = [];
     this._v = new THREE.Vector2();
     renderer.info.autoReset = false;
     this.resize();
@@ -205,6 +210,8 @@ export class PostFX {
   /** pico de aberração cromática (golpes pesados) */
   kick(a = .02) { this.kickAb = Math.max(this.kickAb, a * 2); }   // (×2 mantém a força dos tremores de antes com a fórmula radial dir·dist·uChromatic)
   /** estouro de bloom + distorção radial (disparo / explosão) */
+  /** distorção cinemática: sobe rápido (~15%) e relaxa; centro em coordenadas de tela 0..1 */
+  warp(a = 1, dur = .9, cx = .5, cy = .5) { if (this.tier <= 0) return; const w = this.wp; if (w && (performance.now() - w.t0) < .7 * w.dur * 1000) return; this.wp = { a, dur, t0: performance.now(), cx, cy }; }
   punch(b = 1.4, p = .5) { this.boost = Math.max(this.boost, b); this.pinch = Math.max(this.pinch, p); }
   /** inversão de cores por alguns ms (choque visual de anime) */
   invert(ms = 45) { this.inv = 1; clearTimeout(this._it); this._it = setTimeout(() => { this.inv = 0; }, ms); }
@@ -272,11 +279,26 @@ export class PostFX {
     this.kickAb *= Math.exp(-dt * 6.5);
     if (this.fl) { const t = Math.min((performance.now() - this.fl.t0) / 350, 1); this.flB = .6 * (1 - t); this.flAb = this.fl.ch * (1 - t); if (t >= 1) { this.fl = null; this.flB = this.flAb = 0; } }   // volta de 1.25 para 0.65 e a aberração a 0 em 350 ms if (this.kickAb < 1e-4) this.kickAb = 0;
     this.boost *= Math.exp(-dt * 6.5); this.pinch *= Math.exp(-dt * 4.5); this.dim += (this.dimT - this.dim) * (1 - Math.exp(-dt * (this.dimT < this.dim ? 7 : 18))); this.pinchT !== 0 && (this.pinch += (this.pinchT - this.pinch) * (1 - Math.exp(-dt * 6)));
-    C.uBoost.value = (this.boost < .01 ? 0 : this.boost) + (this.flB || 0); C.uPinch.value = this.pinch; C.uDim.value = this.dim; C.uInv.value = this.inv;
-    C.uAb.value = this.kickAb + (this.flAb || 0); C.uTime.value = this.t; C.uAO.value = aoOn; C.uBloom.value = .65;   // bloom.strength base = 0.65 (calibrado)
+    { let wv = 0; const w = this.wp; if (w) { const k = (performance.now() - w.t0) / (w.dur * 1000); if (k >= 1) this.wp = null; else { wv = w.a * (k < .15 ? k / .15 : Math.pow(1 - (k - .15) / .85, 1.6)); C.uWarpC.value.set(w.cx, w.cy); } } C.uWarp.value = wv < .01 ? 0 : wv; }
+    /* v262 · TRAVADA PROPOSITAL: nos prints do celular travando o que aparecia era o "flash de impacto" (inversão de cores + bloom estourado + aberração + lente) ficando 3–6 quadros parado.
+       Aqui o jogo continua liso, mas o ESTADO do efeito é amostrado a ~8 Hz e segurado (como quadros repetidos de uma travada): 1) estouro branco/rosa, 2) negativo (preto/vermelho/branco) com 1 "quadro" normal no meio, 3) rosa desvanecendo. */
+    let lgB = 0, lgI = 0, lgP = 0, lgA = 0, lgW = 0;
+    { const w = this.wp; if (w) { const el = performance.now() - w.t0, p = el / (w.dur * 1000), tk = Math.floor(el / 125), a = w.a;
+        if (p < .42) { lgB = 2.1 * a * (1 - .3 * p / .42); lgP = .85 * a; lgA = .03 * a; lgI = (p > .3 && tk % 3 === 2) ? 1 : 0; lgW = lgI ? .12 : .8 * a * (1 - .25 * p / .42); }
+        else if (p < .86) { lgI = (tk % 4 === 3) ? 0 : 1; lgB = (lgI ? 1.2 : 1.7) * a; lgP = (lgI ? .45 : .8) * a; lgA = .055 * a; lgW = lgI ? 0 : .55 * a; }
+        else { const q = (p - .86) / .14; lgB = .9 * a * (1 - q); lgP = .3 * a * (1 - q); lgA = .02 * a * (1 - q); lgI = 0; lgW = .5 * a * (1 - q); } } }
+    C.uBoost.value = (this.boost < .01 ? 0 : this.boost) + (this.flB || 0) + lgB; C.uPinch.value = this.pinch + lgP; C.uDim.value = this.dim; C.uInv.value = Math.max(this.inv, lgI); C.uBlow.value = lgW;
+    C.uAb.value = this.kickAb + (this.flAb || 0) + lgA; C.uTime.value = this.t; C.uAO.value = aoOn; C.uBloom.value = .65;   // bloom.strength base = 0.65 (calibrado)
     C.tScene.value = this.rt.texture; C.tBloom.value = this.up[0].texture; C.tDepth.value = this.rt.depthTexture;
-    if (tier === 3 && this.hasPrev) { C.uMB.value = .55; C.uInvVP.value.copy(this.vp).invert(); C.uPrevVP.value.copy(this.prevVP); } else C.uMB.value = 0;
+    const wv2 = C.uWarp.value, nowT = performance.now();
+    if (tier >= 3 && this.hasPrev && (tier === 3 || wv2 > 0)) {
+      C.uMB.value = .55; C.uInvVP.value.copy(this.vp).invert();
+      let pv = this.prevVP;   // durante o golpe: compara com a câmera de ~0,05–0,2 s atrás (= a mesma diferença que uma travada de 5–15 fps gera)
+      if (wv2 > 0) { const want = nowT - (40 + 160 * wv2); for (let q = this.vh.length - 1; q >= 0; q--) if (this.vh[q].t <= want) { pv = this.vh[q].m; break; } if (pv === this.prevVP && this.vh.length) pv = this.vh[0].m; }
+      C.uPrevVP.value.copy(pv);
+    } else C.uMB.value = 0;
     this.prevVP.copy(this.vp); this.hasPrev = true;
+    if (tier >= 3) { const h = this.vh; h.push({ t: nowT, m: this.vp.clone() }); while (h.length > 40 || (h.length > 2 && nowT - h[0].t > 500)) h.shift(); }
     this._pass(this.mComp, null);
   }
 }

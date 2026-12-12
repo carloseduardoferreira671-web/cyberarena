@@ -1,4 +1,4 @@
-window.CYBERARENA_VER="ads258";
+window.CYBERARENA_VER="ads263";
 /* CYBERARENA_LOCAL_CODE_TEST_V82
    Local-only QA helper: allows the community code to be tested again on this
    browser/account. It does not exist as a server bypass and never changes

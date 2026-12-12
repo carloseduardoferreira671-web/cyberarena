@@ -37,6 +37,7 @@
       skill: { name: 'FLASH ÔMEGA', cd: 7, hits: [['1º acerto do feixe', 42], ['Pulso do feixe (até 4)', 6]], info: 'Feixe gigante que atravessa tudo.' },
       super: { name: 'SUPERNOVA', hits: [['Explosão', 'LETAL']], info: 'Ascensão ao espaço e projétil colossal.' },
       extra: { name: 'ÔMEGA', cd: 14, hits: [['Golpe 1', 13], ['Golpe 2', 13], ['Golpe 3', 17], ['Fechamento', 12]], info: 'Sequência de 4 golpes no alvo.' },
+      solar: { name: 'EXTINÇÃO SOLAR', cd: 24, hits: [['FLASH Ω colossal no Sol', 68]], info: 'Cyber agarra o alvo, leva ao espaço, chuta rumo ao Sol e o atinge com um feixe colossal (30 s). O alvo sobrevive com 1 de vida.' },
       prev: { combo: 'punch', skill: 'flash', super: 'super' }
     },
     atlas: {
@@ -71,6 +72,7 @@
       skill: Object.assign({}, d.skill, { hits: fmt(d.skill.hits) }),
       super: Object.assign({}, d.super, { hits: fmt(d.super.hits) }),
       extra: Object.assign({}, d.extra, { hits: fmt(d.extra.hits) }),
+      solar: d.solar ? Object.assign({}, d.solar, { hits: fmt(d.solar.hits) }) : null,
       prev: d.prev
     };
   }

@@ -89,7 +89,8 @@ CW.heightAt = function (x, z) {
   for (const c of L.camps) { const d = Math.hypot(x - c.x, z - c.z); if (d < 12) h = lerp(h, c.h0, 1 - smooth(6, 11, d)); }
   for (const f of L.fields) { const d = Math.hypot(Math.max(f.x0 - x, 0, x - f.x1), Math.max(f.z0 - z, 0, z - f.z1)); if (d < 5) h = lerp(h, f.h0, 1 - smooth(0, 5, d)); }
   const ri = CW.riverInfo(x, z);
-  if (ri) { const bankW = 2.4 + clamp((h - 3) * .14, 0, 3.5), t = ri.t; if (t < bankW) { const c = 1 - smooth(.85, bankW, t), bed = -1.15 + .7 * Math.min(1, t * t); h = lerp(h, Math.min(h, bed), c); } }
+  if (ri) { const bankW = 2.4 + clamp((h - 3) * .14, 0, 3.5), t = ri.t; if (t < bankW) { const c = 1 - smooth(.85, bankW, t), bed = -1.15 + .7 * Math.min(1, t * t) - clamp((ri.hw - 1.4) * 1.5, 0, 1.55) * (1 - smooth(0, 1.15, t)); h = lerp(h, Math.min(h, bed), c); } }   // v259: leito mais fundo no meio (rio grande ≈ 2,4 m) = dá para NADAR; as margens continuam rasas
+
   return h;
 };
 

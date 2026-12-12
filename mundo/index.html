@@ -208,6 +208,13 @@ body.timewarp::after{content:'';position:fixed;inset:0;pointer-events:none;z-ind
 /* overlays */
 .ov{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:rgba(4,8,18,.55);backdrop-filter:blur(3px)}
 .ov .card{width:min(520px,90vw);padding:22px;text-align:center}
+/* v260: os cartões cabem na tela e ROLAM no toque (o body tem touch-action:none, então sem isto a tela de resultado ficava cortada e o botão sumia) */
+.ov .card{max-height:calc(100vh - 14px);max-height:calc(100dvh - 14px);overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;box-sizing:border-box}
+.ov .card *{touch-action:pan-y}
+#ovRes .card{padding:14px 18px 0}
+#ovRes .row{position:sticky;bottom:0;z-index:3;margin:8px -18px 0;padding:10px 18px 12px;background:linear-gradient(0deg,rgba(8,14,28,.98) 72%,rgba(8,14,28,0))}
+#ovRes .row button{min-height:44px}
+@media (max-height:520px){#ovRes h2{font-size:20px;margin:2px 0 4px}#ovRes .res b{font-size:19px}#ovRes .xpb{margin:6px 0}#ovRes .card{padding-top:10px}}
 .ov h2{margin:4px 0 8px;font-size:26px;letter-spacing:.06em}
 .ov .k{font-size:11px;letter-spacing:.35em;color:var(--cy);font-weight:800}
 .ov .row{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
@@ -335,7 +342,7 @@ html.cy-web #btns{bottom:calc(84px + var(--sa-b))}html.cy-web #emotes{bottom:cal
   <label>Gráficos<select id="sQ"><option value="max">MÁXIMO (mais grama e sombras)</option><option value="high">SUPREMO</option><option value="medium">Alto</option><option value="low">Leve</option><option value="ultra">Ultra leve (celular muito fraco)</option></select></label>
   <label>Mapa<select id="sTheme"><option value="classic">Clássico</option><option value="forest">Floresta</option><option value="fire">Fogo</option></select></label>
   <label>Limite de FPS<select id="sF"><option value="30">30</option><option value="60">60</option><option value="90">90</option><option value="120">120</option><option value="0">Máximo da tela</option></select></label>
-  <label>Efeitos cinematográficos (PBR · bloom · AO · cores)<select id="sCine"><option value="auto">Automático (MÁXIMO)</option><option value="0">Desligado</option><option value="1">Médio (bloom + cor)</option><option value="2">Alto (+ oclusão ambiente)</option><option value="3">Muito alto (+ motion blur)</option><option value="4">MÁXIMO (sem desfoque, cores vivas)</option></select></label>
+  <label>Efeitos cinematográficos (PBR · bloom · AO · cores)<select id="sCine"><option value="on">Ligado (MÁXIMO + distorção nos golpes)</option><option value="0">Desligado (celular fraco)</option></select></label>
   <label>Sangue e ferimentos<input type="checkbox" id="sGore"></label>
   <label>Mostrar FPS<input type="checkbox" id="sShow"></label>
   <label>Sensibilidade da câmera<input type="range" id="sSens" min="0.3" max="2.5" step="0.1"></label>

@@ -4,7 +4,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { World, U, WATER_Y, CWm } from './world.js';
 import { Hero, SKINS, SKIN_IDS, CHARS, useHeroEnv, heroEnv, applyCinematicToonScene, HERO_CAM } from './hero.js';
-import { PostFX, triggerImpactFlash } from './post.js';
+import { PostFX, triggerImpactFlash, triggerWarp } from './post.js';
 import { syncPBR, PBR_CFG } from './pbr.js';
 import { CamShake, PhysParticles } from './combatfx.js';
 import { loadClassic, makeCharacter, classicReady, loadAtlasGLB } from './classic.js';
@@ -72,6 +72,7 @@ const qName = SET.quality, qBase = qName === 'max' ? 'high' : qName, DEV = detec
 const LOW_END = shouldUseLiteMaterials(qName, DEV);
 var LOCKQ = ['medium', 'high', 'max'].includes(qName) && DEV.profile === 'unleashed';   // v248: qualidade escolhida de verdade = sem teto do aparelho, sem cortes automáticos de sombra/resolução
 const SHADOWS_CAPABLE = !!Q.shadows && !LOW_END;   // Leve/Ultra Leve e GPUs de entrada usam sombra blob, sem ShadowMap real
+globalThis.__SHADOWS = SHADOWS_CAPABLE;   // v259: o mundo (grama) sabe se há sombra real
 const THEMES = ['classic', 'forest', 'fire']; SET.theme = THEMES.includes(SET.theme) ? SET.theme : 'classic';
 if (SET.showFps) $('fps').classList.remove('hidden');
 if (SET.pad) document.body.classList.add('showpad');
@@ -90,7 +91,7 @@ try { useHeroEnv(renderer); } catch (e) { console.warn(e); }
 PBR_CFG.gore = SET.gore !== false; PBR_CFG.aniso = qName === 'low' ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy()); globalThis.__ANISO = qName === 'ultra' ? 1 : qName === 'low' ? 2 : PBR_CFG.aniso;
 // pós-processamento cinematográfico: 0 off · 1 bloom+grading · 2 +SSAO · 3 +motion blur
 const CINE_AUTO = { ultra: 4, low: 4, medium: 4, high: 4, max: 4 };   // automático = MÁXIMO para todos; se o aparelho não aguentar, a qualidade adaptativa (post.adapt) desce sozinha
-const cineTier = SET.cine === 'auto' || SET.cine == null ? 4 : +SET.cine;
+const cineTier = (SET.cine === '0' || SET.cine === 'off') ? 0 : 4;   // v259: só LIGADO (máximo, com distorção nos golpes) ou DESLIGADO — nunca reduz sozinho
 let post = null;
 const scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xa8c6e2, 180, 980);
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, .2, 3200);
@@ -153,7 +154,7 @@ try { post = new PostFX(renderer, { tier: cineTier, samples: Q.aa && !isTouch &&
 /* v204: o pós-processamento (HDR + oclusão + borrão de movimento) era MÁXIMO em todos os aparelhos e só descia depois que a resolução chegava ao fim da escada → no celular fraco o jogo ficava pesado o tempo todo.
    Agora o nível é calibrado UMA vez por aparelho (mede alguns segundos de jogo, escolhe o maior nível que mantém a taxa de quadros) e fica salvo; o ajuste automático continua cuidando do resto. Só vale no modo Automático. */
 const CALKEY = 'cyberarena.cal.v1', CAL = { on: false, t0: 0, n: 0, sum: 0, best: -1, up: false, id: '', slow: 0 };
-if (post && post.hdr && (SET.cine === 'auto' || SET.cine == null)) {
+if (false && post && post.hdr) {   // v259: sem calibração automática do nível cinemático
   CAL.id = (DEV.gpu || '') + '|' + screen.width + 'x' + screen.height + '|' + DEV.profile;
   let st = null; try { st = JSON.parse(localStorage.getItem(CALKEY) || 'null'); } catch (_) { }
   if (st && st.id === CAL.id && st.tier >= 0 && st.tier <= 4 && Date.now() - (st.ts || 0) < 14 * 864e5 && !params.get('cal')) { post.baseTier = st.tier; post.setTier(st.tier); }
@@ -223,7 +224,7 @@ function mates(a, b) {
 const enemiesOf = a => [...actors.values()].filter(b => b !== a && b.alive && !b.drop && !mates(a, b));
 
 /* ===================================================== estado da partida ===================================================== */
-const BATTLE_LEN = 480000;   // duração da Batalha de 16 (8 min)
+let BATTLE_LEN = 600000;   // duração da Batalha de 16 (o servidor manda endAt−startAt: ranqueada 10 min)
 const G = { phase: 'loading', room: null, startAt: 0, endAt: 0, seed: 1, deadSet: new Set(), placement: 0, killer: null, specIdx: 0, spec: null, kits: [], orbs: [], revs: [], zone: null, zoneDmgT: 0, started: false, ended: false, result: null, shake: 0, humansAtStart: [], adapt: 0, lastZonePhase: -1 };
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const now = () => net.serverNow();
@@ -244,11 +245,12 @@ function makeZone(seed) {
    • Fim do tempo (8:00): com até DOME_CAP (6) vivos → MORTE SÚBITA: todos são teleportados para dentro da Cúpula (animação, portas fecham, ninguém se mexe),
      lutam até sobrar 1 e uma perda lenta de vida (fraca) garante o fim. Com mais de 6 vivos → PRORROGAÇÃO: a zona final fecha mais um pouco até sobrarem 6.
    • Online, quem decide é o servidor (G.sd vem em cada sync) para todos verem a mesma coisa ao mesmo tempo. */
-const ZONE_R_FINAL = 24, ZONE_GRACE = RANKED ? 75 : 45, ZONE_STOP = 400, DOME_CAP = 6, SD_FREEZE = 4.6, DOME_CLAMP = 16.5;
+const ZONE_R_FINAL = 24, ZONE_GRACE = RANKED ? 120 : 45, ZONE_STOP_MARGIN = 80, DOME_CAP = 6, SD_FREEZE = 4.6, DOME_CLAMP = 16.5;
+const zoneStop = () => BATTLE_LEN / 1000 - ZONE_STOP_MARGIN;   // a zona termina de fechar 80 s antes do fim do tempo
 const domeR = () => clamp(9.5 + aliveCount() * 1.2, 11, DOME_CLAMP);   // a Cúpula é maior quando sobram mais jogadores
 /* vantagem de quem ficou com menos gente na equipe (morreu alguém): mais dano na fase final e na morte súbita */
 function underdogMul(src) {
-  if (!G.tm || !src || !(battleSec() >= ZONE_STOP || G.sd)) return 1;
+  if (!G.tm || !src || !(battleSec() >= zoneStop() || G.sd)) return 1;
   const cnt = new Map(); for (const a of actors.values()) if (a.alive && G.tm[a.id] !== undefined) cnt.set(G.tm[a.id], (cnt.get(G.tm[a.id]) || 0) + 1);
   const mine = cnt.get(G.tm[src.id]) || 0, top = Math.max(0, ...cnt.values()); return mine > 0 && mine < top ? Math.min(1.6, 1 + .2 * (top - mine)) : 1;
 }
@@ -258,7 +260,7 @@ function makeBattleZone() {
   return { x: T.x, z: T.z, R0, at(sec) {
     const total = BATTLE_LEN / 1000; let r = R0, phase = 0, label = 'ZONA FECHA EM', tNext = 0, shrinking = false, dps = 1.2;
     if (sec < ZONE_GRACE) { tNext = ZONE_GRACE - sec; }
-    else if (sec < ZONE_STOP) { const k = (sec - ZONE_GRACE) / (ZONE_STOP - ZONE_GRACE); r = R0 - span * k; phase = 1; label = 'ZONA FECHANDO · FINAL EM'; tNext = ZONE_STOP - sec; shrinking = true; dps = 1.2 + 5 * k * k; }
+    else if (sec < zoneStop()) { const k = (sec - ZONE_GRACE) / (zoneStop() - ZONE_GRACE); r = R0 - span * k; phase = 1; label = 'ZONA FECHANDO · FINAL EM'; tNext = zoneStop() - sec; shrinking = true; dps = 1.2 + 5 * k * k; }
     else if (sec < total) { r = ZONE_R_FINAL; phase = 2; label = 'ZONA FINAL · FIM EM'; tNext = total - sec; dps = 6.5; }
     else { phase = 3; const sd = G.sd; if (sd && sd.dome) { r = ZONE_R_FINAL; label = 'MORTE SÚBITA'; dps = 0; } else { const k = sd && sd.sq ? clamp((now() - sd.sq) / 60000, 0, 1) : 0; r = lerp(ZONE_R_FINAL, 12, k); label = 'PRORROGAÇÃO'; shrinking = k < 1; dps = 9; } }
     return { x: T.x, z: T.z, r, next: { x: T.x, z: T.z, r: ZONE_R_FINAL }, dps, phase, shrinking, tNext, label };
@@ -465,10 +467,10 @@ function stepActor(a, dt, mx, mz, mag, wantJump) {
     const c = a.climb; a.climb = null; a.yaw += PI; a.vx = Math.sin(a.yaw) * 6; a.vz = Math.cos(a.yaw) * 6; a.vy = JUMP_V * .8; a.grounded = false; a.peakY = a.y; a.hero.climbUntil = 0; a.hero.climbCycle = null; a.play('jump'); sfx('jump', a); return; }
   if (a.climb) { const c = a.climb; c.t += dt; const k = clamp(c.t / c.dur, 0, 1), k1 = clamp(k / .72, 0, 1), e1 = k1 * k1 * (3 - 2 * k1), k2 = clamp((k - .72) / .28, 0, 1);
     const nn = c.n || 1, rg = a.hero.atlasRig, ws = rg ? rg.wrap.scale.x : 1, hang = Math.min(.88 * ws, (c.y1 - c.y0) * .55), yTop = c.y1 + .05;
-    a.y = k2 > 0 ? lerp(yTop - hang, yTop, k2 * k2 * (3 - 2 * k2)) : lerp(c.y0, yTop - hang, nn > 1 ? k1 : e1);
+    const ky = clamp(k2 / .62, 0, 1); a.y = k2 > 0 ? lerp(yTop - hang, yTop, ky * ky * (3 - 2 * ky)) : lerp(c.y0, yTop - hang, nn > 1 ? k1 : e1);   // v259: sobe VERTICAL até os pés passarem da borda e só então avança (antes as pernas atravessavam a quina)
     const ncy = Math.max(1, Math.round((c.y1 - c.y0 - hang) / (.34 * ws)));   // passo de ~1/3 de altura do corpo por ciclo, em qualquer altura de parede
     a.hero.climbCycle = { phase: k1 * ncy, H: ((c.y1 - c.y0 - hang) / ncy) / ws, wall: .2, tilt: 0, over: k2 };
-    if (nn > 1 && Math.floor(k1 * nn * 2) !== c.lastGrab && k1 < 1) { c.lastGrab = Math.floor(k1 * nn * 2); if (Math.random() < .5) fx.puff(a.x + Math.sin(a.yaw) * .4, a.y + 2.6, a.z + Math.cos(a.yaw) * .4, 3, { r: .1, speed: .6, up: -.3, size: .3, life: .6 }); sfx('step', a, .9); } a.x = lerp(c.xw, c.x1, k2 * k2 * (3 - 2 * k2)); a.z = lerp(c.zw, c.z1, k2 * k2 * (3 - 2 * k2));
+    if (nn > 1 && Math.floor(k1 * nn * 2) !== c.lastGrab && k1 < 1) { c.lastGrab = Math.floor(k1 * nn * 2); if (Math.random() < .5) fx.puff(a.x + Math.sin(a.yaw) * .4, a.y + 2.6, a.z + Math.cos(a.yaw) * .4, 3, { r: .1, speed: .6, up: -.3, size: .3, life: .6 }); sfx('step', a, .9); } { const kx = clamp((k2 - .5) / .5, 0, 1), ex = kx * kx * (3 - 2 * kx); a.x = lerp(c.xw, c.x1, ex); a.z = lerp(c.zw, c.z1, ex); }
     a.vx = a.vz = a.vy = 0; a.spd = k2 > 0 ? 2.5 : 0; a.grounded = true; a.peakY = a.y; a.scramble = 0;
     if (k >= 1) { a.climb = null; a.hero.climbCycle = null; a.y = E.groundAt(a.x, a.z, a.y + .3); fx.dustStep(a.x, a.y, a.z, .8); } return; }
   if (a.drop > 0) { // queda do céu no início da batalha (planando)
@@ -478,12 +480,18 @@ function stepActor(a, dt, mx, mz, mag, wantJump) {
     a.spd = 0; return;
   }
   const depth = E.waterDepth(a.x, a.z); a.inWater = a.y < WATER_Y + .2 ? clamp(depth / 1.1, 0, 1) : 0;
+  /* v259 · NADAR: água funda (> ~1,5 m) = nada na superfície (sem gravidade/chão); raso = anda dentro d'água. Histerese evita tremer na borda. */
+  if ((a.swimLock || 0) > 0) a.swimLock -= dt;
+  { const was = !!a.swimming; a.swimming = !a.climb && !a.vault && !a.drop && a.alive !== false && !a.down && (a.swimLock || 0) <= 0 && a.y < WATER_Y + .25 && depth > (was ? 1.2 : 1.5);
+    if (a.swimming && !was) { a.vx *= .5; a.vz *= .5; a.djump = false; } if (!a.swimming && was) a.exitWater = .5; }
+  a.swimK = lerp(a.swimK || 0, a.swimming ? 1 : 0, Math.min(1, dt * 7));
   // ladeiras: subida íngreme fica lenta e o personagem usa mãos e pés; descida acelera um pouco
   let slope = 0; if (mag > .1 && a.grounded) { const t0 = E.terrainAt(a.x, a.z), t1 = E.terrainAt(a.x + mx / mag * .7, a.z + mz / mag * .7); if (t0 > -100 && t1 > -100) slope = (t1 - t0) / .7; }
   a.slope = lerp(a.slope || 0, slope, Math.min(1, dt * 10)); a.scramble = lerp(a.scramble || 0, clamp((a.slope - .55) / .7, 0, 1) * (mag > .1 ? 1 : 0), Math.min(1, dt * 6));
-  const busy = a.busyMove > 0 ? .35 : 1, sp = RUN * (a.crouch ? .42 : 1) * (a.hasteT > 0 ? 1.3 : 1) * (a.simulated ? CS.spdAt(a.char, a.lvl || 1) / 720 : 1) * (1 - .42 * a.inWater) * busy * (1 - .5 * a.scramble) * (1 + clamp(-a.slope - .3, 0, .5) * .25), acc = a.grounded ? 46 : 14;
+  const busy = a.busyMove > 0 ? .35 : 1, sp = RUN * (a.crouch ? .42 : 1) * (a.hasteT > 0 ? 1.3 : 1) * (a.simulated ? CS.spdAt(a.char, a.lvl || 1) / 720 : 1) * (1 - .42 * a.inWater) * (a.swimming ? .78 : 1) * busy * (1 - .5 * a.scramble) * (1 + clamp(-a.slope - .3, 0, .5) * .25), acc = a.grounded ? 46 : 14;
   const tx = mx * sp, tz = mz * sp; let dvx = tx - a.vx, dvz = tz - a.vz; const dl = Math.hypot(dvx, dvz), mxd = acc * dt; if (dl > mxd) { dvx *= mxd / dl; dvz *= mxd / dl; } a.vx += dvx; a.vz += dvz;
-  if (wantJump && a.grounded && a.cd.jump <= 0) {
+  if (wantJump && a.swimming && a.cd.jump <= 0) { a.swimming = false; a.swimLock = .55; a.vy = JUMP_V * .85; a.grounded = false; a.play('jump'); fx.splash(a.x, WATER_Y, a.z, 1.1); sfx('splash', a); a.cd.jump = .3; }
+  else if (wantJump && a.grounded && a.cd.jump <= 0) {
     // pular janelas/cercas: se há algo pulável à frente, faz o salto acrobático
     const fx2 = Math.sin(a.yaw), fz2 = Math.cos(a.yaw), probe = { x: a.x + fx2 * .5, y: a.y, z: a.z + fz2 * .5 }, h = E.collide(probe, RAD + .25, .75);
     if (!(h && (tryVault(a, h) || tryClimb(a, h)))) { a.vy = JUMP_V * (1 - .25 * a.inWater); a.grounded = false; a.play('jump'); sfx('jump', a); if (a.inWater > .1) fx.splash(a.x, WATER_Y, a.z, .8); }
@@ -491,7 +499,7 @@ function stepActor(a, dt, mx, mz, mag, wantJump) {
   } else if (wantJump && !a.grounded && !a.djump && !a.climb && !a.vault && (a.airT || 0) > .16 && a.cd.jump <= 0 && a.inWater < .3 && !a.down) {
     a.djump = true; a.vy = JUMP_V * .88; a.play('djump'); sfx('jump', a); a.cd.jump = .25; fx.splash && 0;
   }
-  a.vy -= GRAV * dt; const ox = a.x, oz = a.z;
+  if (a.swimming) a.vy = 0; else a.vy -= GRAV * dt; const ox = a.x, oz = a.z;
   a.x += a.vx * dt; a.z += a.vz * dt; a.y += a.vy * dt;
   const hit = E.collide(a, RAD, a.grounded ? .75 : .28);
   if (hit && a.grounded && mag > .5 && hit.o.vault && Math.hypot(a.vx, a.vz) > 3 && (mx * -hit.nx + mz * -hit.nz) > .7) tryVault(a, hit);
@@ -499,7 +507,8 @@ function stepActor(a, dt, mx, mz, mag, wantJump) {
   if (hit) { const vn = a.vx * hit.nx + a.vz * hit.nz; if (vn < 0) { a.vx -= vn * hit.nx; a.vz -= vn * hit.nz; } }
   if (!a.grounded) a.peakY = Math.max(a.peakY ?? a.y, a.y);
   const g = E.groundAt(a.x, a.z, a.y + (a.grounded ? .0 : 0), a.grounded ? .75 : .3);
-  if (a.y <= g + .02 || (a.grounded && a.vy <= 0 && a.y - g < .65)) {
+  if (a.swimming) { const ty = WATER_Y - 1.5 + Math.sin(world.time * 1.9 + a.x * .7) * .035; a.y = lerp(a.y, Math.max(ty, g), Math.min(1, dt * (a.y > ty + .8 ? 4 : 9))); a.vy = 0; a.grounded = true; a.peakY = a.y; }
+  else if (a.y <= g + .02 || (a.grounded && a.vy <= 0 && a.y - g < .65)) {
     if (!a.grounded) { const imp = -a.vy, fall = (a.peakY ?? a.y) - g, hs = Math.hypot(a.vx, a.vz);
       if (fall > 7.5 && hs > 3.2 && a.alive) { a.play('roll'); a.busyMove = .5; sfx('land', a, 1); fx.dustStep(a.x, g, a.z, 3); if (a === me) G.shake = Math.max(G.shake, .35); }
       else if ((fall > 3.8 || imp > 15) && a.alive) { a.play('landHard'); a.busyMove = .6; a.vx *= .25; a.vz *= .25; sfx('land', a, 1); fx.dustStep(a.x, g, a.z, 3.5); fx.ring(a.x, g + .05, a.z, 0xd8c8a8, 2.2, .45); if (a === me) { G.shake = Math.max(G.shake, Math.min(.8, .3 + fall * .04)); if (navigator.vibrate) try { navigator.vibrate(40); } catch (_) { } } }
@@ -529,12 +538,12 @@ const PFX = { blasts: [], cd: new Map(), t: 0, ashT: 0, dustT: 0, last: new Map(
 function plantList() { const v = world && world.w && world.w.veg; return v || null; }
 /* v257 · árvore empurrada/atingida com velocidade → chiado de folhas sintético (Web Audio, zero KB); liga uma vez quando o mundo já existe */
 function hookTreeFx() { const v = plantList(); if (!v || v.__fx) return; v.__fx = 1; v.onTreeHit = (k, x, y, z) => { try { if (audio.ctx) audio.play('rustle', { x, y, z }, Math.min(1.2, k)); } catch (_) { } }; }
-function plantBlast(x, y, z, R, dx, dz, amp, burn, ash) {
+function plantBlast(x, y, z, R, dx, dz, amp, burn, ash, src, isBush) {
   try { NIGHTSYS.heat(x, z, .012); audio.plantHit(x, y, z, amp, R); } catch (_) { }   // v258: ataque que acerta árvore/arbusto: chiado real + um pouco de sujeira
   const L = PFX.blasts, b = { x, y, z, r: R, dx, dz, a0: amp, amp, burn0: burn, burn, age: 0, ash: ash && burn > .1 };
   if (L.length >= 8) L.shift(); L.push(b);
   if (burn > .25) { fx.emit(x, y, z, 9, { color: [1, .5, .12], speed: 3, up: 2.2, life: .7, size: .1, grav: 6 }); fx.puff(x, y, z, 5, { color: [.1, .1, .1], r: R * .35, speed: .5, up: 1.3, size: .7, life: 1.6 }); }
-  if (burn > .25 && R > 2.2) { try { const hh = world.w.heightAt(x, z); b.flames = []; const nF = burn > .5 ? 2 : 1; for (let q = 0; q < nF; q++) { const f = fx.nat.flame(x + (Math.random() - .5) * R * .35, Math.max(hh, y - R * .55) + q * .7, z + (Math.random() - .5) * R * .35, Math.min(4.8, R * .8), { ttl: 4.5 + 5 * burn }); if (f) b.flames.push(f); } } catch (_) { } }
+  if (src && burn > .3 && hash2(src.x, src.z) < (burn > .7 ? 1 : .6)) igniteSrc(src, !!isBush);   // v259: pega fogo de verdade (determinístico: todo mundo vê as mesmas árvores queimarem)
   try { world.w.leafBurst && world.w.leafBurst(x, y, z, burn > .25 ? 5 : 7); } catch (_) { }
 }
 const _pq = { d: 0, t: 0 };
@@ -547,19 +556,61 @@ function plantSweep(ax, ay, az, bx, by, bz, reach, dirx, dirz, amp, burn) {
     if (c.x < minx || c.x > maxx || c.z < minz || c.z > maxz) continue;
     const d = segPt2(ax, az, bx, bz, c.x, c.z); if (d > c.r + reach) continue;
     const yy = ay + (by - ay) * _pq.t; if (yy < c.y - c.r - 5 - reach || yy > c.y + c.r + 2 + reach) continue;
-    if (!plantCool(c, .45)) continue; plantBlast(c.x, c.y - c.r * .4, c.z, c.r * 2.4 + 2, dirx, dirz, amp * 1.25, burn, true);
+    if (!plantCool(c, .45)) continue; plantBlast(c.x, c.y - c.r * .4, c.z, c.r * 2.4 + 2, dirx, dirz, amp * 1.25, burn, true, c);
   }
   for (const o of v.bushes) {
     if (o.x < minx || o.x > maxx || o.z < minz || o.z > maxz) continue;
     const d = segPt2(ax, az, bx, bz, o.x, o.z); if (d > .9 * o.s + reach) continue; if (Math.abs(ay - o.y) > 3.5) continue;
-    if (!plantCool(o, .45)) continue; plantBlast(o.x, o.y + .5, o.z, 1.9 * o.s + 1, dirx, dirz, amp, burn, true);
+    if (!plantCool(o, .45)) continue; plantBlast(o.x, o.y + .5, o.z, 1.9 * o.s + 1, dirx, dirz, amp, burn, true, o, true);
   }
 }
 function plantBeam(a, b) { const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz); plantSweep(a.x, a.y, a.z, b.x, b.y, b.z, 2, l > 1e-4 ? dx / l : 0, l > 1e-4 ? dz / l : 0, .9, .55); }
 function plantRadial(x, y, z, R, amp, burn) {
   const v = plantList(); if (!v) return;
-  for (const c of v.canopies) { if (Math.abs(c.x - x) > R + c.r || Math.abs(c.z - z) > R + c.r) continue; if (Math.hypot(c.x - x, c.z - z) > R + c.r) continue; if (!plantCool(c, .5)) continue; plantBlast(c.x, c.y - c.r * .4, c.z, c.r * 2.2 + 2, 0, 0, amp, burn, true); }
-  for (const o of v.bushes) { if (Math.abs(o.x - x) > R || Math.abs(o.z - z) > R) continue; if (Math.hypot(o.x - x, o.z - z) > R) continue; if (!plantCool(o, .5)) continue; plantBlast(o.x, o.y + .5, o.z, 1.9 * o.s + 1, 0, 0, amp * .9, burn, true); }
+  for (const c of v.canopies) { if (Math.abs(c.x - x) > R + c.r || Math.abs(c.z - z) > R + c.r) continue; if (Math.hypot(c.x - x, c.z - z) > R + c.r) continue; if (!plantCool(c, .5)) continue; plantBlast(c.x, c.y - c.r * .4, c.z, c.r * 2.2 + 2, 0, 0, amp, burn, true, c); }
+  for (const o of v.bushes) { if (Math.abs(o.x - x) > R || Math.abs(o.z - z) > R) continue; if (Math.hypot(o.x - x, o.z - z) > R) continue; if (!plantCool(o, .5)) continue; plantBlast(o.x, o.y + .5, o.z, 1.9 * o.s + 1, 0, 0, amp * .9, burn, true, o, true); }
+}
+/* ===== v259 · INCÊNDIO DE VERDADE: pega fogo → chamas crescem com som de crepitar → a árvore escurece, perde as folhas (cinzas caindo) → fica o esqueleto preto e o chão carbonizado, PERMANENTE ===== */
+const FIRES = new Map();
+const hash2 = (x, z) => { const h = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return h - Math.floor(h); };
+const smooth01 = (x) => { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); };
+function igniteSrc(src, bush) {
+  if (FIRES.has(src) || FIRES.size >= 10 || !world || !world.w.burnStamp) return;
+  const gy = world.w.heightAt(src.x, src.z); if (gy < WATER_Y + .15) return;
+  if (world.w.burnAt(src.x, src.z) > .3) return;                                   // já queimou
+  if (world.w.wetAt && world.w.wetAt(src.x, src.z) > .55) return;                  // chão encharcado não pega fogo
+  const R = bush ? Math.max(.9, src.s * .9) : Math.max(2, src.r);
+  FIRES.set(src, { bush, x: src.x, z: src.z, gy, yc: bush ? gy + .6 * src.s : src.y, R, T: bush ? 6.5 : 12 + src.r * .8, age: 0, lvl: 0, I: 0, fl: [], roarT: 0, stampT: 0, spreadT: 1 + Math.random(), snap: false, lastL: 0 });
+  try { audio.play('ignite', { x: src.x, y: gy + 1, z: src.z }, 1); } catch (_) { }
+}
+function fireUpdate(dt) {
+  if (!FIRES.size) return; const W = U.uWind.value, sc = window.FX_SCALE ?? 1, nat = fx.nat, v = plantList();
+  for (const [src, f] of FIRES) {
+    f.age += dt; const a = f.age / f.T, R = f.R, near = Math.hypot(f.x - camS.tx, f.z - camS.tz) < 80;
+    f.I = a < .22 ? a / .22 : a < .6 ? 1 : Math.max(0, 1 - (a - .6) / .55); const lvl = smooth01(a / .8), dl = lvl - f.lastL; f.lastL = lvl;
+    f.stampT -= dt; if (f.stampT <= 0 || a >= 1.1) { f.stampT = .2; world.w.burnStamp(f.x, f.z, R * (f.bush ? 1.8 : 1.6), lvl); }
+    const pos = { x: f.x, y: f.yc, z: f.z };
+    /* chamas */
+    f.fl = f.fl.filter(q => nat.flames.includes(q));
+    const want = f.I > .05 ? Math.min(f.bush ? 2 : 5, 1 + Math.floor(f.I * (f.bush ? 1.6 : R / 1.3))) : 0;
+    if (f.fl.length < want && Math.random() < dt * 4) { const q = nat.flame(f.x + (Math.random() - .5) * R * .8, f.gy + .2 + Math.random() * Math.max(.5, f.yc - f.gy + R * .3), f.z + (Math.random() - .5) * R * .8, Math.min(5.4, (f.bush ? R * 1.5 : R * .95) * (.75 + Math.random() * .5)), { ttl: 1e9, max: 14 }); if (q) f.fl.push(q); }
+    for (const q of f.fl) { q.target = Math.min(1, f.I * 1.15); if (f.I <= .05) q.ttl = 0; }
+    if (!near) { if (a > 1.2) FIRES.delete(src); continue; }
+    /* fumaça escura (clareia depois), brasas, cinzas caindo enquanto as folhas somem */
+    const dark = .1 + .2 * smooth01((a - .6) / .6);
+    if (Math.random() < dt * (4 + 16 * f.I) * sc) fx.puff(f.x + (Math.random() - .5) * R, f.yc + R * .5 + Math.random(), f.z + (Math.random() - .5) * R, 1, { color: [dark, dark, dark * .95], r: R * .25, speed: .3, up: 1.4 + f.I * 2.2, size: 1.3 + R * .3, life: 3.8, vx: W.x * 2.4, vz: W.y * 2.4 });
+    if (Math.random() < dt * (5 + 14 * f.I) * sc) fx.emit(f.x + (Math.random() - .5) * R, f.gy + 1 + Math.random() * (f.yc - f.gy + R * .4), f.z + (Math.random() - .5) * R, 1, { color: [1, .5 + Math.random() * .3, .1], speed: .8, up: 2 + Math.random() * 2.5, life: 1.5, size: .05, grav: -.4, drag: .4 });
+    if (dl > 0 && Math.random() < Math.min(1, dl * 60) * sc) fx.puff(f.x + (Math.random() - .5) * R * 1.4, f.yc + (Math.random() - .3) * R * .8, f.z + (Math.random() - .5) * R * 1.4, 2, { color: [.36, .34, .32], r: R * .3, speed: .5, up: -.7, size: .16, life: 3, vx: W.x * 2.4, vz: W.y * 2.4 });
+    /* som: rugido contínuo + estalinhos; galho/tronco estala quando metade das folhas se foi */
+    f.roarT -= dt; if (f.roarT <= 0 && f.I > .05) { f.roarT = .45; try { audio.play('fireRoar', pos, (.35 + .65 * f.I) * (f.bush ? .55 : 1)); } catch (_) { } }
+    if (Math.random() < dt * (2 + 11 * f.I)) { try { audio.play('crackle', pos, .5 + .5 * f.I); } catch (_) { } }
+    if (!f.snap && lvl > .5 && !f.bush) { f.snap = true; try { audio.play('branchSnap', pos, 1); } catch (_) { } fx.puff(f.x, f.yc, f.z, Math.round(14 * sc), { color: [.3, .28, .26], r: R * .6, speed: 1.2, up: 1, size: 1.8, life: 2.6, vx: W.x * 2, vz: W.y * 2 }); try { world.w.leafBurst && world.w.leafBurst(f.x, f.yc, f.z, 6); } catch (_) { } }
+    /* o fogo se alastra para árvores/arbustos vizinhos secos enquanto está forte */
+    f.spreadT -= dt; if (f.spreadT <= 0 && f.I > .65 && v) { f.spreadT = .9 + Math.random() * .8;
+      for (const c of v.canopies) { if (Math.abs(c.x - f.x) > R + 7 || Math.abs(c.z - f.z) > R + 7 || FIRES.has(c)) continue; if (Math.hypot(c.x - f.x, c.z - f.z) < R + c.r + 3 && hash2(c.x * 1.7, c.z * 2.3 + Math.floor(f.age)) < .16) { igniteSrc(c, false); break; } }
+      for (const o of v.bushes) { if (Math.abs(o.x - f.x) > R + 5 || Math.abs(o.z - f.z) > R + 5 || FIRES.has(o)) continue; if (Math.hypot(o.x - f.x, o.z - f.z) < R + 2.5 && hash2(o.x * 1.3, o.z * 2.9 + Math.floor(f.age)) < .22) { igniteSrc(o, true); break; } } }
+    if (a > 1.25) FIRES.delete(src);
+  }
 }
 function plantFxUpdate(dt) {
   PFX.t += dt; const L = PFX.blasts;
@@ -596,8 +647,7 @@ function plantFxUpdate(dt) {
       for (let q = 0, nq = 1 + ((I * 3 * Math.max(.4, sc)) | 0); q < nq; q++) { const a = Math.random() * 6.283, d = 5 + Math.random() * (15 + I * 14), x = camS.tx + Math.cos(a) * d, z = camS.tz + Math.sin(a) * d, h = gy(x, z);
         if (h <= WATER_Y + .3) continue; const sd = world.w.sandAt ? world.w.sandAt(x, z) : 0; if (I < .25 && sd < .3 && Math.random() < .55) continue;
         fx.puff(x, h + .1, z, 1, { color: dustCol(x, z), r: .5, speed: .25 + I * 1.2, up: .35 + I * 1.1, size: 1.2 + I * 1.7, life: 2.4, vx: W.x * (2.2 + I * 5) * str, vz: W.y * (2.2 + I * 5) * str }); } }
-    /* chamas de árvores/arbustos queimando se espalham quando o calor está alto */
-    if (I > .4) for (const b of L) if (b.flames && b.age < 4 && b.flames.length < 4 && Math.random() < dt * 1.5) { const f = fx.nat.flame(b.x + (Math.random() - .5) * b.r * .4, gy(b.x, b.z) + 1 + Math.random() * 1.2, b.z + (Math.random() - .5) * b.r * .4, Math.min(4.8, b.r * .7), { ttl: 4 }); if (f) b.flames.push(f); } }
+  fireUpdate(dt); }
 }
 
 /* ===================================================== combate ===================================================== */
@@ -861,7 +911,8 @@ function powerBeat(a, o) {
   if (o.imp) a.pending.push({ t: Math.max(.04, o.fire - .3), fn: () => { if (a.alive && near()) implode(true); } });
   a.pending.push({ t: o.fire, fn: () => { if (!near()) { return; } implode(false); if (o.punch) megaPunch(o.punch[0], o.punch[1]); if (o.trem) tremor(o.trem[0], o.trem[1]); if (o.inv) invertFlash(o.inv); if (o.fov) cineKick(o.fov, 0); if (o.shake) G.shake = Math.max(G.shake, o.shake); } });
 }
-function cineKick(fov, stop) { if (fov >= 5) animeFrame(); G.fovKick = Math.max(G.fovKick || 0, fov); if (stop) G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + stop); }
+function cineWarp(a = 1, dur = 1.6) { try { if (post && SET.cine !== '0' && SET.cine !== 'off') triggerWarp(a, dur); } catch (_) { } }
+function cineKick(fov, stop, noWarp) { if (fov >= 5) { animeFrame(); try { if (post && SET.cine !== '0' && SET.cine !== 'off') { if (fov >= 8 && !noWarp) triggerWarp(clamp(.6 + fov / 50, .7, 1), 1.05 + Math.min(1.2, fov * .04)); }; } catch (_) { } } G.fovKick = Math.max(G.fovKick || 0, fov); if (stop) G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + stop); }
 function letterbox(dur = 2) {
   try { if (document.getElementById('cineBars')) return; const w = document.createElement('div'); w.id = 'cineBars'; w.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;';
     const bar = top => { const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:0;right:0;height:0;background:#000;transition:height .35s cubic-bezier(.2,.8,.2,1);' + (top ? 'top:0' : 'bottom:0'); w.appendChild(d); return d; }; const A = bar(1), B = bar(0);
@@ -1781,10 +1832,10 @@ function updateSolarSequence(a, dt) {
     powers.cinemaLight(() => o, 1.6, 0xffffff, 32, { gain: 1.8 }); powers.cinemaLight(() => end, 1.8, 0xffffff, 42, { gain: 1.9 });
     fx.flash(v.chest(new THREE.Vector3()), 0xffffff, 15, .38); fx.ring(v.x, v.y, v.z, 0xffffff, 13, .75, .4);
     powers.screenFlash('rgba(239,248,255,.98)', .38, 1); sfx('beam', a, 1.35); sfx('super', a, 1.0); G.shake = Math.max(G.shake, 1.5);
-    megaPunch(3, .7); tremor(2.4, 1); setTimeout(() => invertFlash(33), 500);   // bloom 3.0 no disparo, tremor contínuo e inversão de 2 quadros quando o feixe alcança o Sol
+    megaPunch(3, .7); tremor(2.4, 1); setTimeout(() => invertFlash(33), 500); cineWarp(1, 2.2);   // v262: travada proposital (estouro + negativo) quando o laser acerta o Sol; bloom 3.0 no disparo, tremor contínuo e inversão de 2 quadros quando o feixe alcança o Sol
   }
   // A estrela explode depois de o alvo quase alcançar a superfície.
-  if (t >= 26.15 && !s.flags.nova) { s.flags.nova = true; powers.supernova(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 58, 0xffa23a, () => { fx.flash(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 0xffffff, 38, .72); }); sfx('nova', a, 1.3); G.shake = Math.max(G.shake, 1.4); triggerHitstop(.14); megaPunch(3, .5); invertFlash(33); }   // congela 0,1 s no impacto e dá o pico de brilho do Sol
+  if (t >= 26.15 && !s.flags.nova) { s.flags.nova = true; powers.supernova(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 58, 0xffa23a, () => { fx.flash(new THREE.Vector3(s.sun.x, s.sun.y, s.sun.z), 0xffffff, 38, .72); }); sfx('nova', a, 1.3); G.shake = Math.max(G.shake, 1.4); triggerHitstop(.14); megaPunch(3, .5); invertFlash(33); setTimeout(() => cineWarp(1, 2.6), 90); }   // v262: explosão do Sol também; congela 0,1 s no impacto e dá o pico de brilho do Sol
   // O golpe final é resolvido no clarão; evita eliminar um oponente com pouca vida por um erro de sincronização.
   if (t >= 26.35 && !s.flags.damage && v && v.alive && authOf(a)) { s.flags.damage = true; const dmg = Math.max(0, Math.min(68, (v.hp - 1) / CS.mulAt(a.char, a.lvl || 1))); if (dmg > 0) damage(v, dmg, a, 'super', { kx: d.x * 16, kz: d.z * 16, up: 8 }); if (a === me) hitMarker(); }
   // O universo da técnica também colapsa; o mundo de origem permaneceu guardado e intacto.
@@ -1792,7 +1843,7 @@ function updateSolarSequence(a, dt) {
   if (t >= 30) finishSolarSequence(a, s, false);
 }
 function doExtra(a) { return a.char === 'cyber' ? doOmega(a) : a.char === 'atlas' ? doAtlasRift(a) : doBlitz(a); }
-if (params.get('debug') && window.__ca) { Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G, fx, plantBlast, plantSweep, PFX, world }); }
+if (params.get('debug') && window.__ca) { Object.defineProperty(window.__ca, 'TENT', { get: () => TENT }); Object.assign(window.__ca, { camS, doAtlasResonance, world, doAtlasRift, doAtlasGuard, damage, cineStart, colorGrade, doBlitz, doOmega, doFlash, doNova, doSolar, doSingularity, actors, getMe: () => me, getSpace: () => spaceSt, G, fx, plantBlast, plantSweep, PFX, world, FIRES, fireUpdate, igniteSrc, tryClimb, cineKick, post, powers }); }
 /* CYBER · LÂMINA ÔMEGA: quatro investidas retas em ziguezague (dano no caminho); no fim, raios em ziguezague ao redor atordoam de leve e o Cyber fica um pouco mais rápido. */
 function doOmega(a, remote, target) {
   if (!remote && (a.cd.vel > 0 || a.vault || a.climb || a.drop || a.held || a.hero.isBusy())) return false;
@@ -1891,7 +1942,7 @@ function kill(t, byId, remote) {
   if (t === me && !remote && offerRevive(byId)) return;   // v211: chance de reviver (anúncio) antes de a eliminação valer
   if (!t.alive) return; NIGHTSYS.heat(t.x, t.z, .12); if (t.solarSequence && t.solarSequence.finish) t.solarSequence.finish(true); if (t.atlasSequence) finishAtlasFist(t, t.atlasSequence, true); if (t.atlasVictim) { const owner = actors.get(t.atlasVictim); if (owner && owner.atlasSequence) finishAtlasFist(owner, owner.atlasSequence, true); } if (t.velocityDuel) finishVelocityDuel(t, t.velocityDuel); if (t.velocityDuelBy) { const owner = actors.get(t.velocityDuelBy); if (owner && owner.velocityDuel) finishVelocityDuel(owner, owner.velocityDuel); } t.alive = false; t.hp = 0; t.solarVictim = null; t.solarOwner = null; t.solarSequence = null; t.dash = null; t.play('death'); sfx('death', t); G.deadSet.add(t.id); t.vault = null; t.climb = null;
   const k = actors.get(byId); if (k && k !== t && !remote) { k.kills++; if (k === me) { sfx('kill', null); banner('ELIMINOU ' + t.name.toUpperCase(), 1500); } }
-  if (k === me || t === me) { try { const c = t.chest(new THREE.Vector3()), mine = k === me; G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + (mine ? 520 : 380)); cineKick(mine ? 9 : 6, 0); G.shake = Math.max(G.shake, mine ? 1.2 : .9); if (post) post.kick(.05);
+  if (k === me || t === me) { try { const c = t.chest(new THREE.Vector3()), mine = k === me; G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + (mine ? 520 : 380)); cineKick(mine ? 9 : 6, 0, true); G.shake = Math.max(G.shake, mine ? 1.2 : .9); if (post) post.kick(.05);
     fx.ring(c.x, c.y, c.z, 0xffffff, 9, .6, .2); fx.flash(c, 0xfff2cc, 5, .25); fx.emit(c.x, c.y, c.z, 60, { color: [1, .7, .3], speed: 9, up: 5, life: .9, size: .09, grav: 8, spread: 1 }); if (t === me) powers.screenFlash('rgba(255,30,20,.6)', .5, .8); } catch (_) { } }   // o momento da eliminação: câmera lenta, tranco e explosão de brasas
   t.deadAt = world.time;
   feed(k ? k.name : 'Zona', t.name, k === me || t === me);
@@ -1940,7 +1991,7 @@ class Brain {
         if (this.melee && d < 2.9) { if (doPunch(a, t, Math.random() < .28 ? 'kick' : undefined)) this.react = .08; }
         else if (!TUT && d < (a.char === 'cyber' ? 15 : 20) && d > (this.melee ? 3.2 : 0) && a.cd.laser <= 0 && !(a.busyMove > 0) && Math.random() < .3 + S * .5) { const vis = !envOf(a).rayBlocked(a.x, a.y + 1.8, a.z, t.x, t.y + 1.6, t.z); if (vis) { if (doSkill(a, t)) this.react = .6 - S * .3 + Math.random() * .3; } else { gx = ux; gz = uz; } }
         if (!TUT && a.cd.vel <= 0 && d < 24 && Math.random() < .12 + S * .1) doExtra(a);
-        if (!TUT && a.energy >= 100) { const near = enemiesOf(a).filter(b => Math.hypot(b.x - a.x, b.z - a.z) < 5.5).length; if ((near >= 2 || (near >= 1 && hpPct(t) < 50)) && Math.random() < .5 + S * .4) doSuper(a); }
+        if (!TUT && a.energy >= 100 && a.char !== 'cyber' && S >= .78) { const near = enemiesOf(a).filter(b => Math.hypot(b.x - a.x, b.z - a.z) < 5.5).length; if ((near >= 2 || (near >= 1 && hpPct(t) < 50)) && Math.random() < .5 + S * .4) doSuper(a); }
       }
     } else if (this.goal) { gx = this.goal[0] - a.x; gz = this.goal[1] - a.z; const d = Math.hypot(gx, gz); if (d < 1.5) { this.goal = null; gx = gz = 0; } else { gx /= d; gz /= d; } if (this.mode === 'roam') run = .9; }
     // esquivar de lasers vindo na direção do bot
@@ -1952,6 +2003,12 @@ class Brain {
         const deep = world.waterDepth(px, pz) > .95; const cliff = world.groundAt(px, pz, a.y + 1) - a.y > 1.2;
         if (!bl.length && !deep && !cliff) { gx = dx; gz = dz; break; } if (bl.length && bl.every(b => b[0].vault) && off === 0) { gx = dx; gz = dz; if (Math.random() < .3) this.jump = true; break; } } }
     this.stuckT += dt; if (this.stuckT > 1.2) { const m = Math.hypot(a.x - this.lastPos[0], a.z - this.lastPos[1]); if (m < .5 && l > .1) { this.side = -(this.side || 1); this.jump = true; this.goal = null; this.wander = null; } this.stuckT = 0; this.lastPos = [a.x, a.z]; }
+    /* v259 · RANQUEADA: bot dentro da cabana, com as portas abertas, vai DIRETO até a porta e sai (antes o desvio local de obstáculos o prendia nas paredes até um inimigo chegar) */
+    if (TENT.on && TENT.open && !this.tentOut) { const q = TENT.of.get(a.id); this.tentT = (this.tentT || 0) + dt;
+      if (!q || this.tentT > 30) this.tentOut = true;
+      else { const t = TENT.list[q.ti], ddx = Math.sin(t.rot), ddz = Math.cos(t.rot), rel = (a.x - t.x) * ddx + (a.z - t.z) * ddz, dd = Math.hypot(a.x - t.x, a.z - t.z);
+        if (rel > t.R + 2.6 || dd > t.R + 3.5) this.tentOut = true;
+        else { const tx = t.x + ddx * (t.R + 5) - a.x, tz = t.z + ddz * (t.R + 5) - a.z, tl = Math.hypot(tx, tz) || 1; gx = tx / tl; gz = tz / tl; run = 1; this.goal = null; this.target = null; this.mode = 'roam'; this.jump = false; } } }
     this.mx = gx * run; this.mz = gz * run;
   }
   decide(S) {
@@ -2054,7 +2111,7 @@ $('bMic').onclick = () => { const pv = PV(); if (pv) { pv.toggleMic(); renderVoi
 try { const pv0 = PV(); if (pv0) { pv0.hear.add(renderVoice); addEventListener('pagehide', () => { try { pv0.hear.delete(renderVoice); } catch (_) { } }); } } catch (_) { }
 setInterval(renderVoice, 1000);
 // configurações
-$('bSet').onclick = () => { $('sQ').value = SET.quality; $('sTheme').value = SET.theme; $('sF').value = String(SET.fps); $('sShow').checked = SET.showFps; $('sSens').value = SET.sens; $('sVol').value = audio.vol; $('sCam').value = camS.mode; $('sPad').checked = SET.pad; $('sCine').value = String(SET.cine); $('sGore').checked = SET.gore !== false; $('settings').classList.remove('hidden'); };
+$('bSet').onclick = () => { $('sQ').value = SET.quality; $('sTheme').value = SET.theme; $('sF').value = String(SET.fps); $('sShow').checked = SET.showFps; $('sSens').value = SET.sens; $('sVol').value = audio.vol; $('sCam').value = camS.mode; $('sPad').checked = SET.pad; $('sCine').value = (SET.cine === '0' || SET.cine === 'off') ? '0' : 'on'; $('sGore').checked = SET.gore !== false; $('settings').classList.remove('hidden'); };
 $('bSetOk').onclick = () => { try { localStorage.removeItem(CALKEY); } catch (_) { }   // mudou as configurações: recalibra na próxima partida
    SET.quality = $('sQ').value; SET.theme = $('sTheme').value; SET.fps = +$('sF').value; SET.showFps = $('sShow').checked; SET.sens = +$('sSens').value; SET.pad = $('sPad').checked; SET.cine = $('sCine').value; SET.gore = $('sGore').checked; PBR_CFG.gore = SET.gore; phys.gore = SET.gore; if (post) post.setTier(SET.cine === 'auto' ? 4 : +SET.cine); post && (post.baseTier = post.tier); if (post) post.vivid = post.tier >= 4; audio.setVolume(+$('sVol').value); if ($('sCam').value !== camS.mode) setCameraMode($('sCam').value, false); saveSet(); $('fps').classList.toggle('hidden', !SET.showFps); document.body.classList.toggle('showpad', SET.pad); $('settings').classList.add('hidden'); };
 // sair
@@ -2246,7 +2303,7 @@ function footsteps(a, dt) {
 }
 
 /* ===================================================== rede ===================================================== */
-function packState(a) { return { x: r2(a.x), y: r2(a.y), z: r2(a.z), r: r2(a.yaw), sp: r2(a.spd), g: a.grounded ? 1 : 0, vy: r2(a.vy), w: r2(a.inWater), hp: Math.round(a.hp), mh: Math.round(a.maxHp), e: Math.round(a.energy), d: a.alive ? 0 : 1, an: a.anim, cr: a.crouch ? 1 : 0, k: a.kills, dr: a.drop ? 1 : 0, sk: a.skin, ch: a.char, n: a.name.slice(0, 16), ts: Math.round(now()) }; }
+function packState(a) { return { x: r2(a.x), y: r2(a.y), z: r2(a.z), r: r2(a.yaw), sp: r2(a.spd), g: a.grounded ? 1 : 0, vy: r2(a.vy), w: a.swimming ? 2 : r2(a.inWater), hp: Math.round(a.hp), mh: Math.round(a.maxHp), e: Math.round(a.energy), d: a.alive ? 0 : 1, an: a.anim, cr: a.crouch ? 1 : 0, k: a.kills, dr: a.drop ? 1 : 0, sk: a.skin, ch: a.char, n: a.name.slice(0, 16), ts: Math.round(now()) }; }
 function applyRemote(a, s, t) {
   if (!s || typeof s.x !== 'number') return;
   if (s.ch && s.ch !== a.char && CHARS[s.ch] && !(a.kind === 'bot' && BOTS_ATLAS)) swapChar(a, s.ch);
@@ -2272,7 +2329,7 @@ function interp(a, dt) {
     const q = B[B.length - 2], dtp = Math.max(1, b.t - q.t), ex = Math.min(250, rt - b.t) / dtp; tx = s1.x + (s1.x - q.s.x) * ex * .6; tz = s1.z + (s1.z - q.s.z) * ex * .6; }
   const ox = a.x, oz = a.z, far = Math.hypot(tx - a.x, tz - a.z); const snap = far > 25; const f = snap ? 1 : 1 - Math.exp(-dt * (far > 4 ? 10 : 16));
   a.x = lerp(a.x, tx, f); a.y = lerp(a.y, ty, f); a.z = lerp(a.z, tz, f); a.yaw += angDiff(lerp(s0.r, s0.r + angDiff(s1.r, s0.r), k), a.yaw) * Math.min(1, f * 1.2);
-  a.vx = (a.x - ox) / Math.max(dt, 1e-3); a.vz = (a.z - oz) / Math.max(dt, 1e-3); a.spd = Math.min(s1.sp, Math.hypot(a.vx, a.vz) + 1); a.grounded = !!s1.g; a.vy = s1.vy; a.inWater = s1.w;
+  a.vx = (a.x - ox) / Math.max(dt, 1e-3); a.vz = (a.z - oz) / Math.max(dt, 1e-3); a.spd = Math.min(s1.sp, Math.hypot(a.vx, a.vz) + 1); a.grounded = !!s1.g; a.vy = s1.vy; a.swimming = s1.w > 1.5; a.inWater = Math.min(1, s1.w); a.swimK = lerp(a.swimK || 0, a.swimming ? 1 : 0, Math.min(1, dt * 7));
   if (snap) a.buf = [b];
 }
 function onSync(r) {
@@ -2782,7 +2839,7 @@ const LADDER = (() => {
 let aqIdx = 0, shadowEvery = 1, shadowCtr = 0;
 function setPR(v) { if (Math.abs(v - curPR) < .01) return; curPR = v; renderer.setPixelRatio(curPR); onResize(); }
 function applyLevel(i) {
-  const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1))); if (post) post.adapt(i / Math.max(1, LADDER.length - 1)); setPR(s.pr); world.setGrassScale(s.g); if (OPEN_LITE_ON) world.setWindFrozen(i > 0); shadowEvery = s.se;
+  const s = LADDER[i]; aqIdx = i; powers.setFxK(FXK0 * (1 - .4 * i / Math.max(1, LADDER.length - 1)));  setPR(s.pr); world.setGrassScale(s.g); if (OPEN_LITE_ON) world.setWindFrozen(i > 0); shadowEvery = s.se;
   setShadowMapMode(!!s.sh && !autoShadowSuppressed);
 }
 function calFinish(t, tier) { CAL.on = false; if (post) { post.baseTier = tier; post.setTier(tier); } try { localStorage.setItem(CALKEY, JSON.stringify({ id: CAL.id, tier, ts: Date.now() })); } catch (_) { } aq.warm = t + 1500; aq.win = t; aq.n = aq.sum = aq.miss = 0; }
@@ -2995,7 +3052,7 @@ function tick(dt) {
     const still = !!(a.atlasSequence || a.solarSequence || a.novaSequence || (CIN.s && CIN.s.a === a && CIN.s.t > 0));   // v217: personagem em cena de ataque = pose normal (sem pose de pulo duplo/torta)
     if (vis) { a.hero.object.position.set(a.x, a.y, a.z); a.hero.object.rotation.y = a.yaw;
       const c = Math.cos(a.yaw), s = Math.sin(a.yaw); if (!a.gfn) a.gfn = (x, z) => envOf(a).groundAt(x, z, a.y + .9, .9);
-      if (upd) a.hero.update(a._freeze > 0 ? hdt * .04 : hdt, { still, ground: a.hero.cloth ? a.gfn : null, slope: a.slope || 0, scramble: a.scramble || 0, speed: still ? 0 : a.spd, localVel: still ? { x: 0, z: 0 } : { x: a.vx * c - a.vz * s, z: a.vx * s + a.vz * c }, grounded: (still || a.grounded) && !a.drop, vy: still ? 0 : (a.drop ? -2 : a.vy), inWater: a.inWater, wind: { x: U.uWind.value.x, z: U.uWind.value.y, strength: U.uWind.value.z }, aiming: a.aimT > 0 && a.cd.laser > 0 }); }
+      if (upd) a.hero.update(a._freeze > 0 ? hdt * .04 : hdt, { still, ground: a.hero.cloth ? a.gfn : null, slope: a.slope || 0, scramble: a.scramble || 0, speed: still ? 0 : a.spd, localVel: still ? { x: 0, z: 0 } : { x: a.vx * c - a.vz * s, z: a.vx * s + a.vz * c }, grounded: (still || a.grounded) && !a.drop, vy: still ? 0 : (a.drop ? -2 : a.vy), inWater: (a.swimK || 0) > .3 ? .35 + .65 * a.swimK : a.inWater * .3, wind: { x: U.uWind.value.x, z: U.uWind.value.y, strength: U.uWind.value.z }, aiming: a.aimT > 0 && a.cd.laser > 0 }); }
     if (a._freeze > 0) a._freeze -= dtS;
     a.hero.vital = a.maxHp ? a.hp / a.maxHp : 1; if (a.hero.brakeEvt) { fx.dustStep(a.x, a.y, a.z, 2.5); a.hero.brakeEvt = 0; }
     footsteps(a, dt);
@@ -3156,6 +3213,7 @@ async function start() {
     net.online = false; room = await net.queue({ mode: QM });
   }
   if (RANKED && QM === 'battle' && !TENTDBG && (room.offline || !room.ranked)) { const dbg = 'offline=' + room.offline + ' ranked=' + room.ranked + ' ' + JSON.stringify(room).slice(0, 200); try { await net.leave(); } catch (_) { } return rankedAbort('A Ranqueada precisa de conexão com o servidor. Nada foi perdido.', dbg); }
+  if (room && room.endAt && room.startAt && QM === 'battle') BATTLE_LEN = clamp(room.endAt - room.startAt, 120000, 1200000);   // v259: duração vem do servidor
   if (RANKED && QM === 'battle' && !TENTDBG) rankedIntro();
   // servidor antigo que não conhece o treino online devolve uma sala de partida: sai dela e treina offline
   if ((MODE === 'train' || MODE === 'soccer') && !net.offline && room.mode !== QM) { try { await net.leave(); } catch (_) { } net.online = false; room = await net.queue({ mode: QM }); }   // servidor antigo (não conhece este modo): joga offline

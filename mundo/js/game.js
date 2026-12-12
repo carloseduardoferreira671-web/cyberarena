@@ -530,6 +530,7 @@ function plantList() { const v = world && world.w && world.w.veg; return v || nu
 /* v257 · árvore empurrada/atingida com velocidade → chiado de folhas sintético (Web Audio, zero KB); liga uma vez quando o mundo já existe */
 function hookTreeFx() { const v = plantList(); if (!v || v.__fx) return; v.__fx = 1; v.onTreeHit = (k, x, y, z) => { try { if (audio.ctx) audio.play('rustle', { x, y, z }, Math.min(1.2, k)); } catch (_) { } }; }
 function plantBlast(x, y, z, R, dx, dz, amp, burn, ash) {
+  try { NIGHTSYS.heat(x, z, .012); audio.plantHit(x, y, z, amp, R); } catch (_) { }   // v258: ataque que acerta árvore/arbusto: chiado real + um pouco de sujeira
   const L = PFX.blasts, b = { x, y, z, r: R, dx, dz, a0: amp, amp, burn0: burn, burn, age: 0, ash: ash && burn > .1 };
   if (L.length >= 8) L.shift(); L.push(b);
   if (burn > .25) { fx.emit(x, y, z, 9, { color: [1, .5, .12], speed: 3, up: 2.2, life: .7, size: .1, grav: 6 }); fx.puff(x, y, z, 5, { color: [.1, .1, .1], r: R * .35, speed: .5, up: 1.3, size: .7, life: 1.6 }); }
@@ -1832,6 +1833,7 @@ function damage(t, dmg, src, kind, kb) {
   if (src && dmg > 0 && (src === me || (src.kind === 'bot' && src.simulated))) dmg = CS.dmgOf(src.char, src.lvl || 1, dmg) * underdogMul(src);
   if (TUT && tut) dmg = tut.dmg(t, dmg, src, kind);
   if (!t.alive || !canFight() || dmg <= 0 || mates(src, t) || t.escUntil > world.time || (TENT.on && !TENT.open)) return;
+  NIGHTSYS.heat(t.x, t.z, .008 + dmg * .0004);   // v258: a luta suja o mapa onde acontece
   if (t.atlasVictim && src && src.id !== t.atlasVictim) return; // o alvo fica preso na coreografia e não pode contra-atacar/interromper
   if (t.char==='atlas' && t.atlasGuardUntil>world.time && src && src.alive) {
     t.atlasGuardUntil=0; const reflected=Math.max(1,Math.round(dmg*.62));
@@ -1887,7 +1889,7 @@ function applyDamage(t, dmg, byId, kind, kb) {
 }
 function kill(t, byId, remote) {
   if (t === me && !remote && offerRevive(byId)) return;   // v211: chance de reviver (anúncio) antes de a eliminação valer
-  if (!t.alive) return; if (t.solarSequence && t.solarSequence.finish) t.solarSequence.finish(true); if (t.atlasSequence) finishAtlasFist(t, t.atlasSequence, true); if (t.atlasVictim) { const owner = actors.get(t.atlasVictim); if (owner && owner.atlasSequence) finishAtlasFist(owner, owner.atlasSequence, true); } if (t.velocityDuel) finishVelocityDuel(t, t.velocityDuel); if (t.velocityDuelBy) { const owner = actors.get(t.velocityDuelBy); if (owner && owner.velocityDuel) finishVelocityDuel(owner, owner.velocityDuel); } t.alive = false; t.hp = 0; t.solarVictim = null; t.solarOwner = null; t.solarSequence = null; t.dash = null; t.play('death'); sfx('death', t); G.deadSet.add(t.id); t.vault = null; t.climb = null;
+  if (!t.alive) return; NIGHTSYS.heat(t.x, t.z, .12); if (t.solarSequence && t.solarSequence.finish) t.solarSequence.finish(true); if (t.atlasSequence) finishAtlasFist(t, t.atlasSequence, true); if (t.atlasVictim) { const owner = actors.get(t.atlasVictim); if (owner && owner.atlasSequence) finishAtlasFist(owner, owner.atlasSequence, true); } if (t.velocityDuel) finishVelocityDuel(t, t.velocityDuel); if (t.velocityDuelBy) { const owner = actors.get(t.velocityDuelBy); if (owner && owner.velocityDuel) finishVelocityDuel(owner, owner.velocityDuel); } t.alive = false; t.hp = 0; t.solarVictim = null; t.solarOwner = null; t.solarSequence = null; t.dash = null; t.play('death'); sfx('death', t); G.deadSet.add(t.id); t.vault = null; t.climb = null;
   const k = actors.get(byId); if (k && k !== t && !remote) { k.kills++; if (k === me) { sfx('kill', null); banner('ELIMINOU ' + t.name.toUpperCase(), 1500); } }
   if (k === me || t === me) { try { const c = t.chest(new THREE.Vector3()), mine = k === me; G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + (mine ? 520 : 380)); cineKick(mine ? 9 : 6, 0); G.shake = Math.max(G.shake, mine ? 1.2 : .9); if (post) post.kick(.05);
     fx.ring(c.x, c.y, c.z, 0xffffff, 9, .6, .2); fx.flash(c, 0xfff2cc, 5, .25); fx.emit(c.x, c.y, c.z, 60, { color: [1, .7, .3], speed: 9, up: 5, life: .9, size: .09, grav: 8, spread: 1 }); if (t === me) powers.screenFlash('rgba(255,30,20,.6)', .5, .8); } catch (_) { } }   // o momento da eliminação: câmera lenta, tranco e explosão de brasas
@@ -2738,7 +2740,7 @@ function updateCamera(dt) {
     if (on !== _cinOn) { _cinOn = on; cinemaMode(on); try { audio.wind(on); } catch (_) { } } }   // HUD esmaece enquanto a câmera assume o especial
   // sombra acompanha o foco (alinhada à grade para não tremer)
   // ancorada ao texel do mapa de sombra, no espaço da luz: a sombra não "nada" nem pisca ao andar (antes: grade de 2 m, que não casa com o texel)
-  { const sd = U.uSun.value, texel = shadowsOn ? 2 * (Q.shadowR || 42) / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
+  { const sd = (world.w && world.w.lightDir) || U.uSun.value, texel = shadowsOn ? 2 * (Q.shadowR || 42) / Q.shadowMap : 1, rl = Math.hypot(sd.x, sd.z) || 1, rx = sd.z / rl, rz = -sd.x / rl,   // eixo "direita" da câmera da luz
       fx_ = -sd.x, fy_ = -sd.y, fz_ = -sd.z, upx = -rz * fy_, upy = rz * fx_ - rx * fz_, upz = rx * fy_;                                      // eixo "cima" = direita × frente
     const a = f.x * rx + f.z * rz, b = f.x * upx + f.y * upy + f.z * upz, da = Math.round(a / texel) * texel - a, db = Math.round(b / texel) * texel - b;
     const sx = f.x + rx * da + upx * db, sy = f.y + upy * db, sz = f.z + rz * da + upz * db;
@@ -3010,7 +3012,7 @@ function tick(dt) {
   if (tut) tut.update(dt);
   if (zoneMesh && zoneMesh.visible && G.zone) { const z = G.zone.at(battleSec()); zoneMesh.position.set(z.x, 20, z.z); zoneMesh.scale.set(Math.max(.01, z.r), 1, Math.max(.01, z.r)); }
   if (OPEN_LITE_ON) { applyOpenFar(); world.liteHold = tourOn || !!spaceSt || ENV.realmOn; world.setAnchors(me, focus); }
-  const fr = focus && inRealm(focus); world.update(dt, camera.position, fr ? null : focus); if (realm) realm.update(world.time, camera.position); updateEnv(dt, focus);
+  const fr = focus && inRealm(focus); world.update(dt, camera.position, fr ? null : focus); if (realm) realm.update(world.time, camera.position); updateEnv(dt, focus); updateNight(dt);
   updateCamera(dt);
   hudFrameCtr++;
   if (hudFrameCtr >= PERF_POLICY.hudEvery) { hudFrameCtr = 0; updateTags(); updateHud(dt * PERF_POLICY.hudEvery); }
@@ -3042,6 +3044,30 @@ function setRealm(on) {
   if (on && realm.light) { const L = realm.light; hemi.color.set(L.hemiC); hemi.groundColor.set(L.hemiG); hemi.intensity = L.hemiI; sun.color.set(L.sunC); sun.intensity = L.sunI; scene.fog.color.set(L.fogC); scene.fog.near = L.fogN; scene.fog.far = L.fogF; renderer.toneMappingExposure = L.exp; }
   else if (on) { hemi.color.set(0x9a8cff); hemi.groundColor.set(0x1a1030); hemi.intensity = 1.0; sun.color.set(0xb8c4ff); sun.intensity = 1.6; scene.fog.color.set(0x140b2c); scene.fog.near = 70; scene.fog.far = 330; renderer.toneMappingExposure = 1.15; }
   else { hemi.color.copy(ENV.hemiC); hemi.groundColor.copy(ENV.hemiG); sun.color.copy(ENV.sunC); scene.fog.color.copy(ENV.fogC); scene.fog.near = ENV.fogN; scene.fog.far = ENV.fogF; }
+}
+/* ================= v258 · NOITE + POLUIÇÃO DAS LUTAS =================
+   Batalha: a 1ª metade da partida (4 min nos 8 min) é um entardecer bem lento até a noite; a 2ª metade é noite fechada, com estrelas e lua.
+   Se BATTLE_LEN aumentar, o ritmo acompanha sozinho. As lutas sujam o mapa onde acontecem (grade de calor no mundo), a fumaça global escurece
+   o céu e a "tensão" das lutas puxa o som (pássaros somem, entra vento áspero). Tudo é suavizado: nada muda de uma vez.
+   Teste rápido: abra o jogo com ?noite=0.5 (0 = dia, 1 = noite funda). */
+const NIGHTSYS = {
+  p: 0, smog: 0, base: null, qs: (() => { try { const v = new URLSearchParams(location.search).get('noite'); return v == null ? null : Math.max(0, Math.min(1, +v || 0)); } catch (_) { return null; } })(),
+  heat(x, z, dmg) { try { const W = world && world.w; if (W && W.heat) W.heat(x, z, dmg); } catch (_) { } },
+  target() { if (this.qs != null) return this.qs; if (MODE !== 'battle' || !G.started || G.phase === 'waiting') return 0; if (G.ended) return this.p; return Math.max(0, Math.min(1, battleSec() / (BATTLE_LEN / 1000 * .5))); }
+};
+function updateNight(dt) {
+  const W = world && world.w; if (!W || !W.setNight) return;
+  const B = NIGHTSYS.base || (NIGHTSYS.base = { hemiI: ENV.hemiI, sunI: ENV.sunI, exp: ENV.exp, fogN: ENV.fogN, fogF: ENV.fogF, hemiC: ENV.hemiC.clone(), hemiG: ENV.hemiG.clone(), sunC: ENV.sunC.clone() });
+  const tg = NIGHTSYS.target(); NIGHTSYS.p += (tg - NIGHTSYS.p) * (1 - Math.exp(-dt * 1.2)); if (Math.abs(tg - NIGHTSYS.p) < 1e-4) NIGHTSYS.p = tg;
+  const pm = W.pollution ? W.pollution.mean : 0, sT = Math.max(0, Math.min(1, pm * 3 + .18 * NIGHTSYS.p)); NIGHTSYS.smog += (sT - NIGHTSYS.smog) * (1 - Math.exp(-dt * .3));
+  const L = W.setNight(NIGHTSYS.p, NIGHTSYS.smog, B.sunC, B.hemiC, B.hemiG);
+  try { audio.setScene({ night: L.night, tension: W.pollution ? W.pollution.tension : 0, smog: NIGHTSYS.smog, p: NIGHTSYS.p }); } catch (_) { }
+  if (ENV.realmOn || ENV.spaceOn || spaceSt || tourOn) return;
+  ENV.hemiI = B.hemiI * L.hemiM; ENV.sunI = B.sunI * L.sunM + L.moonI; ENV.exp = B.exp + L.expAdd; ENV.fogN = B.fogN * L.fogNM; ENV.fogF = B.fogF * L.fogFM;
+  ENV.hemiC.copy(L.hemiC); ENV.hemiG.copy(L.hemiG); ENV.fogC.copy(L.fogC); ENV.sunC.copy(L.sunC).lerp(L.moonC, Math.min(1, L.moonI / Math.max(1e-4, ENV.sunI)));
+  hemi.color.copy(ENV.hemiC); hemi.groundColor.copy(ENV.hemiG); sun.color.copy(ENV.sunC); scene.fog.color.copy(ENV.fogC); scene.fog.near = ENV.fogN; scene.fog.far = ENV.fogF;
+  bounce.intensity = .5 * (.15 + .85 * L.dayK);
+  const pv = plantList(); if (pv && pv.setDustOn) pv.setDustOn(1 - .72 * L.night);
 }
 function updateEnv(dt, f) {
   if (!me || !realm || spaceSt || tourOn) return; const want = inRealm(G.spec || me); if (want !== ENV.realmOn) setRealm(want);

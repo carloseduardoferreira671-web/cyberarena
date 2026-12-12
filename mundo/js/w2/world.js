@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LAYOUT } from './layout.js';
 import { Physics } from './physics.js';
 import { makeTextures, upgradeWithPacks } from './world_tex.js';
-import { NOISE_GLSL, WIND_GLSL, patchWorldVertex } from './world_shaders.js';
+import { NOISE_GLSL, WIND_GLSL, patchWorldVertex, HOT_GLSL } from './world_shaders.js';
 import { buildVegetation } from './world_veg.js';
 
 export const S = 1.5;
@@ -50,7 +50,10 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   const hB = CW.heightAt, heightAt = (x, z) => hB(x / S, z / S) * S;
   const WATER_Y = W.WATER_Y * S;
   const phys = new Physics(heightAt);
-  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uWet: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, -9999, 0, 0)) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uTreeB: { value: Array.from({ length: 8 }, () => new THREE.Vector4(-99999, -99999, 0, 0)) } };
+  const U = { uPlayer: { value: new THREE.Vector3(0, -999, 0) }, uTime: { value: 0 }, uWind: { value: new THREE.Vector3(0.8, 0.6, 0.6) }, uWet: { value: Array.from({ length: 24 }, () => new THREE.Vector4(0, -9999, 0, 0)) }, uBlast: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uBlastD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uInter: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uTreeB: { value: Array.from({ length: 8 }, () => new THREE.Vector4(-99999, -99999, 0, 0)) },
+    /* v258 · noite / estrelas / poluição das lutas */
+    uNight: { value: 0 }, uStar: { value: 0 }, uSmog: { value: 0 }, uMoon: { value: new THREE.Vector3(.38, .62, -.55).normalize() },
+    uHot: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -9999, 1, 0)) }, uHotY: { value: new Float32Array(8) } };
   const tex = makeTextures(quality);
   try { await upgradeWithPacks(tex, quality, prog); } catch (e) { console.warn('texturas do pack indisponíveis', e); }   // v142: materiais PBR reais, se o pack estiver instalado
   const yieldUI = () => new Promise(r => setTimeout(r, 0));
@@ -118,16 +121,18 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   {
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uTime: U.uTime, uWind: U.uWind, uSun: { value: sunDir }, uTop: { value: skyTop }, uHor: { value: skyHor }, uCloudTex: { value: tex.sky ? tex.sky.map : null }, uHasCloud: { value: tex.sky && !FIRE ? 1 : 0 } },
+      uniforms: { uTime: U.uTime, uWind: U.uWind, uSun: { value: sunDir }, uTop: { value: skyTop }, uHor: { value: skyHor }, uNight: U.uNight, uStar: U.uStar, uSmog: U.uSmog, uMoon: U.uMoon, uCloudTex: { value: tex.sky ? tex.sky.map : null }, uHasCloud: { value: tex.sky && !FIRE ? 1 : 0 } },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position = p.xyww; }`,
-      fragmentShader: NOISE_GLSL + `uniform float uTime; uniform vec3 uWind; uniform vec3 uSun, uTop, uHor; uniform sampler2D uCloudTex; uniform float uHasCloud; varying vec3 vD;
+      fragmentShader: NOISE_GLSL + `uniform float uTime; uniform vec3 uWind; uniform vec3 uSun, uTop, uHor, uMoon; uniform float uNight, uStar, uSmog; uniform sampler2D uCloudTex; uniform float uHasCloud; varying vec3 vD;
         float fbm5(vec2 p){ float a=.5,r=0.; for(int i=0;i<5;i++){ r+=a*vnoise(p); p=p*2.02+31.7; a*=.5; } return r; }
+        float hash31(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+        vec3 hash33(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
         void main(){ vec3 d = normalize(vD); float y = max(d.y, 0.);
-          vec3 col = mix(uHor, uTop, pow(y, .55)); col = mix(col, vec3(.72,.78,.8), smoothstep(0.,-.2,d.y));
-          float sd = max(dot(d, uSun), 0.); col += vec3(1.,.86,.6) * (pow(sd, 6.) * .25 + pow(sd, 90.) * .9) + vec3(1.,.95,.85) * smoothstep(.9994,.9998,sd) * 4.;
+          vec3 col = mix(uHor, uTop, pow(y, .55)); col = mix(col, mix(vec3(.72,.78,.8), uHor * 1.05, uNight), smoothstep(0.,-.2,d.y));
+          float sd = max(dot(d, uSun), 0.); float sunVis = smoothstep(-.22, .02, uSun.y); col += sunVis * (vec3(1.,.86,.6) * (pow(sd, 6.) * .25 + pow(sd, 90.) * .9) + vec3(1.,.95,.85) * smoothstep(.9994,.9998,sd) * 4.);
           { vec3 su = normalize(uSun); float fr = dot(d, su);
             if (fr > 0.) { vec3 t1 = normalize(cross(su, vec3(0.,1.,0.))), t2 = cross(su, t1), dd = d - su * fr; float ang = atan(dot(dd, t2), dot(dd, t1)), r = length(dd);
-              float rays = (.5 + .5 * sin(ang * 9. + uTime * .22)) * (.55 + .45 * sin(ang * 23. - uTime * .13 + 1.7)) * (.7 + .3 * sin(ang * 5. + uTime * .07));
+              float rays = sunVis * (.5 + .5 * sin(ang * 9. + uTime * .22)) * (.55 + .45 * sin(ang * 23. - uTime * .13 + 1.7)) * (.7 + .3 * sin(ang * 5. + uTime * .07));
               col += vec3(1., .8, .48) * rays * exp(-r * 8.) * .32 * (.9 + .1 * sin(uTime * .8)) + vec3(1., .9, .7) * exp(-r * 34.) * .55 * (.94 + .06 * sin(uTime * 1.3)); } }
           if (d.y > 0.) {
             vec2 uv = d.xz / (d.y + .12) * 1.3; vec2 drift = uTime * vec2(.0042, .0028) * (0.75 + .5 * uWind.z);   /* v257: nuvens bem mais lentas (quase imperceptíveis, como na vida real) */
@@ -140,8 +145,20 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
               float dens = smoothstep(.42, .88, mnp / max(mxp, .001) + (mnp - .35) * .6);
               cov = mix(cov, clamp(dens * 1.15, 0., 1.), .7); cc = mix(cc, ph * vec3(1.06,1.04,1.02) * (.8 + .5 * light), .6);
             }
+            float dusk = (1. - uNight) * smoothstep(.55, .05, uSun.y); cc = mix(cc, cc * vec3(1.3, .78, .62), dusk * .7);   /* v258: nuvens alaranjadas no pôr do sol, escuras à noite */
+            cc = mix(cc, cc * .6 + vec3(.04, .035, .03), uSmog * .4); cc *= mix(1., .13, uNight);
             col = mix(col, cc, cov * smoothstep(0., .12, d.y) * .92);
           }
+          if (uStar > .001) {   /* v258 · ESTRELAS (cintilando), via láctea e LUA */
+            float up = smoothstep(.02, .3, d.y), vis = uStar * up; vec3 st = vec3(0.);
+            for (int L = 0; L < 2; L++) { float sc = L == 0 ? 70. : 135., th = L == 0 ? .955 : .975; vec3 q = d * sc, id = floor(q), f = fract(q) - .5; float h = hash31(id + float(L) * 17.);
+              if (h > th) { vec3 j = hash33(id) - .5; float dist = length(f - j * .55), b = (h - th) / (1. - th), tw = .62 + .38 * sin(uTime * (1.1 + h * 4.) + h * 120.);
+                float s = smoothstep(.13 - .05 * (1. - b), 0., dist) * (.35 + .65 * b) * tw; st += mix(vec3(.7, .8, 1.), vec3(1., .88, .7), fract(h * 91.)) * s * (L == 0 ? 1.6 : .95); } }
+            float mw = exp(-pow(dot(d, normalize(vec3(.35, .55, .76))) * 3.4, 2.)), mn = vnoise(d.xz * 5. + d.y * 3.) * .6 + vnoise(d.xz * 14.) * .4; st += vec3(.5, .55, .8) * mw * mn * .13;
+            col += st * vis;
+            float md = dot(d, uMoon), disc = smoothstep(.99895, .99915, md) * step(-.05, d.y);
+            col = mix(col, vec3(.9, .93, 1.) * (.78 + .22 * vnoise(d.xz * 160. + d.y * 90.)) * 1.7, disc * uStar);
+            col += vec3(.45, .55, .85) * (pow(max(md, 0.), 260.) * .55 + pow(max(md, 0.), 28.) * .1) * uStar * smoothstep(-.1, .1, d.y); }
           gl_FragColor = vec4(col, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -187,7 +204,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         uGrass: { value: (tex.grass || tex.tiles).map }, uDirt: { value: (tex.dirt || tex.tiles).map },
         uGrassN: { value: (tex.grass || tex.tiles).normalMap || flatN }, uDirtN: { value: (tex.dirt || tex.tiles).normalMap || flatN },
         uRockN: { value: tex.rock.normalMap || flatN }, uCaus: { value: tex.caustic ? tex.caustic.map : flatN }, uHasCaus: { value: tex.caustic ? 1 : 0 }, uCobN: { value: tex.tiles.normalMap || flatN }, uDecal: { value: tex.decal ? tex.decal.map : flatN }, uHasDecal: { value: tex.decal ? 1 : 0 },
-        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
+        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uHot: U.uHot, uSmog: U.uSmog, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
         attribute vec4 aMask; attribute vec2 aMask2; varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -195,7 +212,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         uniform sampler2D uPhG, uPhS; uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt, uGrassN, uDirtN, uRockN, uCobN; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D uCaus, uDecal, uRP, uAP;
         float wGr, wRo, wDi, wCo, wetK; vec2 nG, nR, nD, nC; uniform vec4 uWet[24];
-        varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;` + NOISE_GLSL)
+        varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;` + HOT_GLSL + NOISE_GLSL)
         .replace('#include <color_fragment>', `#include <color_fragment>
         vec2 p = vW.xz;
         wetK = 0.; for (int i = 0; i < ${ultra ? 8 : 24}; i++) { vec4 wq = uWet[i]; if (wq.w > .002) { float dd = length(p - wq.xy) + (vnoise(p * 1.6 + float(i) * 3.7) - .5) * wq.z * .55; wetK = max(wetK, wq.w * smoothstep(wq.z, wq.z * .45, dd)); } }
@@ -245,6 +262,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         col = pow(max(col, vec3(.001)), vec3(1. + .62 * wetK)) * (1. - wetK * (.16 + .16 * (wS + wD)));
         diffuseColor.rgb = col;`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        { float hp = hotPoll(vW.xz); vec3 gp = vec3(dot(diffuseColor.rgb, vec3(.3, .5, .2))) * vec3(.62, .56, .5); diffuseColor.rgb = mix(diffuseColor.rgb, gp, hp * .7) * (1. - .28 * hp); }   /* v258: chão sujo de fumaça */
         float rb = .95; { float ws = wGr + wDi + wRo + wCo; if (uHasRP > .5 && ws > .001) { float rr = wGr * texture2D(uRP, p * .23).r + wDi * texture2D(uRP, p * .27).g + wRo * texture2D(uRP, p * .09).b + wCo * texture2D(uRP, p * .36).a; rb = mix(.95, clamp(rr / ws, .25, 1.), clamp(ws, 0., 1.)); } }
         roughnessFactor = mix(rb, .35, smoothstep(uWaterY + .5, uWaterY, vW.y)); roughnessFactor = mix(roughnessFactor, .2, wetK * .85);`)
         .replace('#include <aomap_fragment>', `#include <aomap_fragment>
@@ -882,7 +900,79 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   /* ---------- API ---------- */
   const wind = { x: 0.8, z: 0.6, strength: 0.6 };
   const focus = new THREE.Vector2(); let lightTimer = 0;
+  /* ================= v258 · NOITE, ESTRELAS e POLUIÇÃO DAS LUTAS =================
+     setNight(p, smog, …) recebe o progresso da noite (0 = dia, 1 = noite funda) e a fumaça global (0..1) e move TUDO junto, bem devagar:
+     o sol desce em curva suave, o céu passa por dourado → rosa/roxo → azul-marinho, surgem estrelas cintilando e a lua, a névoa fecha e as luzes mudam.
+     A grade de calor (heat) suja o chão/mato/árvores só onde há luta; ela se espalha sozinha e some muito devagar. */
+  const NIGHT = { k: 0, star: 0, smog: 0, sunY: sunDir.y, dayK: 1, p: 0 };
+  const SUN0 = sunDir.clone(), MOON = U.uMoon.value, lightDir = sunDir.clone();
+  const mkc = (h) => new THREE.Color(h), BC = { top: skyTop.clone(), hor: skyHor.clone(), fog: fogCol.clone() };
+  const KEYS = [[0, BC.top, BC.hor, BC.fog], [.38, mkc(0x4a78b6), mkc(0xf0b888), mkc(0xd2b596)], [.70, mkc(0x1f2b58), mkc(0xa5607a), mkc(0x6e5a6e)], [1, mkc(0x03071a), mkc(0x0e1a38), mkc(0x0a1328)]];
+  const sst = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const SMOG_C = mkc(0x5a5148), HEMI_NC = mkc(0x6f86c8), HEMI_NG = mkc(0x111a2c), MOON_C = mkc(0xa9bcff), DUSK_SUN = mkc(0xff9a58), DUSK_HEMI = mkc(0xffd2a8);
+  const NL = { sunM: 1, moonI: 0, sunC: new THREE.Color(), hemiM: 1, hemiC: new THREE.Color(), hemiG: new THREE.Color(), expAdd: 0, fogC: fogCol, fogNM: 1, fogFM: 1, dayK: 1, night: 0, lightDir, moonC: MOON_C };
+  function setNight(p, smog, bSun, bHemi, bGround) {
+    p = Math.max(0, Math.min(1, p || 0)); smog = Math.max(0, Math.min(1, smog || 0));
+    let i = 0; while (i < KEYS.length - 2 && p >= KEYS[i + 1][0]) i++;
+    const a = KEYS[i], b = KEYS[i + 1], t = sst(0, 1, (p - a[0]) / (b[0] - a[0]));
+    skyTop.copy(a[1]).lerp(b[1], t); skyHor.copy(a[2]).lerp(b[2], t); fogCol.copy(a[3]).lerp(b[3], t);
+    const e = p * p * (3 - 2 * p), sy = SUN0.y - 1.02 * e, h0 = Math.hypot(SUN0.x, SUN0.z) || 1, ch = Math.sqrt(Math.max(0, 1 - sy * sy));
+    sunDir.set(SUN0.x / h0 * ch, sy, SUN0.z / h0 * ch);
+    const night = 1 - sst(-.25, .12, sy), dayK = sst(-.03, .32, sy), moonAmt = sst(.35, 1, night), warm = (1 - sst(.1, .5, sy)) * (1 - night);
+    if (smog > .001) { const sk = smog * .42; skyTop.lerp(SMOG_C, sk * (1 - night * .85)); skyHor.lerp(SMOG_C, sk * (1 - night * .7)); fogCol.lerp(SMOG_C, sk * (1 - night * .8)); }
+    lightDir.copy(sunDir).lerp(MOON, sst(.05, -.04, sy)).normalize();   // troca sol→lua só quando o sol já quase não ilumina if (lightDir.y < .14) { lightDir.y = .14; lightDir.normalize(); }
+    NL.sunM = dayK * (1 - smog * .32); NL.moonI = .66 * moonAmt; NL.dayK = dayK; NL.night = night;
+    NL.sunC.copy(bSun || mkc(0xfff0d6)).lerp(DUSK_SUN, warm * .8);
+    NL.hemiM = 1 - .66 * night; NL.hemiC.copy(bHemi || mkc(0xcfe6ff)).lerp(DUSK_HEMI, warm * .3).lerp(HEMI_NC, night); NL.hemiG.copy(bGround || mkc(0x5b6a3c)).lerp(HEMI_NG, night);
+    NL.expAdd = .26 * night; NL.fogNM = 1 - .22 * night - .2 * smog; NL.fogFM = 1 - .3 * night - .28 * smog;
+    U.uNight.value = night; U.uStar.value = sst(.2, .85, night) * (1 - smog * .45); U.uSmog.value = smog;
+    NIGHT.k = night; NIGHT.star = U.uStar.value; NIGHT.smog = smog; NIGHT.sunY = sy; NIGHT.dayK = dayK; NIGHT.p = p;
+    return NL;
+  }
+  /* grade de calor: cada golpe/poder/morte "suja" a célula onde aconteceu; a sujeira se espalha pelas vizinhas e some bem devagar */
+  const PG = { cs: 32, nx: 0, nz: 0, v: null, w: null, tension: 0, mean: 0, acc: 0, slots: Array.from({ length: 8 }, () => ({ c: -1, x: 0, z: 0, r: 0, w: 0, tw: 0 })) };
+  PG.nx = Math.ceil((bounds.maxX - bounds.minX) / PG.cs) + 1; PG.nz = Math.ceil((bounds.maxZ - bounds.minZ) / PG.cs) + 1; PG.v = new Float32Array(PG.nx * PG.nz); PG.w = new Float32Array(PG.nx * PG.nz);
+  const gidx = (x, z) => { const ix = Math.floor((x - bounds.minX) / PG.cs), iz = Math.floor((z - bounds.minZ) / PG.cs); return ix < 0 || iz < 0 || ix >= PG.nx || iz >= PG.nz ? -1 : iz * PG.nx + ix; };
+  function heat(x, z, amt) { const i = gidx(x, z); if (i < 0) return; PG.v[i] = Math.min(1.25, PG.v[i] + amt * (1 - PG.v[i] / 1.4)); PG.tension = Math.min(1, PG.tension + amt * 3.2); }
+  function pickHot() {
+    const { nx, v, slots } = PG, cand = []; for (let i = 0; i < v.length; i++) if (v[i] > .06) cand.push(i);
+    cand.sort((a, b) => v[b] - v[a]); const chosen = [];
+    for (const i of cand) { const ix = i % nx, iz = (i / nx) | 0; let ok = true; for (const j of chosen) if (Math.abs((j % nx) - ix) <= 1 && Math.abs(((j / nx) | 0) - iz) <= 1) { ok = false; break; } if (ok) { chosen.push(i); if (chosen.length >= 8) break; } }
+    const taken = new Set(); for (const s of slots) { if (s.c >= 0 && chosen.includes(s.c)) taken.add(s.c); else if (s.c >= 0) s.tw = 0; }
+    for (const i of chosen) { if (taken.has(i)) continue; const s = slots.find(q => q.c < 0); if (!s) break; s.c = i; s.w = 0; taken.add(i); }
+    for (let n = 0; n < slots.length; n++) { const s = slots[n]; if (s.c < 0 || !chosen.includes(s.c)) continue; const ix = s.c % nx, iz = (s.c / nx) | 0; let sw = 0, sx = 0, sz = 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const X = ix + dx, Z = iz + dz; if (X < 0 || Z < 0 || X >= nx || Z >= PG.nz) continue; const q = v[Z * nx + X]; sw += q; sx += q * (X + .5); sz += q * (Z + .5); }
+      s.x = bounds.minX + (sx / sw) * PG.cs; s.z = bounds.minZ + (sz / sw) * PG.cs; const val = v[s.c]; s.r = PG.cs * 1.4 + 30 * val; s.tw = Math.min(.95, Math.pow(val, .75) * 1.05); U.uHotY.value[n] = heightAt(s.x, s.z); }
+  }
+  function pollTick(dt) {
+    PG.tension *= Math.exp(-dt / 7); PG.acc += dt;
+    if (PG.acc >= .5) { const h = PG.acc; PG.acc = 0; const { nx, nz, v, w } = PG, k = Math.min(.25, .05 * h), dec = Math.exp(-h / 420); let sum = 0;
+      for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) { const i = z * nx + x, c = v[i]; let s = 0, n = 0; if (x > 0) { s += v[i - 1]; n++; } if (x < nx - 1) { s += v[i + 1]; n++; } if (z > 0) { s += v[i - nx]; n++; } if (z < nz - 1) { s += v[i + nx]; n++; } w[i] = (c + (s / n - c) * k) * dec; sum += w[i]; }
+      v.set(w); PG.mean = sum / (nx * nz); pickHot(); }
+    const A = U.uHot.value; for (let i = 0; i < 8; i++) { const s = PG.slots[i]; s.w += (s.tw - s.w) * (1 - Math.exp(-dt * .6)); if (s.w < .003 && s.tw === 0) s.c = -1; A[i].set(s.x, s.z, s.r, s.c < 0 ? 0 : s.w); }
+  }
+  /* fumaça das lutas: bolotas escuras e macias subindo nas manchas de poluição (Points; a forma é calculada no shader) */
+  let smokeMat = null;
+  { const NSM = ultra ? 0 : Q >= 2 ? 120 : Q >= 1 ? 70 : 0;
+    if (NSM) { const sg = new THREE.BufferGeometry(), pos = new Float32Array(NSM * 3), aS = new Float32Array(NSM * 4);
+      for (let i = 0; i < NSM; i++) { aS[i * 4] = Math.random(); aS[i * 4 + 1] = Math.random(); aS[i * 4 + 2] = Math.random(); aS[i * 4 + 3] = i % 8; }
+      sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('aS', new THREE.BufferAttribute(aS, 4));
+      smokeMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uTime: U.uTime, uWind: U.uWind, uHot: U.uHot, uHotY: U.uHotY, uNight: U.uNight, uScale: { value: 400 } },
+        vertexShader: `uniform float uTime, uScale, uNight; uniform vec3 uWind; uniform vec4 uHot[8]; uniform float uHotY[8]; attribute vec4 aS; varying float vA;
+          void main(){ int i = int(aS.w + .5); vec4 h = uHot[i];
+            if (h.w < .02) { gl_Position = vec4(2., 2., 2., 1.); vA = 0.; gl_PointSize = 0.; return; }
+            float ph = fract(uTime * (.05 + aS.z * .05) + aS.x * 7.3), ang = aS.y * 6.2831, rr = h.z * (.1 + .8 * sqrt(fract(aS.x * 13.7)));
+            vec3 p = vec3(h.x + cos(ang) * rr, uHotY[i] + .4 + ph * (3. + 9. * h.w), h.y + sin(ang) * rr);
+            p.xz += uWind.xy * ph * 6. + vec2(sin(uTime * .3 + aS.x * 20.), cos(uTime * .27 + aS.y * 20.)) * .8;
+            vec4 mv = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv;
+            float sz = (1.6 + 3.2 * ph) * (.7 + aS.z * .6) * (.6 + .6 * h.w);
+            gl_PointSize = clamp(sz * uScale / max(-mv.z, .5), 2., 90.);
+            vA = h.w * sin(ph * 3.14159) * (.35 + .65 * aS.z) * (1. - .45 * uNight); }`,
+        fragmentShader: `varying float vA; void main(){ float d = length(gl_PointCoord - .5) * 2.; float a = 1. - smoothstep(0., 1., d); a *= a; gl_FragColor = vec4(mix(vec3(.2, .17, .15), vec3(.07, .06, .06), vA), a * vA * .5); }` });
+      const smoke = new THREE.Points(sg, smokeMat); smoke.frustumCulled = false; smoke.renderOrder = 5; scene.add(smoke); } }
+
   const world = {
+    setNight, heat, pollution: PG, lightDir, NIGHT,
     buildCabin, S, WATER_Y, bounds, spawnPoints, poi, minimap, wind, phys, theme: THEME, fires, U, ripples, sunDir, veg, CWc: CW, TC, topY, AW, inPlatform, hemi, sun, fogCol,
     nearestFire(x, z) { let b = 1e9; for (const f of fires) { const d = (f.x - x) ** 2 + (f.z - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); },
     nearestBush(x, z) { return veg.nearBush ? veg.nearBush(x, z) : 99; },
@@ -914,6 +1004,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     setWindBoost(v) { windBoost = v; },
     setGrassScale(k) { veg.setGrassScale && veg.setGrassScale(k); },
     update(dt, time, camera) {
+      pollTick(dt); if (smokeMat) smokeMat.uniforms.uScale.value = innerHeight / 2;
       U.uTime.value = time; dropUpdate(dt);
       { /* v257 · o sol percorre o céu devagar (volta completa em ~30 min) e sobe/desce um pouco; luz, sombras, água e grama seguem o mesmo vetor */
         const az = 2.48 + time * 0.0035, el = 0.9 + 0.2 * Math.sin(time * 0.006 + 1), ce = Math.cos(el); sunDir.set(Math.cos(az) * ce, Math.sin(el), Math.sin(az) * ce); }
@@ -929,7 +1020,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
       if (scene.userData.crystal) { const c = scene.userData.crystal; c.rotation.y = time * 0.6; c.position.y = topY + 3.4 + Math.sin(time * 1.4) * 0.25; }
       /* luzes das chamas mais próximas, com tremulação */
       lightTimer -= dt; if (lightTimer <= 0) { lightTimer = 0.4; const sorted = fires.map(f => [f, (f.x - focus.x) ** 2 + (f.z - focus.y) ** 2]).sort((a, b) => a[1] - b[1]); fireLights.forEach((l, i) => { const f = sorted[i] && sorted[i][0]; l.userData.f = f && sorted[i][1] < 50 * 50 ? f : null; if (l.userData.f) l.position.set(f.x, f.y + 0.6, f.z); }); }
-      fireLights.forEach((l, i) => { const f = l.userData.f; l.intensity = f ? (6 + f.s * 6) * (0.8 + 0.2 * Math.sin(time * 17 + i * 3) * Math.sin(time * 7.3 + i)) : 0; });
+      fireLights.forEach((l, i) => { const f = l.userData.f; l.intensity = f ? (6 + f.s * 6) * (1 + NIGHT.k * 1.4) * (0.8 + 0.2 * Math.sin(time * 17 + i * 3) * Math.sin(time * 7.3 + i)) : 0; });
       /* partículas */
       for (let i = 0; i < PN; i++) if (pLife[i] > 0) { pLife[i] -= dt; pVel[i * 3 + 1] -= pGrav[i] * dt; pPos[i * 3] += pVel[i * 3] * dt; pPos[i * 3 + 1] += pVel[i * 3 + 1] * dt; pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt; pCol[i * 4 + 3] = Math.max(0, pLife[i] / pMax[i]) * 0.8; if (pLife[i] <= 0) pPos[i * 3 + 1] = -999; }
       pGeo.attributes.position.needsUpdate = true; pGeo.attributes.aCol.needsUpdate = true; pMat.uniforms.uScale.value = innerHeight / 2;

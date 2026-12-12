@@ -77,7 +77,8 @@ export class Audio {
       'passos_terra.mp3',
       'golpe_whoosh.mp3',
       'audiopapkin-big-robot-footstep-014-445104.mp3',
-      'audiopapkin-big-robot-footstep-020-500843.mp3'
+      'audiopapkin-big-robot-footstep-020-500843.mp3',
+      'amb/rustle_b1.mp3', 'amb/rustle_b2.mp3', 'amb/rustle_b3.mp3', 'amb/rustle_b4.mp3', 'amb/rustle_b5.mp3', 'amb/rustle_l1.mp3'   // v258: arranhões reais de arbusto/folha seca
     ];
     this.samples = this.samples || new Map();
     await Promise.all(files.map(async file => {
@@ -130,13 +131,13 @@ export class Audio {
     const kind = space ? 'space' : 'earth', list = STEP_SLICES[kind], f = STEP_FILE[kind];
     if (!this.samples || !this.samples.has(f)) return false;
     const sl = list[Math.floor(Math.random() * list.length)];
-    return this.playSlice(f, sl[0], sl[1], pos, k * 1.3, run ? 1.08 + Math.random() * .08 : .96 + Math.random() * .08, Math.min(6, sl[2]) * 1.1, 0, 0, space ? 1500 : 3000);
+    return this.playSlice(f, sl[0], sl[1], pos, k * .8, run ? 1.08 + Math.random() * .08 : .96 + Math.random() * .08, Math.min(6, sl[2]) * .62, 0, 0, space ? 1500 : 3000);   // v258: passos ~-6 dB (estavam altos demais)
   }
   /* passo de robô: só o "baque" limpo das gravações (sem o brilho de prato/chiado do final) */
   robotStep(pos, k, run, gain = .85) {
     const R = [['audiopapkin-big-robot-footstep-020-500843.mp3', .13, .42], ['audiopapkin-big-robot-footstep-014-445104.mp3', .36, .42]];
     const r = R[Math.floor(Math.random() * R.length)];
-    return this.playSlice(r[0], r[1], r[2], pos, k, run ? 1.08 : .98 + Math.random() * .06, gain, 0, 0, 2600);
+    return this.playSlice(r[0], r[1], r[2], pos, k, run ? 1.08 : .98 + Math.random() * .06, gain * .62, 0, 0, 2600);   // v258: ~-4 dB
   }
   swish(pos, k) {
     if (!this.samples || !this.samples.has('golpe_whoosh.mp3')) return false;
@@ -147,6 +148,7 @@ export class Audio {
     const t = this.ctx.currentTime, key = 'foliage:' + (pos && pos.id != null ? pos.id : 'local');
     if (t - (this.last[key] || -10) < .28) return;
     this.last[key] = t;
+    if (this.plantSample(pos, k * .8, 'bush')) return;   // v258: arranhão real de arbusto (com o sintético como reserva)
     const o = this.out(pos, .1 * Math.max(.35, Math.min(1, k))); if (!o) return;
     this.noise(o, t, .14, 700, 260, .6, 'lowpass', .12 * k);
   }
@@ -342,7 +344,8 @@ export class Audio {
       case 'land': this.thud(o, t, 110, 40, .16, .8 * k); break;
       case 'step': { const p = .85 + Math.random() * .3, hv = ch === 'nexus' ? 1.25 : 1; this.noise(o, t, .11, 320 * p, 90, .5, 'lowpass', 1.5 * hv); this.tone(o, t, .06, 70 * p, 42, 'sine', .7 * hv, .004); this.noise(o, t + .03, .09, 1100 * p, 350, .45, 'lowpass', .5); this.noise(o, t + .08, .08, 700, 250, .4, 'lowpass', .22); } break;
       case 'stepWater': this.noise(o, t, .2, 700, 300, .8, 'lowpass', .4); this.thud(o, t, 120, 60, .1, .4); break;
-      case 'rustle': {   // v257: folhagem/galhos balançando — ruído filtrado em rajadas curtas; tom e volume variam com a força do impacto (k) e a cada vez
+      case 'rustle': { if (this.plantSample(pos, k, 'tree')) break;   // v258: gravação real; abaixo, reserva sintética
+        // v257: folhagem/galhos balançando — ruído filtrado em rajadas curtas; tom e volume variam com a força do impacto (k) e a cada vez
         const f0 = 1700 + 1100 * Math.min(1.2, k) + Math.random() * 900, n = 3 + (Math.random() * 3 | 0);
         for (let i = 0; i < n; i++) this.noise(o, t + i * (.022 + Math.random() * .035), .08 + Math.random() * .09, f0 * (1 + Math.random() * .5), f0 * (.55 + Math.random() * .3), 1.1 + Math.random() * 1.2, 'bandpass', .2 * (.55 + Math.random() * .6));
         this.noise(o, t, .22, 4200, 2600, .8, 'highpass', .06 * Math.min(1.2, k)); break; }
@@ -365,6 +368,68 @@ export class Audio {
     for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .11; b6 = w * .115926; }
     return b;
   }
+  /* ================= v258 · AMBIENTE POR CAMADAS (gravações reais) =================
+     Cada camada é um loop longo tocado em segmentos que se sobrepõem com fade de potência igual (sem emenda audível), começando em pontos
+     aleatórios e com velocidade levemente diferente a cada volta. Os níveis seguem a noite (0..1), a tensão das lutas (0..1) e a fumaça,
+     com transições de vários segundos: pássaros somem primeiro, depois a mata, entram vento áspero, grilos, sapos e o ambiente noturno. */
+  setScene(s) { this.scene = s; }
+  async loadAmb(names) {
+    if (!this.ctx) return; this.ambBuf = this.ambBuf || new Map(); this.ambLoading = this.ambLoading || new Set();
+    await Promise.all(names.filter(n => !this.ambBuf.has(n) && !this.ambLoading.has(n)).map(async n => {
+      this.ambLoading.add(n);
+      try { const r = await fetch(new URL('../assets/audio/amb/' + n + '.mp3', import.meta.url)); if (!r.ok) throw new Error('HTTP ' + r.status); this.ambBuf.set(n, await this.ctx.decodeAudioData(await r.arrayBuffer())); }
+      catch (e) { console.warn('[Audio] ambiente indisponível:', n, e); } finally { this.ambLoading.delete(n); }
+    }));
+  }
+  ambTick(L, t) {
+    const buf = this.ambBuf && this.ambBuf.get(L.n); if (!buf || L.nextAt - t > 1.2) return;
+    const c = this.ctx, dur = buf.duration, X = Math.min(5, dur * .16), off = Math.random() * dur * .4, rate = .985 + Math.random() * .03, len = (dur - off) / rate;
+    if (len < X * 2.5) return;
+    const start = Math.max(t + .02, L.nextAt), src = c.createBufferSource(), sg = c.createGain();
+    if (!this.fadeIn) { const n = 48; this.fadeIn = new Float32Array(n); this.fadeOut = new Float32Array(n); for (let i = 0; i < n; i++) { const a = Math.PI / 2 * i / (n - 1); this.fadeIn[i] = Math.sin(a); this.fadeOut[i] = Math.cos(a); } }
+    src.buffer = buf; src.playbackRate.value = rate; sg.gain.setValueAtTime(0, start); sg.gain.setValueCurveAtTime(this.fadeIn, start, X); sg.gain.setValueCurveAtTime(this.fadeOut, start + len - X, X);
+    src.connect(sg); sg.connect(L.g); src.start(start, off); src.stop(start + len + .1); L.nextAt = start + len - X;
+  }
+  plantSample(pos, k = 1, kind = 'bush') {
+    if (!this.samples || !this.ctx || !this.master) return false;
+    const t = this.ctx.currentTime; if (t - (this.lastRus || -1) < .09) return true;   // não empilha vários ao mesmo tempo
+    const B = ['amb/rustle_b1.mp3', 'amb/rustle_b2.mp3', 'amb/rustle_b3.mp3', 'amb/rustle_b4.mp3', 'amb/rustle_b5.mp3'], Lf = ['amb/rustle_l1.mp3'];
+    const pool = (kind === 'tree' ? B.concat(Lf, Lf) : B).filter(f => this.samples.has(f)); if (!pool.length) return false;
+    let f = pool[Math.floor(Math.random() * pool.length)]; if (f === this.lastRusF && pool.length > 1) f = pool[(pool.indexOf(f) + 1) % pool.length];
+    this.lastRusF = f; this.lastRus = t; const kk = Math.max(.25, Math.min(1.25, k));
+    return this.playSample(f, pos, kk * (kind === 'tree' ? .85 : .6), (kind === 'tree' ? .9 : 1) * (.9 + Math.random() * .25), 2, .8 * (.7 + .3 * kk));
+  }
+  plantHit(x, y, z, amp, R) { if (!this.ctx || this.vol <= 0) return; this.plantSample({ x, y, z }, Math.min(1.25, .45 + (amp || 1) * .55), R > 5 ? 'tree' : 'bush'); }
+  ambLayers(t, dt, wind, isRealm) {
+    const S = this.scene || { night: 0, tension: 0, smog: 0 }, N = S.night || 0, T = S.tension || 0, SM = S.smog || 0, K = isRealm ? 0 : 1;
+    const sst = (a, b, x) => { const u = Math.max(0, Math.min(1, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+    if (!this.ambBus) { this.ambBus = this.ctx.createGain(); this.ambBus.gain.value = 1.3; this.ambBus.connect(this.master); this.layers = {}; this.loadAmb(['amb_birds', 'amb_forest', 'amb_wind', 'amb_leaves', 'gust_1', 'gust_2']); }
+    if (N > .05 && !this.nightReq) { this.nightReq = 1; this.loadAmb(['amb_crickets', 'amb_frogs', 'amb_night']); }
+    if ((T > .2 || N > .3) && !this.harshReq) { this.harshReq = 1; this.loadAmb(['amb_harsh']); }
+    const tg = {
+      amb_birds: .62 * (1 - sst(.04, .34, N)) * (1 - .9 * T) * (1 - .5 * SM),
+      amb_forest: .52 * (1 - sst(.18, .8, N)) * (1 - .65 * T),
+      amb_wind: .5 * (1 - .55 * sst(.3, .95, N)) * (1 + .7 * T),
+      amb_leaves: .26 * (.5 + wind) * (1 - .6 * sst(.4, 1, N)),
+      amb_harsh: .36 * Math.max(sst(.2, .9, T), .4 * sst(.6, 1, N) * (.4 + SM)),
+      amb_crickets: .62 * sst(.32, .85, N) * (1 - .45 * T),
+      amb_frogs: .5 * sst(.5, .95, N) * (1 - .55 * T),
+      amb_night: .55 * sst(.28, .8, N)
+    };
+    for (const n in tg) {
+      let L = this.layers[n]; const want = tg[n] * K;
+      if (!L) { if (!this.ambBuf || !this.ambBuf.has(n) || want < .003) continue; L = this.layers[n] = { n, g: this.ctx.createGain(), nextAt: 0, ph: Math.random() * 6.28 }; L.g.gain.value = 0; L.g.connect(this.ambBus); }
+      if (want > .003 || L.g.gain.value > .003) this.ambTick(L, t);
+      L.g.gain.setTargetAtTime(want * (.92 + .08 * Math.sin(t * .05 + L.ph)), t, 5);
+    }
+    // rajadas de vento esporádicas (mais frequentes e fortes quando a tensão sobe)
+    if (this.gustT == null) this.gustT = t + 10;
+    if (t > this.gustT && !isRealm && this.ambBuf) {
+      this.gustT = t + (16 + Math.random() * 26) * (1 - .55 * T); const b = this.ambBuf.get(Math.random() < .6 ? 'gust_1' : 'gust_2');
+      if (b) { const c = this.ctx, src = c.createBufferSource(), g = c.createGain(), pan = c.createStereoPanner ? c.createStereoPanner() : null; src.buffer = b; src.playbackRate.value = .9 + Math.random() * .2; g.gain.value = (.28 + .32 * T) * (1 - .4 * N);
+        src.connect(g); if (pan) { pan.pan.value = (Math.random() - .5) * 1.2; g.connect(pan); pan.connect(this.ambBus); } else g.connect(this.ambBus); src.start(); }
+    }
+  }
   startAmbient() {
     const c = this.ctx, mk = (f, q, type, buf) => { const s = c.createBufferSource(); s.buffer = buf || this.noiseBuf; s.loop = true; const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = c.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(g); g.connect(this.master); s.start(); return { g, fl }; };
     this.pinkBuf = this.pinkBuf || this.mkPink();
@@ -376,17 +441,19 @@ export class Audio {
     // Brisa ambiente fixa e discreta; nunca acompanha a velocidade do personagem.
     // v257: vento em rajadas suaves — ruído rosa + lowpass cujo corte sobe e desce devagar (LFO) entre 150 e 450 Hz
     const gl = .65 * (.5 + .5 * Math.sin(t * .37 + Math.sin(t * .11) * 2.2)) + .35 * (.5 + .5 * Math.sin(t * .9 + 1.3));
-    this.amb.wind.g.gain.setTargetAtTime(isRealm ? 0 : (.0075 + wind * .005) * (.55 + .45 * gl), t, .5);
+    const SC = this.scene || { night: 0, tension: 0, smog: 0 };
+    this.amb.wind.g.gain.setTargetAtTime(isRealm ? 0 : (.0075 + wind * .005) * (.55 + .45 * gl) * (1 + 1.5 * (SC.tension || 0)), t, .5);
     this.amb.wind.fl.frequency.setTargetAtTime(150 + 300 * gl, t, .35);
     this.amb.realmWind.g.gain.setTargetAtTime(isRealm ? .006 + wind * .002 : 0, t, .9);
     this.amb.realmWind.fl.frequency.setTargetAtTime(1450 + wind * 220, t, 1);
     const forest = Math.max(0, Math.min(1, forestDensity || 0));
-    this.amb.foliage.g.gain.setTargetAtTime(isRealm ? 0 : .0015 + forest * .0065, t, .9);
+    this.amb.foliage.g.gain.setTargetAtTime(isRealm ? 0 : (.0015 + forest * .0065) * (1 - .8 * (SC.night || 0)), t, .9);
     this.amb.foliage.fl.frequency.setTargetAtTime(720 + wind * 360, t, 1.1);
     // v257: riacho = ruído em bandpass entre 400 e 800 Hz com pequenas modulações rápidas (borbulhas); o volume já segue a distância até a água/ponte
     this.amb.river.fl.frequency.setTargetAtTime(600 + 200 * (Math.sin(t * 9.1) * .6 + Math.sin(t * 5.3 + 1.7) * .4), t, .08);
     this.amb.river.g.gain.setTargetAtTime(isRealm ? 0 : Math.max(0, .14 * (1 - waterDist / 22)) * (.88 + .12 * Math.sin(t * 13.7)), t, .12);
     this.amb.fire.g.gain.setTargetAtTime(isRealm ? 0 : Math.max(0, .05 * (1 - fireDist / 10)) * (.6 + Math.random() * .8), t, .05);
+    this.ambLayers(t, dt, wind, isRealm);   // v258: camadas reais (dia → tensão → noite)
     this.birdT -= dt; if (false && this.birdT < 0) { this.birdT = 3 + Math.random() * 7; const o = this.out(null, .5); const f = 2400 + Math.random() * 1600; for (let i = 0; i < 2 + (Math.random() * 4 | 0); i++) this.tone(o, t + i * .11, .08, f, f * (1.2 + Math.random() * .3), 'sine', .05); }
   }
 }

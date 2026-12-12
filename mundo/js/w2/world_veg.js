@@ -2,7 +2,7 @@
    arbustos que se abrem quando alguém passa, grama na GPU em volta do jogador, flores, trigo, pedras e folhas caindo/voando. */
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
-import { NOISE_GLSL, WIND_GLSL, patchWorldVertex } from './world_shaders.js';
+import { NOISE_GLSL, WIND_GLSL, patchWorldVertex, HOT_GLSL } from './world_shaders.js';
 
 export async function buildVegetation(ctx) {
   const { THREE, scene, CW, S, U, phys, heightAt, tex, Q, DOM, heightTex, maskTex, uDomain, WATER_Y, inPlatform, yieldUI } = ctx;
@@ -389,7 +389,7 @@ export async function buildVegetation(ctx) {
       side: THREE.DoubleSide, fog: true,
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFocus: { value: new THREE.Vector2() }, uR: { value: GR }, uWK: { value: 1 } }]),
       vertexShader: '#include <common>\n#include <fog_pars_vertex>\n' + NOISE_GLSL + WIND_GLSL + `
-        attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun; uniform vec4 uWet[24];
+        attribute vec3 aOff; uniform vec2 uFocus; uniform float uR, uWK; uniform sampler2D uH, uM; uniform vec4 uDom; uniform vec3 uSun; uniform vec4 uWet[24]; ${HOT_GLSL}
         varying vec3 vC; varying float vT; varying float vL; varying float vR; varying float vB; varying float vTr; varying float vWt;
         void main(){
           vec2 wp = uFocus - uR + mod(aOff.xy - (uFocus - uR), 2. * uR);
@@ -408,6 +408,7 @@ export async function buildVegetation(ctx) {
           float n = vnoise(wp * .08) * .6 + vnoise(wp * .5) * .4;
           ${FIRE ? 'vec3 c0 = mix(vec3(.07,.045,.02), vec3(.1,.06,.03), n), c1 = mix(vec3(.28,.17,.06), vec3(.36,.24,.09), n);' : FOREST ? 'vec3 c0 = mix(vec3(.025,.09,.02), vec3(.05,.13,.03), n), c1 = mix(vec3(.09,.24,.05), vec3(.16,.3,.07), n);' : 'vec3 c0 = mix(vec3(.05,.12,.025), vec3(.09,.18,.035), n), c1 = mix(vec3(.16,.3,.06), vec3(.27,.34,.08), n);'}
           vC = mix(c0, c1, t) * mix(1., .7, mk.g);
+          { float hp = hotPoll(wp); vC = mix(vC, vec3(dot(vC, vec3(.3, .5, .2))) * vec3(.62, .56, .5), hp * .7) * (1. - .28 * hp); }   /* v258: grama suja de fumaça onde há luta */
           vTr = pow(max(dot(-normalize(cameraPosition - w), uSun), 0.), 4.);   /* luz que atravessa a lâmina (contra-luz) */
           vB = blastBurn(base); vWt = 0.; ${Q >= 1 ? 'for (int i = 0; i < 24; i++) { vec4 wq = uWet[i]; if (wq.w > .002) vWt = max(vWt, wq.w * smoothstep(wq.z, wq.z * .5, length(base.xz - wq.xy))); }' : ''} vR = r; vT = t; vL = .55 + .45 * max(dot(normalize(vec3(-lean.x, 1., -lean.y)), uSun), 0.);
           vec4 mvPosition = viewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mvPosition;
@@ -421,7 +422,7 @@ export async function buildVegetation(ctx) {
           #include <fog_fragment>
         }`
     });
-    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uWet: U.uWet, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
+    Object.assign(mat.uniforms, { uTime: U.uTime, uWind: U.uWind, uInter: U.uInter, uWet: U.uWet, uHot: U.uHot, uSmog: U.uSmog, uBlast: U.uBlast, uBlastD: U.uBlastD, uH: { value: heightTex }, uM: { value: maskTex }, uDom: uDomain, uSun: { value: new THREE.Vector3(-0.45, 0.72, 0.35).normalize() } });
     const grass = new THREE.Mesh(g, mat); grass.frustumCulled = false; scene.add(grass);
     ctx.grass = { mat, geo: g, base: GN };
   }
@@ -591,7 +592,7 @@ export async function buildVegetation(ctx) {
   const veg = {
     trees, canopies, bushes,
     onTreeHit: null,   // v257: game.js liga o chiado de folhas aqui: (força 0..1.2, x, y, z)
-    setDustOn(on) { if (dustMat) dustMat.uniforms.uOn.value = on ? 1 : 0; },
+    setDustOn(on) { if (dustMat) dustMat.uniforms.uOn.value = typeof on === 'number' ? on : (on ? 1 : 0); },
     nearBush(x, z) { let b = 1e9; for (const o of bushes) { const d = (o.x - x) ** 2 + (o.z - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); },
     cullProps,
     destroyAlong(ax, az, bx, bz, R) {

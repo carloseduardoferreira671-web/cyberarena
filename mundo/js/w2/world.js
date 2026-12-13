@@ -205,18 +205,33 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
     };
     const rpTex = packCh('roughnessMap'), apTex = packCh('aoMap');
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
+    /* v265: GPUs Mali (Redmi etc.) só têm 16 unidades de textura; o chão usava 18 (15 próprias + envMap + dfgLUT + sombra) → shader falhava e o chão sumia (aparecia o céu branco).
+       Em GPU com ≤21 unidades: os 4 mapas de relevo viram 2 texturas (RG+BA) e cáusticas+decalque viram 1 (18 → 15 unidades, cabe nas 16) — MESMO visual, qualidade máxima intacta. */
+    const MAXTEX = (renderer.capabilities && renderer.capabilities.maxTextures) || 16, LT = MAXTEX < 22 || /[?&]lt=1/.test(location.search);
+    globalThis.__TERRAIN_LT = LT;
+    const flat2 = new THREE.DataTexture(new Uint8Array([128, 128, 128, 128]), 1, 1); flat2.needsUpdate = true;
+    const imgOK = (t) => !!(t && t.image && t.image.width);
+    const packTex = (fn) => { try { const N = 1024, out = new Uint8Array(N * N * 4), cv = document.createElement('canvas'); cv.width = cv.height = N; const cx = cv.getContext('2d', { willReadFrequently: true });
+      const rd = (t) => { if (!imgOK(t)) return null; cx.clearRect(0, 0, N, N); cx.drawImage(t.image, 0, 0, N, N); return cx.getImageData(0, 0, N, N).data; };
+      fn(out, rd, N * N); const t = new THREE.DataTexture(out, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; } catch (e) { return null; } };
+    const nrmPack = (a, b) => packTex((out, rd, n) => { const A = rd(a), B = rd(b); for (let i = 0; i < n; i++) { out[i * 4] = A ? A[i * 4] : 128; out[i * 4 + 1] = A ? A[i * 4 + 1] : 128; out[i * 4 + 2] = B ? B[i * 4] : 128; out[i * 4 + 3] = B ? B[i * 4 + 1] : 128; } });
+    let np1 = null, np2 = null, mxTex = null;
+    if (LT) {
+      np1 = nrmPack((tex.grass || tex.tiles).normalMap, tex.rock.normalMap); np2 = nrmPack((tex.dirt || tex.tiles).normalMap, tex.tiles.normalMap);
+      mxTex = packTex((out, rd, n) => { const C = tex.caustic && rd(tex.caustic.map), D = tex.decal && rd(tex.decal.map); for (let i = 0; i < n; i++) { out[i * 4] = C ? C[i * 4] : 0; out[i * 4 + 1] = D ? D[i * 4] : 0; out[i * 4 + 2] = 0; out[i * 4 + 3] = 255; } });
+    }
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, { uTime: U.uTime, uWind: U.uWind, uRock: { value: tex.rock.map }, uTile: { value: tex.tiles.map }, uWaterY: { value: WATER_Y },
         uGrass: { value: (tex.grass || tex.tiles).map }, uDirt: { value: (tex.dirt || tex.tiles).map },
         uGrassN: { value: (tex.grass || tex.tiles).normalMap || flatN }, uDirtN: { value: (tex.dirt || tex.tiles).normalMap || flatN },
-        uRockN: { value: tex.rock.normalMap || flatN }, uCaus: { value: tex.caustic ? tex.caustic.map : flatN }, uHasCaus: { value: tex.caustic ? 1 : 0 }, uCobN: { value: tex.tiles.normalMap || flatN }, uDecal: { value: tex.decal ? tex.decal.map : flatN }, uHasDecal: { value: tex.decal ? 1 : 0 },
-        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uHot: U.uHot, uSmog: U.uSmog, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
+        uRockN: { value: tex.rock.normalMap || flatN }, uCaus: { value: tex.caustic ? tex.caustic.map : flatN }, uHasCaus: { value: tex.caustic && (!LT || mxTex) ? 1 : 0 }, uCobN: { value: tex.tiles.normalMap || flatN }, uDecal: { value: tex.decal ? tex.decal.map : flatN }, uHasDecal: { value: tex.decal && (!LT || mxTex) ? 1 : 0 },
+        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uHot: U.uHot, uSmog: U.uSmog, uNP1: { value: np1 || flat2 }, uNP2: { value: np2 || flat2 }, uMX: { value: mxTex || flatN }, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
         attribute vec4 aMask; attribute vec2 aMask2; varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         vMask = aMask; vMask2 = aMask2; vW = (modelMatrix * vec4(position,1.)).xyz; vNw = normal;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        uniform sampler2D uPhG, uPhS; uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt, uGrassN, uDirtN, uRockN, uCobN; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D uCaus, uDecal, uRP, uAP;
+        uniform sampler2D uPhG, uPhS; uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt${LT ? '' : ', uGrassN, uDirtN, uRockN, uCobN'}; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D ${LT ? 'uNP1, uNP2, uMX, ' : 'uCaus, uDecal, '}uRP, uAP;
         float wGr, wRo, wDi, wCo, wetK; vec2 nG, nR, nD, nC; uniform vec4 uWet[24]; uniform sampler2D uBurnMap; uniform vec4 uBurnDom;
         varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;` + HOT_GLSL + NOISE_GLSL)
         .replace('#include <color_fragment>', `#include <color_fragment>
@@ -251,13 +266,13 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         float wS = smoothstep(.1,.9,vMask.w + (n3 - .5) * .3), wD = smoothstep(.05,.8,vMask.y + (n4 - .5) * .35), wC = smoothstep(.2,.8,vMask.x + (n4 - .5) * .2), wF = smoothstep(.2,.8,vMask.z);
         col = mix(col, rock, rk); col = mix(col, sand, wS); col = mix(col, dirt, wD); col = mix(col, cob, wC); col = mix(col, soil, wF);
         { float rest = (1. - wS) * (1. - wD) * (1. - wC) * (1. - wF); wRo = rk * rest; wGr = (1. - rk) * rest; wDi = wD * (1. - wC) * (1. - wF); wCo = wC * (1. - wF); }
-        if (uHasDecal > .5) { float dc = texture2D(uDecal, p * .045).r * texture2D(uDecal, p * .013 + .4).r; col *= 1. - dc * .55 * (.3 + wD + wC * .5); }
-        nG = texture2D(uGrassN, p * .23).xy * 2. - 1.; nR = texture2D(uRockN, p * .09).xy * 2. - 1.; nD = texture2D(uDirtN, p * .27).xy * 2. - 1.; nC = texture2D(uCobN, p * .36).xy * 2. - 1.;
+        ${LT ? 'if (uHasDecal > .5) { float dc = texture2D(uMX, p * .045).g * texture2D(uMX, p * .013 + .4).g; col *= 1. - dc * .55 * (.3 + wD + wC * .5); }' : 'if (uHasDecal > .5) { float dc = texture2D(uDecal, p * .045).r * texture2D(uDecal, p * .013 + .4).r; col *= 1. - dc * .55 * (.3 + wD + wC * .5); }'}
+        ${LT ? 'nG = texture2D(uNP1, p * .23).xy * 2. - 1.; nR = texture2D(uNP1, p * .09).zw * 2. - 1.; nD = texture2D(uNP2, p * .27).xy * 2. - 1.; nC = texture2D(uNP2, p * .36).zw * 2. - 1.;' : 'nG = texture2D(uGrassN, p * .23).xy * 2. - 1.; nR = texture2D(uRockN, p * .09).xy * 2. - 1.; nD = texture2D(uDirtN, p * .27).xy * 2. - 1.; nC = texture2D(uCobN, p * .36).xy * 2. - 1.;'}
         float under = smoothstep(uWaterY + .2, uWaterY - .4, vW.y);
         if (under > 0.) {
           vec2 cp = p * .55 + uTime * vec2(.18, .12);
           float ca = pow(1. - abs(vnoise(cp) * 2. - 1.), 6.) + pow(1. - abs(vnoise(cp * 1.7 - uTime * .2) * 2. - 1.), 6.);
-          if (uHasCaus > .5) { float c1 = textureLod(uCaus, p * .11 + uTime * vec2(.021, .013), 1.).r, c2 = textureLod(uCaus, p * .17 - uTime * vec2(.017, .025) + .37, 1.).r; ca = ca * .35 + min(c1, c2) * 2.6; }
+          ${LT ? 'if (uHasCaus > .5) { float c1 = textureLod(uMX, p * .11 + uTime * vec2(.021, .013), 1.).r, c2 = textureLod(uMX, p * .17 - uTime * vec2(.017, .025) + .37, 1.).r; ca = ca * .35 + min(c1, c2) * 2.6; }' : 'if (uHasCaus > .5) { float c1 = textureLod(uCaus, p * .11 + uTime * vec2(.021, .013), 1.).r, c2 = textureLod(uCaus, p * .17 - uTime * vec2(.017, .025) + .37, 1.).r; ca = ca * .35 + min(c1, c2) * 2.6; }'}
           col = mix(col, col * vec3(.45,.6,.6), under) + vec3(.35,.5,.45) * ca * .22 * under;
         }
         float cs = smoothstep(.5,.72, fbm2(p * .011 + uTime * vec2(.012,.008) * 6.));
@@ -279,6 +294,11 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         { vec2 nn = (nG * wGr + nR * wRo + nD * wDi + nC * wCo) * uNS * (1. - wetK * .6); normal = normalize(normal + (viewMatrix * vec4(nn.x, 0., -nn.y, 0.)).xyz); }`);
     };
     const terrain = new THREE.Mesh(g, mat); terrain.receiveShadow = true; terrain.castShadow = Q >= 1; scene.add(terrain);
+    /* v265: rede de segurança — se o shader do chão falhar em algum aparelho (limite de texturas/precisão), troca por um material simples em vez de o chão sumir */
+    { let tries = 0; const fb = new THREE.MeshLambertMaterial({ color: 0x4a7a2c });
+      terrain.onAfterRender = (r) => { if (tries > 6) return; tries++; try { const pr = r.properties.get(mat).currentProgram, gl = r.getContext();
+        const bad = !pr || (pr.diagnostics && pr.diagnostics.runnable === false) || (pr.program && !gl.getProgramParameter(pr.program, gl.LINK_STATUS));
+        if (bad) { console.warn('chão: shader falhou, usando material simples'); terrain.material = fb; globalThis.__TERRAIN_FB = true; tries = 99; } else if (tries > 3) tries = 99; } catch (e) { tries = 99; } }; }
   }
   await yieldUI();
 

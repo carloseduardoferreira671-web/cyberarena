@@ -22,6 +22,7 @@
   const DEV = (() => { try { return /[?&]adtest=1/.test(location.search) || localStorage.getItem('cyberarena.adtest') === '1'; } catch (_) { return false; } })();   // modo de teste: abra o jogo com ?adtest=1 (fica lembrado) ou rode localStorage.setItem('cyberarena.adtest','1')
   const USE_TEST_IDS = DEV;           // produção: IDs reais abaixo. Em modo de teste (?adtest=1) usa os IDs de teste do Google.
   const ALLOW_SIMULATED = DEV;        // produção: sem plugin/AdMob NÃO há anúncio (nem prêmio). Em modo de teste simula o vídeo.
+  const OWN_CONSENT = false;          // false = o jogo NÃO mostra a própria janela de consentimento (GDPR/UMP); quem mostra é o SDK nativo do FreeWebToAPK. true = volta a mostrar a do jogo.
   const SIM_SECONDS = 5;              // duração do vídeo simulado
   const PROD_IDS = {                  // IDs reais de bloco de anúncio (Rewarded) do AdMob
     revive: 'ca-app-pub-3837700841912932/3342072414',    // Reviver ao morrer
@@ -89,6 +90,10 @@
     for (const get of [() => window.AndroidAds, () => window.parent && window.parent.AndroidAds]) { try { const b = get(); if (b && typeof b.showRewarded === 'function') return b; } catch (_) { } }
     return null;
   }
+  /* Espera até 4 s desde a abertura do jogo antes do PRIMEIRO pedido de anúncio: dá tempo de o SDK nativo (FreeWebToAPK / UMP) mostrar a janela do GDPR
+     antes de qualquer anúncio ser solicitado. Depois do primeiro pedido não espera mais nada. */
+  const BOOT_MS = Date.now(); let firstAdAsked = false;
+  async function firstAdGate() { if (firstAdAsked) return; firstAdAsked = true; const w = 4000 - (Date.now() - BOOT_MS); if (w > 0) await new Promise(r => setTimeout(r, w)); }
   let inited = null;
   /* ---------- consentimento GDPR/UMP (obrigatório na Europa / Samsung Galaxy Store) ----------
      Roda UMA vez, ANTES de inicializar o AdMob e de carregar o primeiro anúncio. Fora da UE o formulário nem aparece (status NOT_REQUIRED).
@@ -96,6 +101,7 @@
   let consentP = null, consentInfo = null;
   function ensureConsent(p) {
     if (consentP) return consentP;
+    if (!OWN_CONSENT) { consentP = Promise.resolve(null); return consentP; }   // janela do jogo desligada
     consentP = (async () => {
       try {
         if (typeof p.requestConsentInfo !== 'function') return null;
@@ -140,7 +146,7 @@
       const fin = r => { if (done) return; done = true; clearTimeout(g); try { delete window.__adReward; delete window.__adClosed; } catch (_) { } resolve({ rewarded, reason: r || (rewarded ? 'ok' : 'closed') }); };
       const g = setTimeout(() => fin('timeout'), 180000);
       window.__adReward = () => { rewarded = true; }; window.__adClosed = () => setTimeout(() => fin(), 50); window.__adFail = () => fin('failed');
-      try { if (!window.__bridgeConsent) { window.__bridgeConsent = 1; if (typeof b.requestConsent === 'function') b.requestConsent(); } b.showRewarded(idOf(placement), ssv ? String(ssv.userId || '') : '', ssv ? String(ssv.customData || '') : ''); } catch (_) { fin('error'); }
+      try { if (!window.__bridgeConsent) { window.__bridgeConsent = 1; if (OWN_CONSENT && typeof b.requestConsent === 'function') b.requestConsent(); } b.showRewarded(idOf(placement), ssv ? String(ssv.userId || '') : '', ssv ? String(ssv.customData || '') : ''); } catch (_) { fin('error'); }
     });
   }
 
@@ -176,7 +182,9 @@
       cb = cb || {};
       if (busy) { cb.onFailed && cb.onFailed('busy'); return { rewarded: false, reason: 'busy' }; }
       if (!AM.available(placement)) { cb.onFailed && cb.onFailed('unavailable'); notice('unavailable'); return { rewarded: false, reason: 'unavailable' }; }
-      busy = true; pauseAll(true);
+      busy = true;
+      if (native() || bridge()) await firstAdGate();   // 4 s desde a abertura antes do 1º pedido de anúncio (GDPR); o jogo só pausa DEPOIS dessa espera
+      pauseAll(true);
       let res;
       try {
         const n = native(), b = !n && bridge();

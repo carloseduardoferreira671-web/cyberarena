@@ -86,7 +86,15 @@
     }
     return null;
   }
-  function bridge() {   // ponte JS alternativa (algumas ferramentas de APK expõem window.AndroidAds)
+  function appMintBridge() {   // ponte nativa do FreeWebToAPK: MINHA PÁGINA (API APPMINTADS)
+    for (const get of [() => window.AppMintAds, () => window.parent && window.parent.AppMintAds]) {
+      try { const b = get(); if (b) return b; } catch (_) { }
+    }
+    return null;
+  }
+  function bridge() {   // AppMintAds tem prioridade; mantém compatibilidade com AndroidAds
+    const appMint = appMintBridge();
+    if (appMint) return appMint;
     for (const get of [() => window.AndroidAds, () => window.parent && window.parent.AndroidAds]) { try { const b = get(); if (b && typeof b.showRewarded === 'function') return b; } catch (_) { } }
     return null;
   }
@@ -143,10 +151,26 @@
   function showBridge(b, placement, ssv) {
     return new Promise(resolve => {
       let rewarded = false, done = false;
-      const fin = r => { if (done) return; done = true; clearTimeout(g); try { delete window.__adReward; delete window.__adClosed; } catch (_) { } resolve({ rewarded, reason: r || (rewarded ? 'ok' : 'closed') }); };
+      const fin = r => { if (done) return; done = true; clearTimeout(g); try { delete window.__adReward; delete window.__adClosed; delete window.__adFail; } catch (_) { } resolve({ rewarded, reason: r || (rewarded ? 'ok' : 'closed') }); };
       const g = setTimeout(() => fin('timeout'), 180000);
       window.__adReward = () => { rewarded = true; }; window.__adClosed = () => setTimeout(() => fin(), 50); window.__adFail = () => fin('failed');
-      try { if (!window.__bridgeConsent) { window.__bridgeConsent = 1; if (OWN_CONSENT && typeof b.requestConsent === 'function') b.requestConsent(); } b.showRewarded(idOf(placement), ssv ? String(ssv.userId || '') : '', ssv ? String(ssv.customData || '') : ''); } catch (_) { fin('error'); }
+      try {
+        if (!window.__bridgeConsent) { window.__bridgeConsent = 1; if (OWN_CONSENT && typeof b.requestConsent === 'function') b.requestConsent(); }
+        if (b === appMintBridge()) {
+          // A API AppMintAds pode chamar os callbacks globais ou receber callbacks diretamente.
+          const callbacks = {
+            onRewarded: () => { rewarded = true; },
+            onClosed: () => setTimeout(() => fin(), 50),
+            onFailed: () => fin('failed')
+          };
+          if (typeof b.showRewarded === 'function') b.showRewarded(idOf(placement), callbacks);
+          else if (typeof b.showRewardedAd === 'function') b.showRewardedAd(idOf(placement), callbacks);
+          else if (typeof b.show === 'function') b.show(idOf(placement), callbacks);
+          else fin('error');
+        } else {
+          b.showRewarded(idOf(placement), ssv ? String(ssv.userId || '') : '', ssv ? String(ssv.customData || '') : '');
+        }
+      } catch (_) { fin('error'); }
     });
   }
 

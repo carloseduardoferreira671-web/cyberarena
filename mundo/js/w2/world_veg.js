@@ -5,7 +5,7 @@ import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { NOISE_GLSL, WIND_GLSL, patchWorldVertex, HOT_GLSL } from './world_shaders.js';
 
 export async function buildVegetation(ctx) {
-  const { THREE, scene, CW, S, U, phys, heightAt, tex, Q, DOM, heightTex, maskTex, uDomain, WATER_Y, inPlatform, yieldUI } = ctx;
+  const { renderer, THREE, scene, CW, S, U, phys, heightAt, tex, Q, DOM, heightTex, maskTex, uDomain, WATER_Y, inPlatform, yieldUI } = ctx;
   const LT = ctx.lite || null;   // v157: Mundo Aberto em perfil leve (opt-in; null = comportamento de sempre). Declarado aqui no topo: registerProp() usa antes da seção da grama
   const TH = ctx.TH || 'classic', FIRE = TH === 'fire', FOREST = TH === 'forest', ULTRA = !!ctx.ultra; let KIND = '';
   /* cores por tema: Vale em Chamas = madeira carbonizada e mato seco; Floresta Ancestral = verde profundo com musgo */
@@ -73,7 +73,7 @@ export async function buildVegetation(ctx) {
   }
 
   /* ---------- materiais com vento ---------- */
-  const BEND_KEYS = new Set(['pine', 'oak', 'treeBark', 'treeCard']), BENDON = Q >= 1;   // v257: dobra da árvore ao ser empurrada (só níveis Médio+)
+  const BEND_KEYS = new Set(['pine', 'oak', 'treeBark', 'treeCard']), BENDON = true;   // v268: a árvore dobra ao ser empurrada em TODAS as qualidades (antes só Médio+)
   const SSS = !ULTRA && Q >= 2;                                                            // v257: translucidez falsa da folha (contra a luz), só Alto+
   const foliage = (stiff, flutter, inter, key, base = {}, band = null) => patchWorldVertex(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, ...base }), U, `
       vWp = wpos.xyz; vLeaf = aLeaf;
@@ -123,12 +123,12 @@ export async function buildVegetation(ctx) {
     for (let iz = iz0; iz <= iz1; iz++) for (const o of CW.cellObjects(ix, iz)) {
       const x = o.x * S, z = o.z * S; if (inPlatform(x, z, 6)) continue; const y = heightAt(x, z);
       if (o.t === 'pine' || o.t === 'oak') {
-        const s = o.s * TREE_SC * (o.t === 'pine' ? 1.05 : 1.0), r = (o.t === 'pine' ? 0.32 : 0.42) * s, ry = (o.seed % 628) / 100;
+        const s = o.s * TREE_SC * (o.t === 'pine' ? 1.05 : 1.0), r = (o.t === 'pine' ? 0.4 : 0.55) * s, ry = (o.seed % 628) / 100;
         const tit = { x, y: y - 0.1, z, s, ry, kind: 'tree' }; (o.t === 'pine' ? pines : oaks).push(tit);
         trees.push({ x, z, r: (o.t === 'pine' ? 2.6 : 3) * s });
         canopies.push({ x, y: y + (o.t === 'pine' ? 6 : 5.8) * s, z, r: (o.t === 'pine' ? 2 : 2.8) * s, oak: o.t === 'oak' });
         tit.sol = phys.add({ type: 'circle', x, z, r, y0: y - 1, y1: y + 9 * s });
-        tit.canopy = phys.add({ type: 'circle', x, z, r: (o.t === 'pine' ? 2.2 : 2.5) * s, y0: y + (o.t === 'pine' ? 2.5 : 3.1) * s, y1: y + 9 * s, noRay: true });   // v248: a copa também é sólida (folhas não atravessam); tiros passam
+        tit.canopy = phys.add({ type: 'circle', x, z, r: (o.t === 'pine' ? 1.7 : 2.5) * s, y0: y + (o.t === 'pine' ? 1.3 : 3.1) * s, y1: y + 9 * s, noRay: true });   // v248: a copa também é sólida (folhas não atravessam); tiros passam
       } else if (o.t === 'bush') { if ((o.seed % 100) / 100 < bush3) bushes.push({ x, y: y - 0.05, z, s: o.s * 1.15, ry: (o.seed % 628) / 100 }); }
       else if (o.t === 'rock') { const s = o.s * 0.9 * S; const rit = { x, y: lowG(x, z, s) - 0.25 * s, z, s, ry: (o.seed % 628) / 100, sy: 0.8 + (o.seed % 50) / 100, kind: 'rock' }; rocks.push(rit); const top = y + s * 0.6; rit.sol = phys.add({ type: 'circle', x, z, r: s * 0.85, y0: y - 1, y1: top, vault: top - y < 1.3, floor: true }); }
       else if (o.t === 'flowers') { const r = CW.mulberry32(o.seed); const pal = [[0.9, 0.2, 0.25], [0.95, 0.85, 0.2], [0.85, 0.85, 0.95], [0.6, 0.3, 0.9], [1, 0.5, 0.15]], col = pal[(r() * pal.length) | 0];
@@ -198,7 +198,7 @@ export async function buildVegetation(ctx) {
   if (FIRE) flowers.length = 0;
   KIND = 'tree';
   /* ---------- v144 · ÁRVORES DE VERDADE: tronco e galhos com casca PBR (UV real + normal), folhagem feita de cartões de folhas/agulhas ---------- */
-  const REALTREES = !FIRE && tex.bark && tex.bark.map && tex.bushes && tex.bushes.map && tex.conifer && tex.conifer.map;
+  const REALTREES = !FIRE && tex.bark && tex.bark.map && tex.bushes && tex.bushes.map && tex.conifer && tex.conifer.map; globalThis.__REALTREES = !!REALTREES;
   if (REALTREES) {
     const V3 = THREE.Vector3;
     const tubeGeo = (pts, radii, radial, vTile) => {
@@ -295,9 +295,33 @@ export async function buildVegetation(ctx) {
       return mergeGeometries(parts);
     };
     const BP = ULTRA ? 2 : 3, bFrom = ULTRA ? BANDS.near[1] : Q >= 2 ? BANDS.far2[1] : Q >= 1 ? BANDS.far2[0] : BANDS.far2[0], bBand = [bFrom, 1e9];
-    const pineBoardMat = foliage(0.0042, 0.03, 0, 'treeBoard', { map: phTex('pine_card.webp'), alphaTest: 0.45, roughness: 0.88 }, bBand);
-    const oakBoardMat = foliage(0.0065, 0.05, 0, 'treeBoard', { map: phTex('oak_card.webp'), alphaTest: 0.45, roughness: 0.88 }, bBand);
-    const pineBoard = boardGeo(8.4, 11.4, BP, 0.3), oakBoard = boardGeo(9.2, 8.8, BP, 0.7);
+    /* v267 · a "foto" agora é tirada das árvores DO PRÓPRIO JOGO (mesmo tronco e mesmas folhas dos pacotes), não de uma foto de referência.
+       Renderiza a árvore (tronco + cartões, sem luz: só cor) num alvo transparente; o jogo ilumina o painel depois. Se algo falhar, volta à foto antiga. */
+    const snap = (mk, cardMap, cardAlpha) => {
+      try {
+        if (!renderer || !cardMap || !tex.bark || !tex.bark.map) return null;
+        const T = mk(), bb = new THREE.Box3(); for (const g of [T.trunk, T.cards]) { g.computeBoundingBox(); bb.union(g.boundingBox); }
+        const hw = Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x), Math.abs(bb.min.z), Math.abs(bb.max.z)) * 1.03, y0 = Math.min(0, bb.min.y), y1 = bb.max.y * 1.01, ar = (y1 - y0) / (2 * hw);
+        const W = Math.round(Math.min(ULTRA ? 384 : 640, ar > 1 ? (ULTRA ? 384 : 640) / ar : (ULTRA ? 384 : 640))), H = Math.round(W * ar);
+        const rt = new THREE.WebGLRenderTarget(W, H, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+        rt.texture.anisotropy = ULTRA ? 2 : 8;
+        const vc = (g) => !!g.attributes.color;
+        const mTr = new THREE.MeshBasicMaterial({ map: tex.bark.map, vertexColors: vc(T.trunk), color: 0xd8c8b8 });
+        const mCd = new THREE.MeshBasicMaterial({ map: cardMap, vertexColors: vc(T.cards), alphaTest: cardAlpha, side: THREE.DoubleSide });
+        const sc = new THREE.Scene(); sc.add(new THREE.Mesh(T.trunk, mTr), new THREE.Mesh(T.cards, mCd));
+        const cam = new THREE.OrthographicCamera(-hw, hw, y1, y0, 0.1, 300); cam.position.set(0, 0, 100); cam.lookAt(0, 0, 0);
+        const pRT = renderer.getRenderTarget(), pC = renderer.getClearColor(new THREE.Color()), pA = renderer.getClearAlpha();
+        renderer.setRenderTarget(rt); renderer.setClearColor(0x34551f, 0); renderer.clear(); renderer.render(sc, cam);
+        renderer.setRenderTarget(pRT); renderer.setClearColor(pC, pA);
+        mTr.dispose(); mCd.dispose(); T.trunk.dispose(); T.cards.dispose();
+        return { map: rt.texture, rt, w: hw * 2, h: y1 - y0 };
+      } catch (e) { console.warn('foto da árvore', e); globalThis.__TREESNAP_ERR = String(e && e.message || e).slice(0, 40); return null; }
+    };
+    const pSnap = snap(() => realPine(1), tex.conifer.map, 0.4), oSnap = snap(() => realOak(1), (tex.foliage && tex.foliage.map) || tex.bushes.map, tex.foliage ? 0.5 : 0.42);
+    globalThis.__TREESNAP = { pRT: pSnap && pSnap.rt, oRT: oSnap && oSnap.rt, pine: !!pSnap, oak: !!oSnap, ps: pSnap && [pSnap.w, pSnap.h], os: oSnap && [oSnap.w, oSnap.h] };
+    const pineBoardMat = foliage(0.0042, 0.03, 0, 'treeBoard', { map: pSnap ? pSnap.map : phTex('pine_card.webp'), alphaTest: 0.45, roughness: 0.88 }, bBand);
+    const oakBoardMat = foliage(0.0065, 0.05, 0, 'treeBoard', { map: oSnap ? oSnap.map : phTex('oak_card.webp'), alphaTest: 0.45, roughness: 0.88 }, bBand);
+    const pineBoard = pSnap ? boardGeo(pSnap.w, pSnap.h, BP, 0.3) : boardGeo(8.4, 11.4, BP, 0.3), oakBoard = oSnap ? boardGeo(oSnap.w, oSnap.h, BP, 0.7) : boardGeo(9.2, 8.8, BP, 0.7);
     const NV = 2;
     for (let v = 0; v < NV; v++) {
       const pl = pines.filter((_, i) => i % NV === v), ol = oaks.filter((_, i) => i % NV === v), P = [realPine(v + 1), realPine(v + 1, 1), realPine(v + 1, 2)], O = [realOak(v + 1), realOak(v + 1, 1), realOak(v + 1, 2)];
@@ -515,8 +539,8 @@ export async function buildVegetation(ctx) {
   }
 
   /* ---------- folhas caindo e voando com o vento (folhas 3D curvadas, não PNG) ---------- */
-  const LN = LT ? Math.min(LT.leaves, ULTRA ? 30 : [80, 160, 260][Q]) : ULTRA ? 30 : [80, 160, 260][Q];
-  const leafGeo = (() => { const g = new THREE.BufferGeometry(); const v = [0, 0, 0, 0.05, 0.015, 0.06, 0, 0.0, 0.14, -0.05, 0.015, 0.06, 0, 0.012, 0.07]; g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex([0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]); g.computeVertexNormals(); g.scale(1.4, 1.4, 1.4); return g; })();
+  const LN = LT ? Math.min(LT.leaves, ULTRA ? 70 : [90, 170, 260][Q]) : ULTRA ? 70 : [90, 170, 260][Q];
+  const leafGeo = (() => { const g = new THREE.BufferGeometry(); const v = [0, 0, 0, 0.05, 0.015, 0.06, 0, 0.0, 0.14, -0.05, 0.015, 0.06, 0, 0.012, 0.07]; g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex([0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]); g.computeVertexNormals(); g.scale(2.1, 2.1, 2.1); return g; })();
   const leafMesh = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.8 }), LN); leafMesh.frustumCulled = false; leafMesh.castShadow = false; scene.add(leafMesh);
   const leaves = Array.from({ length: LN }, (_, i) => ({ p: new THREE.Vector3(0, -999, 0), v: new THREE.Vector3(), rot: new THREE.Euler(), spin: new THREE.Vector3(), life: -Math.random() * 6, ground: 0, rest: 0 }));
   const lc = FIRE ? [[0.3, 0.29, 0.28], [0.18, 0.17, 0.16], [0.42, 0.4, 0.37], [0.9, 0.35, 0.08], [0.24, 0.22, 0.2]] : [[0.16, 0.32, 0.05], [0.3, 0.36, 0.06], [0.55, 0.32, 0.05], [0.48, 0.16, 0.04], [0.12, 0.26, 0.05]];
@@ -536,7 +560,7 @@ export async function buildVegetation(ctx) {
   function treeHit(st, k) {
     const it = st.it, cy = it.y + 5.2 * it.s;
     if (veg.onTreeHit) { try { veg.onTreeHit(k, it.x, cy, it.z); } catch (_) { } }
-    if (Q >= 1 && !ULTRA && k > 0.45) veg.burst(it.x, cy, it.z, (Q >= 2 ? 10 : 6) + ((k * 8) | 0));   // 10–18 folhas (nível Alto), 6–14 (Médio)
+    if (k > 0.3) veg.burst(it.x, cy, it.z, (Q >= 2 ? 12 : Q >= 1 ? 8 : 6) + ((k * 8) | 0));   // v268: cai folha em TODAS as qualidades (Ultra leve incluído)
   }
   function treeSpring(dt) {
     if (!TB) return; dt = Math.min(dt, 0.05); if (dt <= 0) return;

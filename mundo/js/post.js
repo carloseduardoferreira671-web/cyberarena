@@ -177,8 +177,11 @@ export class PostFX {
   constructor(renderer, opts = {}) {
     this.r = renderer;
     const ext = renderer.extensions;
-    this.hdr = !!(ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'));
-    this.msaaOk = !!ext.has('EXT_color_buffer_float');
+    /* v268: aparelhos SEM render em ponto flutuante (alguns Mali/WebView) antes ficavam com o pós-processamento INTEIRO desligado (sem bloom, sem cor, sem distorção).
+       Agora usam alvos de 8 bits (LDR): mesmo pipeline (bloom, cores vivas, distorção); só perde o brilho acima de 1.0. */
+    this.ldr = !(ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'));
+    this.hdr = true;
+    this.msaaOk = !!ext.has('EXT_color_buffer_float') || this.ldr;
     this.samples = this.msaaOk ? (opts.samples | 0) : 0;
     this.baseTier = this.hdr ? (opts.tier ?? 1) : 0; this.tier = this.baseTier; this.vivid = !!opts.vivid;
     this.w = 0; this.h = 0; this.rt = null; this.down = []; this.up = []; this.ao = null; this.ao2 = null;
@@ -188,7 +191,7 @@ export class PostFX {
     const t = { value: null }, v2 = () => ({ value: new THREE.Vector2() });
     this.mAO = mk(F_AO, { tDepth: { value: null }, uProj: { value: new THREE.Matrix4() }, uProjInv: { value: new THREE.Matrix4() }, uTexel: v2(), uRadius: { value: .6 }, uStr: { value: 1.15 } });
     this.mAOB = mk(F_AOBLUR, { tAO: { value: null }, tDepth: { value: null }, uProjInv: { value: new THREE.Matrix4() }, uTexel: v2() });
-    this.mBright = mk(F_BRIGHT, { tScene: { value: null }, uTexel: v2(), uThr: { value: 1.4 }, uKnee: { value: .3 } });
+    this.mBright = mk(F_BRIGHT, { tScene: { value: null }, uTexel: v2(), uThr: { value: .82 }, uKnee: { value: .04 } });
     this.mDown = mk(F_DOWN, { tSrc: { value: null }, uTexel: v2() });
     this.mUp = mk(F_UP, { tLow: { value: null }, tCur: { value: null }, uTexel: v2(), uScatter: { value: .55 } });
     this.mComp = mk(F_COMP, {
@@ -225,9 +228,9 @@ export class PostFX {
   _dispose() { for (const t of [this.rt, this.ao, this.ao2, ...this.down, ...this.up]) if (t) t.dispose(); this.rt = this.ao = this.ao2 = null; this.down = []; this.up = []; }
   _alloc() {
     this._dispose(); if (!this.hdr) return;
-    const { w, h } = this, T = THREE.HalfFloatType, lin = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, type: T, format: THREE.RGBAFormat };
+    const { w, h } = this, T = this.ldr ? THREE.UnsignedByteType : THREE.HalfFloatType, lin = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, type: T, format: THREE.RGBAFormat };
     const dt = new THREE.DepthTexture(w, h); dt.minFilter = THREE.NearestFilter; dt.magFilter = THREE.NearestFilter;
-    this.rt = new THREE.WebGLRenderTarget(w, h, { type: T, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, depthTexture: dt, samples: this.samples });
+    this.rt = new THREE.WebGLRenderTarget(w, h, { type: T, format: THREE.RGBAFormat, colorSpace: this.ldr ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, depthTexture: dt, samples: this.samples });
     const L = this.tier >= 3 ? 5 : 4;
     for (let i = 0; i < L; i++) { const bw = Math.max(2, w >> (i + 1)), bh = Math.max(2, h >> (i + 1)); this.down.push(new THREE.WebGLRenderTarget(bw, bh, lin)); if (i < L - 1) this.up.push(new THREE.WebGLRenderTarget(bw, bh, lin)); }
     if (this.tier >= 2) {
@@ -274,7 +277,7 @@ export class PostFX {
     const g = this.grade, T = this.gradeT, k = 1 - Math.exp(-dt * 2.2);
     g.sat += (T.sat - g.sat) * k; g.con += (T.con - g.con) * k; g.vig += (T.vig - g.vig) * k;
     const vv = this.vivid;   // MÁXIMO: cores vivas, nitidez e vibrance, sem desfoque
-    C.uSat.value = g.sat * (vv ? 1.14 : 1); C.uCon.value = g.con * (vv ? 1.05 : 1); C.uVig.value = g.vig * (vv ? .7 : 1); C.uVib.value = vv ? .6 : 0; C.uSharp.value = vv ? .5 : 0; C.uTexel.value.set(1 / this.w, 1 / this.h);
+    C.uSat.value = g.sat * (vv ? 1.22 : 1); C.uCon.value = g.con * (vv ? 1.08 : 1); C.uVig.value = g.vig * (vv ? .7 : 1); C.uVib.value = vv ? .85 : 0; C.uSharp.value = vv ? .5 : 0; C.uTexel.value.set(1 / this.w, 1 / this.h);
     C.uTintS.value.set(...T.tintS); C.uTintH.value.set(...T.tintH); C.uGain.value.set(...T.gain);
     this.kickAb *= Math.exp(-dt * 6.5);
     if (this.fl) { const t = Math.min((performance.now() - this.fl.t0) / 350, 1); this.flB = .6 * (1 - t); this.flAb = this.fl.ch * (1 - t); if (t >= 1) { this.fl = null; this.flB = this.flAb = 0; } }   // volta de 1.25 para 0.65 e a aberração a 0 em 350 ms if (this.kickAb < 1e-4) this.kickAb = 0;

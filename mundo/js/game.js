@@ -912,7 +912,7 @@ function powerBeat(a, o) {
   a.pending.push({ t: o.fire, fn: () => { if (!near()) { return; } implode(false); if (o.punch) megaPunch(o.punch[0], o.punch[1]); if (o.trem) tremor(o.trem[0], o.trem[1]); if (o.inv) invertFlash(o.inv); if (o.fov) cineKick(o.fov, 0); if (o.shake) G.shake = Math.max(G.shake, o.shake); } });
 }
 function cineWarp(a = 1, dur = 1.6) { try { if (post && SET.cine !== '0' && SET.cine !== 'off') triggerWarp(a, dur); } catch (_) { } }
-function cineKick(fov, stop, noWarp) { if (fov >= 5) { animeFrame(); try { if (post && SET.cine !== '0' && SET.cine !== 'off') { if (fov >= 8 && !noWarp) triggerWarp(clamp(.6 + fov / 50, .7, 1), 1.05 + Math.min(1.2, fov * .04)); }; } catch (_) { } } G.fovKick = Math.max(G.fovKick || 0, fov); if (stop) G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + stop); }
+function cineKick(fov, stop, noWarp) { if (fov >= 5) { animeFrame(); try { if (post && SET.cine !== '0' && SET.cine !== 'off') { if (fov >= 6 && !noWarp) triggerWarp(clamp(.6 + fov / 50, .7, 1), 1.05 + Math.min(1.2, fov * .04)); }; } catch (_) { } } G.fovKick = Math.max(G.fovKick || 0, fov); if (stop) G.slowUntil = Math.max(G.slowUntil || 0, performance.now() + stop); }
 function letterbox(dur = 2) {
   try { if (document.getElementById('cineBars')) return; const w = document.createElement('div'); w.id = 'cineBars'; w.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:6;';
     const bar = top => { const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:0;right:0;height:0;background:#000;transition:height .35s cubic-bezier(.2,.8,.2,1);' + (top ? 'top:0' : 'bottom:0'); w.appendChild(d); return d; }; const A = bar(1), B = bar(0);
@@ -2111,7 +2111,7 @@ $('bMic').onclick = () => { const pv = PV(); if (pv) { pv.toggleMic(); renderVoi
 try { const pv0 = PV(); if (pv0) { pv0.hear.add(renderVoice); addEventListener('pagehide', () => { try { pv0.hear.delete(renderVoice); } catch (_) { } }); } } catch (_) { }
 setInterval(renderVoice, 1000);
 // configurações
-$('bSet').onclick = () => { $('sQ').value = SET.quality; $('sTheme').value = SET.theme; $('sF').value = String(SET.fps); $('sShow').checked = SET.showFps; $('sSens').value = SET.sens; $('sVol').value = audio.vol; $('sCam').value = camS.mode; $('sPad').checked = SET.pad; $('sCine').value = (SET.cine === '0' || SET.cine === 'off') ? '0' : 'on'; $('sGore').checked = SET.gore !== false; $('settings').classList.remove('hidden'); };
+$('bSet').onclick = () => { try { $('cineSt').textContent = post ? 'Ativo neste aparelho: nível ' + post.tier + (post.ldr ? ' (modo compatível 8 bits)' : ' (HDR)') : 'Indisponível neste aparelho'; } catch (_) { } $('sQ').value = SET.quality; $('sTheme').value = SET.theme; $('sF').value = String(SET.fps); $('sShow').checked = SET.showFps; $('sSens').value = SET.sens; $('sVol').value = audio.vol; $('sCam').value = camS.mode; $('sPad').checked = SET.pad; $('sCine').value = (SET.cine === '0' || SET.cine === 'off') ? '0' : 'on'; $('sGore').checked = SET.gore !== false; $('settings').classList.remove('hidden'); };
 $('bSetOk').onclick = () => { try { localStorage.removeItem(CALKEY); } catch (_) { }   // mudou as configurações: recalibra na próxima partida
    SET.quality = $('sQ').value; SET.theme = $('sTheme').value; SET.fps = +$('sF').value; SET.showFps = $('sShow').checked; SET.sens = +$('sSens').value; SET.pad = $('sPad').checked; SET.cine = $('sCine').value; SET.gore = $('sGore').checked; PBR_CFG.gore = SET.gore; phys.gore = SET.gore; if (post) post.setTier(SET.cine === 'auto' ? 4 : +SET.cine); post && (post.baseTier = post.tier); if (post) post.vivid = post.tier >= 4; audio.setVolume(+$('sVol').value); if ($('sCam').value !== camS.mode) setCameraMode($('sCam').value, false); saveSet(); $('fps').classList.toggle('hidden', !SET.showFps); document.body.classList.toggle('showpad', SET.pad); $('settings').classList.add('hidden'); };
 // sair
@@ -2944,7 +2944,7 @@ function frameInner(t) {
   // suaviza o jitter do relógio do navegador (±1–2 ms) sem esconder travadas reais: dá movimento mais "liso" a 60/120 Hz
   const raw = Math.min(.05, el / 1000); dtS = Math.abs(raw - dtS) < dtS * .4 ? dtS + (raw - dtS) * .3 : raw;
   const dt = dtS * (G.slowUntil > t ? .28 : 1);
-  if (fpsT > 1000) { fpsAvg = fpsN * 1000 / fpsT; if (SET.showFps) $('fps').textContent = Math.round(fpsAvg) + ' FPS · ' + qName.toUpperCase() + ' · ' + curPR.toFixed(2) + '× · N' + aqIdx + ' · ' + renderer.info.render.triangles.toLocaleString('pt-BR') + ' tri'; fpsN = 0; fpsT = 0; }
+  if (fpsT > 1000) { fpsAvg = fpsN * 1000 / fpsT; if (SET.showFps) $('fps').textContent = Math.round(fpsAvg) + ' FPS · ' + qName.toUpperCase() + ' · FX' + (post ? post.tier + (post.ldr ? 'L' : 'H') : '0') + (globalThis.__TREESNAP ? (globalThis.__TREESNAP.pine && globalThis.__TREESNAP.oak ? ' · ÁRV:JOGO' : ' · ÁRV:FOTO ' + (globalThis.__TREESNAP_ERR || '')) : '') + ' · ' + curPR.toFixed(2) + '× · N' + aqIdx + ' · ' + renderer.info.render.triangles.toLocaleString('pt-BR') + ' tri'; fpsN = 0; fpsT = 0; }
   aqFrame(el, t);
   if (G.phase === 'loading') return;
   monitorAutoFps(t);

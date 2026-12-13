@@ -59,7 +59,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
   const yieldUI = () => new Promise(r => setTimeout(r, 0));
   /* v257: fotos de referência (grama/areia sem emenda) — caminho próprio, independente do cache de packs */
   const photo = (n) => new Promise(res => { const t = setTimeout(() => res(null), 6000); try { new THREE.TextureLoader().load(new URL('../../assets/photo/' + n, import.meta.url).href, (tx) => { clearTimeout(t); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = ultra ? 2 : 8; tx.generateMipmaps = true; tx.minFilter = THREE.LinearMipmapLinearFilter; res(tx); }, undefined, () => { clearTimeout(t); res(null); }); } catch (e) { clearTimeout(t); res(null); } });
-  const [phGrass, phSand] = await Promise.all([photo('grass_tile.webp'), photo('sand_tile.webp')]);
+  const phGrass = null, phSand = null;   /* v267: as fotos de grama/areia eram só REFERÊNCIA visual (não são textura do chão): fora do shader (-2 texturas) */
 
   /* domínio do terreno (metros) */
   const DOM = { minX: -(W.HX + W.EXT + 12) * S, maxX: (W.HX + W.EXT + 12) * S, minZ: -(W.HZ + W.EXT + 12) * S, maxZ: (W.HZ + W.EXT + 12) * S };
@@ -225,13 +225,13 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         uGrass: { value: (tex.grass || tex.tiles).map }, uDirt: { value: (tex.dirt || tex.tiles).map },
         uGrassN: { value: (tex.grass || tex.tiles).normalMap || flatN }, uDirtN: { value: (tex.dirt || tex.tiles).normalMap || flatN },
         uRockN: { value: tex.rock.normalMap || flatN }, uCaus: { value: tex.caustic ? tex.caustic.map : flatN }, uHasCaus: { value: tex.caustic && (!LT || mxTex) ? 1 : 0 }, uCobN: { value: tex.tiles.normalMap || flatN }, uDecal: { value: tex.decal ? tex.decal.map : flatN }, uHasDecal: { value: tex.decal && (!LT || mxTex) ? 1 : 0 },
-        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uHot: U.uHot, uSmog: U.uSmog, uNP1: { value: np1 || flat2 }, uNP2: { value: np2 || flat2 }, uMX: { value: mxTex || flatN }, uPhG: { value: phGrass || flatN }, uPhS: { value: phSand || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
+        uRP: { value: rpTex || flatN }, uAP: { value: apTex || flatN }, uHasRP: { value: rpTex ? 1 : 0 }, uHasAP: { value: apTex ? 1 : 0 }, uWet: U.uWet, uBurnMap: U.uBurnMap, uBurnDom: U.uBurnDom, uHot: U.uHot, uSmog: U.uSmog, uNP1: { value: np1 || flat2 }, uNP2: { value: np2 || flat2 }, uMX: { value: mxTex || flatN }, uHasPh: { value: phGrass ? 1 : 0 }, uPBR: { value: tex.grass && tex.dirt ? 1 : 0 }, uNS: { value: tex.grass && tex.dirt ? 0.85 : 0 } });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
         attribute vec4 aMask; attribute vec2 aMask2; varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         vMask = aMask; vMask2 = aMask2; vW = (modelMatrix * vec4(position,1.)).xyz; vNw = normal;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        uniform sampler2D uPhG, uPhS; uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt${LT ? '' : ', uGrassN, uDirtN, uRockN, uCobN'}; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D ${LT ? 'uNP1, uNP2, uMX, ' : 'uCaus, uDecal, '}uRP, uAP;
+        uniform float uHasPh; uniform float uTime; uniform vec3 uWind; uniform sampler2D uRock, uTile, uGrass, uDirt${LT ? '' : ', uGrassN, uDirtN, uRockN, uCobN'}; uniform float uWaterY, uPBR, uNS, uHasCaus, uHasDecal, uHasRP, uHasAP; uniform sampler2D ${LT ? 'uNP1, uNP2, uMX, ' : 'uCaus, uDecal, '}uRP, uAP;
         float wGr, wRo, wDi, wCo, wetK; vec2 nG, nR, nD, nC; uniform vec4 uWet[24]; uniform sampler2D uBurnMap; uniform vec4 uBurnDom;
         varying vec4 vMask; varying vec2 vMask2; varying vec3 vW; varying vec3 vNw;` + HOT_GLSL + NOISE_GLSL)
         .replace('#include <color_fragment>', `#include <color_fragment>
@@ -246,17 +246,10 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
         g = mix(g, vec3(.07,.15,.045) * (.8 + .4 * n3), vMask2.x * .55);
         vec3 gt = mix(texture2D(uGrass, p * .23).rgb, texture2D(uGrass, p * .037 + 7.3).rgb, smoothstep(.35,.65,n1)) * vec3(.74,1.22,.58) * (.78 + .5 * n2);
         g = mix(g, gt, uPBR * .85);
-        if (uHasPh > .5) {
-          vec2 q1 = p * .2, q2 = mat2(.8,-.6,.6,.8) * p * .047 + 7.3;
-          vec3 pg = mix(texture2D(uPhG, q1).rgb, texture2D(uPhG, q2).rgb, smoothstep(.3,.7,n1));
-          pg *= vec3(.98,1.02,.92) * (.8 + .42 * n2) * (.9 + .2 * n3);
-          g = mix(g, pg, mix(.94, .8, vMask2.x * .5));
-        }
         float slope = 1. - normalize(vNw).y;
         float rk = clamp(max(smoothstep(.2,.4,slope + (n2 - .5) * .15), vMask2.y * smoothstep(.1,.3,slope + .1)), 0., 1.);
         vec3 rock = texture2D(uRock, p * .09).rgb * mix(vec3(1.), vec3(.9,.82,.7), n1);
         vec3 sand = vec3(.47,.39,.24) * (.85 + .3 * n3);
-        if (uHasPh > .5) { vec3 st = mix(texture2D(uPhS, p * .17).rgb, texture2D(uPhS, mat2(.8,-.6,.6,.8) * p * .041 + 3.1).rgb, smoothstep(.3,.7,n1)); sand = st * (.88 + .28 * n3) * vec3(.95,.93,.9); }
         vec3 dirt = vec3(.3,.2,.11) * (.78 + .35 * n2) * (.92 + .12 * step(.82, vnoise(p * 5.)));
         vec3 dtx = texture2D(uDirt, p * .27).rgb * (.8 + .4 * n2) * vec3(1.05,.93,.82); dirt = mix(dirt, dtx, uPBR * .85);
         vec3 cob = texture2D(uTile, p * .36).rgb;
@@ -777,7 +770,7 @@ export async function buildWorld(_T, scene, renderer, { quality = 'medium', onPr
 
   /* ---------- vegetação (árvores, arbustos, grama, flores, plantações, pedras, folhas caindo) ---------- */
   prog(0.6, 'Plantando a floresta');
-  const veg = await buildVegetation({ THREE, scene, CW, S, U, phys, heightAt, hFast, tex, Q, DOM, TH: THEME, ultra, lite: ext.lite, heightTex, maskTex, uDomain, WATER_Y, inPlatform, prog, yieldUI });
+  const veg = await buildVegetation({ renderer, THREE, scene, CW, S, U, phys, heightAt, hFast, tex, Q, DOM, TH: THEME, ultra, lite: ext.lite, heightTex, maskTex, uDomain, WATER_Y, inPlatform, prog, yieldUI });
 
   /* bordas do mapa */
   for (const [x, z, hx, hz] of [[bounds.minX - 1, 0, 1, 400], [bounds.maxX + 1, 0, 1, 400], [0, bounds.minZ - 1, 400, 1], [0, bounds.maxZ + 1, 400, 1]]) phys.add({ type: 'box', x, z, hx, hz, rot: 0, y0: -50, y1: 200 });
